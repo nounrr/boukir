@@ -1,3 +1,4 @@
+import { loadProjetPassword, setupProjetPassword, changeProjetPassword, projetCredentialVersion, isCurrentProjetCredential } from '../utils/projetPasswords.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -27,27 +28,28 @@ const MAX_FAILURES = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const failures = new Map();
 
-function signUnlockToken(userId) {
-  return jwt.sign({ sub: String(userId), scope: 'projets' }, getJwtSecret(), {
+function signUnlockToken(userId, hash) {
+  return jwt.sign({ sub: String(userId), scope: 'projets', password_version: projetCredentialVersion(hash) }, getJwtSecret(), {
     audience: UNLOCK_AUDIENCE,
     expiresIn: UNLOCK_TTL,
   });
 }
 
-function requireUnlock(req, res, next) {
+async function requireUnlock(req, res, next) {
   const token = String(req.headers['x-projets-token'] || '');
+  let payload;
+  const locked = () => res.status(423).json({ code: 'PROJETS_LOCKED', message: 'Espace projets verrouillé : saisissez le mot de passe.' });
   try {
-    const payload = jwt.verify(token, getJwtSecret(), { audience: UNLOCK_AUDIENCE });
-    if (payload.scope !== 'projets' || payload.sub !== String(req.user.id)) throw new Error('scope');
-    return next();
+    payload = jwt.verify(token, getJwtSecret(), { audience: UNLOCK_AUDIENCE });
+    if (payload.scope !== 'projets' || payload.sub !== String(req.user.id)) return locked();
   } catch {
-    return res.status(423).json({ code: 'PROJETS_LOCKED', message: 'Espace projets verrouillé : saisissez le mot de passe.' });
+    return locked();
   }
-}
-
-async function getPasswordHash() {
-  const [rows] = await pool.query('SELECT password_hash FROM projets_settings WHERE id = 1 LIMIT 1');
-  return rows[0]?.password_hash || null;
+  try {
+    const record = await loadProjetPassword(pool, req.user.id);
+    if (!isCurrentProjetCredential(payload, record)) return locked();
+    return next();
+  } catch (error) { return next(error); }
 }
 
 function checkLockout(userId) {
@@ -76,7 +78,7 @@ router.get('/access', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store');
     const allowed = await loadProjetAccess(req.user);
-    res.json({ allowed, configured: allowed ? Boolean(await getPasswordHash()) : false, canManagePassword: allowed && req.user.role === 'PDG' });
+    res.json({ allowed, configured: allowed ? Boolean((await loadProjetPassword(pool, req.user.id)).passwordHash) : false, canManagePassword: allowed && req.user.role === 'PDG' });
   } catch (error) { next(error); }
 });
 
@@ -84,18 +86,17 @@ router.use(requireProjetAccess);
 
 router.post('/access/setup', requireRole('PDG'), async (req, res, next) => {
   try {
-    if (await getPasswordHash()) return res.status(409).json({ message: 'Le mot de passe est déjà défini.' });
+    const record = await loadProjetPassword(pool, req.user.id);
+    if (record.passwordHash) return res.status(409).json({ message: 'Le mot de passe est déjà défini.' });
     const password = req.body?.password;
     if (!validNewPassword(password)) {
       return res.status(400).json({ message: `Le mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères.` });
     }
     const hash = await bcrypt.hash(password, 12);
-    const [result] = await pool.query(
-      'INSERT IGNORE INTO projets_settings (id, password_hash, updated_by) VALUES (1, ?, ?)',
-      [hash, req.user.id]
-    );
-    if (!result.affectedRows) return res.status(409).json({ message: 'Le mot de passe est déjà défini.' });
-    return res.json({ token: signUnlockToken(req.user.id) });
+    if (!(await setupProjetPassword(pool, record, req.user.id, hash))) {
+      return res.status(409).json({ message: 'Le mot de passe est déjà défini.' });
+    }
+    return res.json({ token: signUnlockToken(req.user.id, hash) });
   } catch (error) { return next(error); }
 });
 
@@ -106,7 +107,8 @@ router.post('/access/unlock', async (req, res, next) => {
     if (waitMinutes) {
       return res.status(429).json({ message: `Trop de tentatives. Réessayez dans ${waitMinutes} min.` });
     }
-    const hash = await getPasswordHash();
+    const record = await loadProjetPassword(pool, req.user.id);
+    const hash = record.passwordHash;
     if (!hash) return res.status(409).json({ code: 'PROJETS_NOT_CONFIGURED', message: 'Aucun mot de passe défini.' });
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password || !(await bcrypt.compare(password, hash))) {
@@ -114,13 +116,14 @@ router.post('/access/unlock', async (req, res, next) => {
       return res.status(401).json({ message: 'Mot de passe incorrect.' });
     }
     failures.delete(userId);
-    return res.json({ token: signUnlockToken(userId) });
+    return res.json({ token: signUnlockToken(userId, hash) });
   } catch (error) { return next(error); }
 });
 
 router.post('/access/change-password', requireRole('PDG'), requireUnlock, async (req, res, next) => {
   try {
-    const hash = await getPasswordHash();
+    const record = await loadProjetPassword(pool, req.user.id);
+    const hash = record.passwordHash;
     const current = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
     if (!hash || !(await bcrypt.compare(current, hash))) {
       return res.status(400).json({ message: 'Mot de passe actuel incorrect.' });
@@ -128,10 +131,10 @@ router.post('/access/change-password', requireRole('PDG'), requireUnlock, async 
     if (!validNewPassword(req.body?.new_password)) {
       return res.status(400).json({ message: `Le nouveau mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères.` });
     }
-    await pool.query(
-      'UPDATE projets_settings SET password_hash = ?, updated_by = ? WHERE id = 1',
-      [await bcrypt.hash(req.body.new_password, 12), req.user.id]
-    );
+    const newHash = await bcrypt.hash(req.body.new_password, 12);
+    if (!(await changeProjetPassword(pool, record, req.user.id, newHash))) {
+      return res.status(409).json({ message: 'Le mot de passe a changé. Déverrouillez à nouveau l’espace Projets.' });
+    }
     return res.json({ ok: true });
   } catch (error) { return next(error); }
 });
