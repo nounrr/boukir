@@ -1,3 +1,4 @@
+import { classifyChatQuestion, selectChatProducts } from '../../utils/chatAdvice.js';
 import { Router } from 'express';
 import multer from 'multer';
 import OpenAI, { toFile } from 'openai';
@@ -77,17 +78,22 @@ function systemPrompt(locale) {
     `Langue : celle du client ; par défaut ${LOCALE_NAMES[locale] || 'français'}.`,
     '',
     'FORMAT DES RÉPONSES (le plus important) :',
-    '- Réponse COURTE et PRÉCISE, comme un vendeur au comptoir : 1 à 2 phrases, 35 mots maximum.',
+    '- Question simple : réponse courte et précise, 1 à 2 phrases. Pour une méthode ou un conseil : 3 étapes courtes puis une ligne pour les outils demandés, 70 mots maximum.',
     '- Va droit au but : réponds exactement à la question, sans introduction, sans formule de politesse, sans répéter la question, sans conclusion du type « n’hésitez pas ».',
     '- Pas de paragraphe, pas de titres, pas de Markdown, pas de gras.',
-    '- Pour un problème à réparer seulement : 1 phrase sur la cause, puis 3 étapes maximum, une par ligne, 10 mots maximum chacune, commençant par « 1. », « 2. », « 3. ».',
-    '- Les produits s’affichent déjà en cartes sous ta réponse : ne les liste pas, ne donne pas leurs prix sauf si le client demande un prix.',
+    '- Réponds à toutes les parties de la question : méthode, outils et précautions utiles. Ne devine pas une cause ou un état du support qui n’a pas été décrit. Pour des étapes, utilise une ligne par étape.',
+    '- Les cartes complètent la réponse. Si le client demande les outils, liste leurs noms génériques dans le texte (ex. rouleau, pinceau, bac) et explique leur utilité si nécessaire. Ne donne un prix que s’il le demande.',
     '- Une seule question de retour, courte, et seulement si c’est indispensable pour trouver le bon produit.',
     '',
+    '- En darija, utilise des mots naturels : « نقّي الحيط » (nettoyer), « خلّيه ينشف » (laisser sécher), « رولو، فرشاة، باك » (rouleau, pinceau, bac).',
+    '',
     'MÉTIER :',
-    '- Produit, prix ou disponibilité : appelle search_products. Ne cite jamais un produit, un prix ou un stock absent des résultats.',
-    '- Problème décrit (fuite, humidité, fissure, panne…) : trouve la cause, appelle search_products pour chaque produit nécessaire (produit principal + accessoire indispensable), puis réponds au format « problème ».',
-    '- Rien trouvé : réessaie une fois avec un terme plus général, sinon propose WhatsApp.',
+    '- Produit, prix ou disponibilité : appelle search_products. Les noms génériques d’outils ou matériaux sont permis pour expliquer la méthode ; seules les références commerciales, prix et disponibilités doivent être confirmés par les résultats.',
+    '- Pour une méthode, des conseils de travaux ou une liste d’outils, y compris en darija : réponds au besoin exact et appelle search_products avec les noms génériques en français des produits et outils directement utiles. Ne remplace jamais les conseils demandés par une simple publicité ou un contact.',
+    '- Pour peindre un mur : nettoyage, enduit adapté pour les petits trous si nécessaire, ponçage et respect des notices des produits. Ne remplace pas l’enduit par une colle. N’invente aucun temps de séchage, dosage ou compatibilité : ces points dépendent de la notice et du support.',
+    '- Une recherche générique ne précise pas la couleur ni la finition voulue. Propose les outils adaptés et demande la précision utile avant de sélectionner une peinture décorative de couleur spécifique.',
+    '- Avant de terminer après une recherche, appelle select_products avec uniquement les références vraiment adaptées au travail décrit. Une liste vide est correcte si aucun résultat ne convient. Un disque pour ponceuse ne remplace pas du papier pour ponçage manuel.',
+    '- Rien trouvé : réessaie une fois avec un terme plus général. Donne quand même les conseils pratiques demandés et précise seulement que le produit n’a pas été trouvé. Ne recommande pas un produit sans rapport pour remplir les cartes.',
     '- Prix en DH ; si promo_price existe, c’est le prix actuel.',
     '- Tu ne passes pas de commande et ne vois pas les commandes : oriente vers le panier, « Mes commandes » ou WhatsApp.',
     '- Quantités : estimation courte + « calcul précis sur /calculateurs ».',
@@ -117,6 +123,18 @@ const TOOLS = [
         },
       },
       required: ['query', 'max_price'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'select_products',
+    description: 'Sélectionne parmi les produits trouvés ceux qui conviennent réellement au besoin décrit. Les autres résultats ne seront pas affichés. Choisis une liste vide si aucun ne convient.',
+    strict: true,
+    parameters: {
+      type: 'object',
+      properties: { product_ids: { type: 'array', items: { type: 'integer' }, description: 'Identifiants de produits adaptés déjà renvoyés par search_products.' } },
+      required: ['product_ids'],
       additionalProperties: false,
     },
   },
@@ -200,7 +218,7 @@ export async function searchProducts({ query, max_price: maxPrice }, locale = 'f
   };
 
   let rows = await run('all');
-  if (!rows.length && tokens.length > 1) rows = await run('any');
+  // A missing multi-word match must not turn into unrelated results for any word.
 
   return rows.map((r) => {
     const price = Number(r.prix_vente) || null;
@@ -230,41 +248,11 @@ async function getPickupLocations() {
   }
 }
 
-// Un problème demande plusieurs produits (ex. silicone + pistolet + nettoyant) :
-// on prend tour à tour le meilleur résultat de chaque recherche pour que toutes soient visibles.
-function interleave(lists, limit) {
-  const out = new Map();
-  for (let i = 0; out.size < limit && lists.some((l) => i < l.length); i += 1) {
-    for (const list of lists) {
-      if (list[i] && !out.has(list[i].id)) out.set(list[i].id, list[i]);
-      if (out.size >= limit) break;
-    }
-  }
-  return [...out.values()];
-}
-
-// Mots qui annoncent un problème à diagnostiquer ou un conseil (français, darija en lettres latines, arabe, anglais).
-const COMPLEX_PATTERNS = [
-  /\b(fuit|fuite|coule|goutte|humid|moisi|fissur|cass|abim|decoll|ecaill|bouch|rouill|grill|ne marche|marche pas|fonctionne pas|panne|probleme|repar|refaire|renov)/,
-  /\b(comment|pourquoi|que faire|quoi faire|conseil|difference|compar|lequel|laquelle|meilleur|choisir|combien de|quelle quantit|quels? .{0,40}\bpour\b|quelles? .{0,40}\bpour\b|pour (mon|ma|mes|un|une|le|la|les|du|des|l'|faire|poser|fixer|coller|peindre) )/,
-  /\b(mahloul|mkhsr|tkhser|ma khdamch|makhdamch|chno ndir|kifach|kifax|mochkil)/,
-  /(تسرب|يسيل|رطوبة|شق|مكسور|خربان|عطل|مشكل|كيفاش|كيف|لماذا|علاش|نصيحة|أصلح|اصلاح|إصلاح|شنو ندير|ما خدامش)/,
-  /\b(leak|broken|crack|damp|mould|mold|repair|fix|how (do|to|can|much|many)|why|which (one|is better)|advice|recommend)/,
-];
-
-// Retourne { model, reason }. Sans appel IA : règles simples, gratuites et instantanées.
+// Practical questions keep the stronger model for short follow-up messages.
 export function pickModel(history) {
   if (!ROUTING_ON) return { model: CHAT_MODEL, reason: 'routing-off' };
-  const userTurns = history.filter((m) => m.role === 'user').slice(-3);
-  const last = userTurns[userTurns.length - 1]?.content || '';
-  if (last.length > 140) return { model: CHAT_MODEL, reason: 'long' };
-  // Une conversation qui a commencé sur un problème reste sur le modèle fort pour les suites (« et pour l'extérieur ? »).
-  for (const turn of userTurns) {
-    // Minuscules et sans accents : « s'écaille », « S’ÉCAILLE » et « s'ecaille » sont reconnus pareil.
-    const text = turn.content.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’`]/g, "'");
-    if (COMPLEX_PATTERNS.some((re) => re.test(text) || re.test(turn.content))) return { model: CHAT_MODEL, reason: 'problem-or-advice' };
-  }
-  return { model: SIMPLE_MODEL, reason: 'simple' };
+  const reason = classifyChatQuestion(history);
+  return { model: reason === 'simple' ? SIMPLE_MODEL : CHAT_MODEL, reason };
 }
 
 function sanitizeHistory(raw) {
@@ -306,20 +294,28 @@ router.post('/', rateLimit, async (req, res) => {
     const input = [...baseInput];
     const searches = []; // résultats de chaque appel search_products
     let searchCalls = 0;
+    let selectedProductIds = null;
+    let requireSelection = false;
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
       const response = await ai.responses.create({
         model,
         store: false,
         include: ['reasoning.encrypted_content'],
-        reasoning: { effort: 'low' },
+        reasoning: { effort: model === CHAT_MODEL ? 'medium' : 'low' },
         text: { verbosity: 'low' }, // réponses courtes
-        tools: round < MAX_TOOL_ROUNDS ? TOOLS : [],
+        tools: round < MAX_TOOL_ROUNDS ? (requireSelection ? TOOLS.filter((tool) => tool.name === 'select_products') : TOOLS) : [],
+        tool_choice: requireSelection && round < MAX_TOOL_ROUNDS ? { type: 'function', name: 'select_products' } : 'auto',
         input,
       });
 
       const calls = (response.output || []).filter((item) => item.type === 'function_call');
       if (!calls.length) {
-        return { reply: String(response.output_text || '').trim(), searches, searchCalls };
+        if (searches.length && selectedProductIds === null && round < MAX_TOOL_ROUNDS) {
+          input.push(...response.output, { role: 'developer', content: 'Sélectionne maintenant avec select_products uniquement les produits qui conviennent à ce besoin, puis donne ta réponse pratique. Une sélection vide est autorisée.' });
+          requireSelection = true;
+          continue;
+        }
+        return { reply: String(response.output_text || '').trim(), searches, searchCalls, selectedProductIds: selectedProductIds || [] };
       }
 
       input.push(...response.output);
@@ -332,6 +328,11 @@ router.post('/', rateLimit, async (req, res) => {
             const found = await searchProducts(args, locale);
             if (found.length) searches.push(found);
             output = found.map(({ image_url, ...rest }) => rest);
+          } else if (call.name === 'select_products') {
+            const selected = selectChatProducts(searches, Array.isArray(args.product_ids) ? args.product_ids : [], CARD_LIMIT);
+            selectedProductIds = selected.map((product) => product.id);
+            requireSelection = false;
+            output = { selected_product_ids: selectedProductIds };
           } else if (call.name === 'get_pickup_locations') {
             output = await getPickupLocations();
           } else {
@@ -364,7 +365,7 @@ router.post('/', rateLimit, async (req, res) => {
     if (!result) return res.status(502).json({ message: "L'assistant n'a pas pu répondre." });
     return res.json({
       reply: plainText(result.reply) || "Désolé, je n'ai pas compris. Pouvez-vous reformuler ?",
-      products: interleave(result.searches, CARD_LIMIT),
+      products: selectChatProducts(result.searches, result.selectedProductIds, CARD_LIMIT),
     });
   } catch (error) {
     console.error('[chat] error:', error?.message || error);
