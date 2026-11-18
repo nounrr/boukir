@@ -3,6 +3,7 @@ import { useGetProjetsAccessQuery } from '../../store/api/projetsApi';
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../hooks/redux';
+import { useServiceRequestActivity } from '../../hooks/useServiceRequestActivity';
 import { useDeliveryAccessQuery } from '../../store/api/deliveryRunsApi';
 import { canManageEmployees, CATEGORY_EXCEL_ROLES } from '../../utils/permissions';
 import { canAccessEmployeePage } from '../../utils/employeePagePermissions';
@@ -57,6 +58,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   PanelLeftClose,
+  Bell,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -69,6 +71,7 @@ interface SidebarProps {
 }
 
 const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onToggle, onHide }) => {
+  const { unreadCount: serviceUnreadCount } = useServiceRequestActivity();
   const [pageSearch, setPageSearch] = React.useState('');
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const { user } = useAuth();
@@ -127,7 +130,8 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
         { name: 'Stock', href: '/stock', icon: Package, show: !isChefChauffeur },
         { name: 'Stock dépôt 2', href: '/stock-depot-2', icon: Warehouse, show: !isChefChauffeur },
         { name: 'Stock faible rotation', href: '/slow-moving-stock', icon: TrendingDown, show: user?.role === 'PDG' },
-        { name: 'Inventaire', href: '/inventaire', icon: ClipboardList, show: !isChefChauffeur && user?.role !== undefined },
+        { name: 'Inventaire du stock', href: '/inventaire', icon: ClipboardList, show: !isChefChauffeur && user?.role !== undefined },
+        { name: 'Comptage inventaire', href: '/comptage-inventaire', icon: ListTodo, show: !isChefChauffeur && user?.role !== undefined },
         { name: 'Catégories', href: '/categories', icon: Tags, show: !isChefChauffeur },
         { name: 'Catégorie Excel', href: '/category-excel', icon: Upload, show: !!user?.role && CATEGORY_EXCEL_ROLES.includes(user.role) },
         { name: 'Marques', href: '/brands', icon: Award, show: !isChefChauffeur },
@@ -297,7 +301,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
                   onClick={() => setPageSearch('')}
                   title={!isOpen ? item.name : undefined}
                   className={({ isActive }) =>
-                    `flex items-center px-3 py-2 text-sm font-medium rounded-md transition-colors ${
+                    `relative flex items-center px-3 py-2 text-sm font-medium rounded-md transition-colors ${
                       isActive
                         ? 'bg-primary-100 text-primary-700 border-r-2 border-primary-600'
                         : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
@@ -306,6 +310,13 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
                 >
                   <item.icon className="w-5 h-5 flex-shrink-0" />
                   {isOpen && <span className="ml-3 truncate">{item.name}</span>}
+                  {item.href === '/service-requests' && serviceUnreadCount > 0 && <span
+                    title={`${serviceUnreadCount} notification(s) de service non lue(s)`}
+                    className={`flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white ${isOpen ? 'ml-auto' : 'absolute right-1 top-0'}`}>
+                    {isOpen && <Bell className="h-3 w-3" aria-hidden="true" />}
+                    <span>{serviceUnreadCount > 99 ? '99+' : serviceUnreadCount}</span>
+                    <span className="sr-only">notifications de service non lues</span>
+                  </span>}
                 </NavLink>
               ))}
             </div>

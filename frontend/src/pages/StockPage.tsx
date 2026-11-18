@@ -1,3 +1,4 @@
+import { convertStockUnitPrices } from '../utils/stockUnitPrices';
 import { filterStockRowsByUnvalidatedName } from '../utils/stockNameValidation';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 ﻿
@@ -409,16 +410,16 @@ const StockPage: React.FC = () => {
 
   const unitOptionsForProduct = (prod: any) => {
     const base = prod.base_unit || 'u';
-    const opts: Array<{ key: string; label: string; factor: number; prix_vente?: number | null }> = [
+    const opts: Array<{ key: string; label: string; factor: number; prix_vente?: number | null; facteur_isNormal?: number }> = [
       { key: 'base', label: base, factor: 1, prix_vente: null }
     ];
     if (Array.isArray(prod.units)) {
       prod.units.forEach((u: any) => {
-        if (!u || u.is_default) return;
+        if (!u || Number(u.is_default) === 1) return;
         const f = Number(u.conversion_factor) || 1;
         const name = String(u.unit_name || `${f} ${base}`);
         const pv = u.prix_vente === null || u.prix_vente === undefined || u.prix_vente === '' ? null : Number(u.prix_vente);
-        opts.push({ key: `id:${u.id ?? name}`, label: name, factor: f, prix_vente: Number.isFinite(pv as any) ? (pv as any) : null });
+        opts.push({ key: `id:${u.id ?? name}`, label: name, factor: f, facteur_isNormal: Number(u.facteur_isNormal ?? 1), prix_vente: Number.isFinite(pv as any) ? (pv as any) : null });
       });
     }
     return opts;
@@ -440,12 +441,16 @@ const StockPage: React.FC = () => {
     const key = getSelectedUnitKey(prod);
     const opts = unitOptionsForProduct(prod);
     const found = opts.find(o => o.key === key);
-    const pv = found?.prix_vente;
+    const pv = !prod.isVariantRow && found?.facteur_isNormal === 0 ? found.prix_vente : null;
     const numericPrice = Number(pv);
     return pv === null || pv === undefined || !Number.isFinite(numericPrice) || numericPrice <= 0
       ? null
       : numericPrice;
   };
+
+  const getUnitDisplayPrices = (prod: any) => convertStockUnitPrices(
+    getSnapshotDisplayPrices(prod), getSelectedUnitFactor(prod), getSelectedUnitPrixVenteOverride(prod)
+  );
 
   const getSelectedUnitLabel = (prod: any) => {
     const key = getSelectedUnitKey(prod);
@@ -476,10 +481,10 @@ const StockPage: React.FC = () => {
 
   const handleChangeBaseUnit = async () => {
     if (!baseUnitProduct) return;
-    const sourceUnitId = baseUnitChoice.startsWith('unit:')
+    let sourceUnitId = baseUnitChoice.startsWith('unit:')
       ? Number(baseUnitChoice.slice('unit:'.length))
       : undefined;
-    const sourceUnit = sourceUnitId
+    let sourceUnit = sourceUnitId
       ? (baseUnitProduct.units || []).find((unit: any) => Number(unit.id) === sourceUnitId)
       : null;
     const nextBaseUnit = sourceUnit
@@ -487,6 +492,14 @@ const StockPage: React.FC = () => {
       : baseUnitChoice === 'custom'
         ? customBaseUnit.replace(/\s+/g, ' ').trim()
         : baseUnitChoice.slice('label:'.length);
+    if (!sourceUnit && nextBaseUnit.toLocaleLowerCase('fr') !== String(baseUnitProduct.base_unit || 'u').toLocaleLowerCase('fr')) {
+      const matches = (baseUnitProduct.units || []).filter((unit: any) =>
+        String(unit.unit_name || '').trim().toLocaleLowerCase('fr') === nextBaseUnit.toLocaleLowerCase('fr'));
+      if (matches.length === 1) {
+        sourceUnit = matches[0];
+        sourceUnitId = Number(sourceUnit.id);
+      }
+    }
     if (!nextBaseUnit) {
       showError('Saisissez le nom de la nouvelle unité de base.');
       return;
@@ -1753,10 +1766,14 @@ const StockPage: React.FC = () => {
                           className="cursor-pointer"
                           onMouseEnter={(e) => {
                             setSnapshotHover({
-                              rows: product.snapshot_display.rows || [],
+                              rows: (product.snapshot_display.rows || []).map((row: any) => ({
+                                ...row,
+                                ...convertStockUnitPrices(row, getSelectedUnitFactor(product)),
+                                quantite: Number(row.quantite || 0) / getSelectedUnitFactor(product),
+                              })),
                               x: e.clientX,
                               y: e.clientY,
-                              designation: String(product.designation ?? ''),
+                              designation: `${product.designation ?? ''} / ${getSelectedUnitLabel(product)}`,
                             });
                           }}
                           onMouseMove={(e) => {
@@ -1916,13 +1933,13 @@ const StockPage: React.FC = () => {
                   </td>
                   {showInternalPrices && (<td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
-                      const dp = getSnapshotDisplayPrices(product);
+                      const dp = getUnitDisplayPrices(product);
                       return <>{formatNum(dp.prix_achat!)} DH</>;
                     })()}
                   </td>)}
                   {showInternalPrices && (<td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
-                      const dp = getSnapshotDisplayPrices(product);
+                      const dp = getUnitDisplayPrices(product);
                       return (
                         <>
                           {formatNum(dp.cout_revient!)} DH
@@ -1933,7 +1950,7 @@ const StockPage: React.FC = () => {
                   </td>)}
                   {showInternalPrices && (<td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
-                      const dp = getSnapshotDisplayPrices(product);
+                      const dp = getUnitDisplayPrices(product);
                       return (
                         <>
                           {formatNum(dp.prix_gros!)} DH
@@ -1944,12 +1961,10 @@ const StockPage: React.FC = () => {
                   </td>)}
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
-                      const dp = getSnapshotDisplayPrices(product);
+                      const dp = getUnitDisplayPrices(product);
                       const pa = dp.prix_achat!;
                       const basePv = Number(dp.prix_vente || 0);
-                      const factor = getSelectedUnitFactor(product);
-                      const unitPv = getSelectedUnitPrixVenteOverride(product);
-                      const converted = unitPv !== null && Number.isFinite(unitPv) ? unitPv : (basePv * factor);
+                      const converted = basePv;
                       return (
                         <>
                           {formatNum(converted)} DH
@@ -1961,14 +1976,8 @@ const StockPage: React.FC = () => {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
-                      const displayPrices = getSnapshotDisplayPrices(product);
-                      const basePv = Number(displayPrices.prix_vente || 0);
-                      const basePv2 = Number(displayPrices.prix_vente_2 || 0);
-                      const unitFactor = getSelectedUnitFactor(product);
-                      const unitPv = getSelectedUnitPrixVenteOverride(product);
-                      const convertedPv = unitPv !== null ? unitPv : basePv * unitFactor;
-                      const salePriceFactor = basePv > 0 ? convertedPv / basePv : unitFactor;
-                      const convertedPv2 = basePv2 * salePriceFactor;
+                      const displayPrices = getUnitDisplayPrices(product);
+                      const convertedPv2 = Number(displayPrices.prix_vente_2 || 0);
                       return (
                         <>
                           {formatNum(convertedPv2)} DH

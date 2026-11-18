@@ -1,3 +1,4 @@
+import { emitServiceRequestActivityChanged } from '../utils/serviceRequestRealtime.js';
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
@@ -8,8 +9,10 @@ import pool from '../db/pool.js';
 import { requireRoles } from '../middleware/auth.js';
 import { detectBufferKind } from '../utils/uploadValidation.js';
 import assignmentRouter from './adminServiceRequestAssignments.js';
+import activityRouter from './adminServiceRequestActivity.js';
 import { adminServiceBillingRouter } from './servicePayments.js';
 import { contactLocale, notifyCustomer, serviceAmountMessage } from '../utils/customerNotify.js';
+
 import {
   SERVICE_REQUEST_CONTACT_CHANNELS,
   SERVICE_REQUEST_PRIORITIES,
@@ -42,6 +45,7 @@ const kindExtensions = Object.freeze({ pdf: '.pdf', jpeg: '.jpg', png: '.png', w
 const kindMimeTypes = Object.freeze({ pdf: 'application/pdf', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' });
 
 router.use(requireRoles(...allowedRoles));
+router.use(activityRouter);
 router.use(assignmentRouter);
 router.use(adminServiceBillingRouter);
 
@@ -338,6 +342,7 @@ router.post('/:id(\\d+)/attachments', handleAdminAttachments, async (req, res, n
     }
     await history(connection, requestId, employee, 'attachments_added', { newValue: { count: files.length } });
     await connection.commit();
+    emitServiceRequestActivityChanged();
     res.status(201).json({ added: files.length });
   } catch (error) {
     if (connection) await connection.rollback().catch(() => {});
@@ -402,6 +407,7 @@ router.patch('/:id(\\d+)/qualification', async (req, res, next) => {
     const oldValue = Object.fromEntries(Object.keys(after).map((key) => [key, before[key]]));
     await history(connection, requestId, employee, 'qualification_updated', { oldValue, newValue: after });
     await connection.commit();
+    emitServiceRequestActivityChanged();
     res.json({ message: 'Qualification enregistrée' });
   } catch (error) { if (connection) await connection.rollback().catch(() => {}); next(error); }
   finally { connection?.release(); }
@@ -421,7 +427,9 @@ router.post('/:id(\\d+)/notes', async (req, res, next) => {
       (request_id, visibility, body, actor_type, created_by_employee_id, actor_name)
       VALUES (?, ?, ?, 'EMPLOYEE', ?, ?)`, [requestId, visibility, body, employee.id, employee.name]);
     await history(connection, requestId, employee, visibility === 'INTERNAL' ? 'internal_note_added' : 'shared_instruction_added', { newValue: { visibility } });
-    await connection.commit(); res.status(201).json({ message: 'Note enregistrée' });
+    await connection.commit();
+    emitServiceRequestActivityChanged();
+    res.status(201).json({ message: 'Note enregistrée' });
   } catch (error) { if (connection) await connection.rollback().catch(() => {}); next(error); }
   finally { connection?.release(); }
 });
@@ -445,7 +453,9 @@ router.post('/:id(\\d+)/contacts', async (req, res, next) => {
       (request_id, channel, contacted_at, result, internal_observation, created_by_employee_id)
       VALUES (?, ?, ?, ?, ?, ?)`, [requestId, channel, contactedAt, result, observation, employee.id]);
     await history(connection, requestId, employee, 'customer_contact_recorded', { newValue: { channel, contacted_at: contactedAt, result } });
-    await connection.commit(); res.status(201).json({ message: 'Échange enregistré' });
+    await connection.commit();
+    emitServiceRequestActivityChanged();
+    res.status(201).json({ message: 'Échange enregistré' });
   } catch (error) { if (connection) await connection.rollback().catch(() => {}); next(error); }
   finally { connection?.release(); }
 });
@@ -493,6 +503,7 @@ router.post('/:id(\\d+)/transition', async (req, res, next) => {
       createdByEmployeeId: employee.id,
     });
     await connection.commit();
+    emitServiceRequestActivityChanged();
     await dispatchOperationalNotificationsSafely(deliveries);
     if (nextStatus === 'confirmed' && clientAmount) {
       // The client can pay from now on: tell them the amount and the ways to pay.

@@ -84,6 +84,8 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
       key: 'produits', label: 'Produits', icon: Package,
       items: [
         { name: 'Stock', to: '/stock', show: true },
+        { name: 'Inventaire du stock', to: '/inventaire', show: true },
+        { name: 'Comptage inventaire', to: '/comptage-inventaire', show: true },
         { name: 'Stock faible rotation', to: '/slow-moving-stock', show: user?.role === 'PDG' },
         { name: 'Photos Produits', to: '/product-photos', show: true },
         { name: 'Qualité images', to: '/products/image-enhancement', show: !isChefChauffeur },

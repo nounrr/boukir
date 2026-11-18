@@ -2,6 +2,8 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { verifyToken, requireRoles } from '../middleware/auth.js';
 import { randomBytes } from 'node:crypto';
+import { canViewInternalPrices } from '../utils/internalPricePermissions.js';
+import { enrichCountItems } from '../utils/inventoryCountValuation.js';
 import { ensureInventoryCountSchema, findPublicCountSession, publicCountSession, appendCountEntry,
  buildCountSearch, createCountSession, mapCountSession, positiveCountId, countError, hashCountToken, countLink, groupCountSummary } from '../utils/inventoryCounting.js';
 
@@ -98,7 +100,24 @@ export function createInventoryCountRouters(db = pool) {
     rows = data;
    }
    const grouped = new Map(groupCountSummary(rows).map(item => [item.entity_key, item]));
-   res.set('Cache-Control', 'no-store').json({ items: keys.map(row => grouped.get(row.entity_key)).filter(Boolean), pagination: { page, limit, total: Number(count.total) } });
+   const items = await enrichCountItems(db, id, keys.map(row => grouped.get(row.entity_key)).filter(Boolean), canViewInternalPrices(req.user));
+   res.set('Cache-Control', 'no-store').json({ items, pagination: { page, limit, total: Number(count.total) } });
+  } catch (error) { next(error); }
+ });
+ adminRouter.get('/sessions/:id/final', async (req, res, next) => {
+  try {
+   const id = positiveCountId(req.params.id);
+   const session = await sessionById(id);
+   const [rows] = await db.query(`SELECT entity_key, MAX(product_id) AS product_id,
+    MAX(variant_id) AS variant_id, MAX(product_label) AS designation,
+    MAX(variant_label) AS variant_name, MAX(reference) AS reference,
+    SUM(quantity) AS quantity, COUNT(*) AS entry_count
+    FROM inventory_count_entries WHERE session_id = ? GROUP BY entity_key
+    ORDER BY MAX(product_label), MAX(variant_label), entity_key`, [id]);
+   const items = await enrichCountItems(db, id, rows.map(row => ({ ...row,
+    product_id: Number(row.product_id), variant_id: row.variant_id == null ? null : Number(row.variant_id),
+    quantity: Number(row.quantity), entry_count: Number(row.entry_count) })), canViewInternalPrices(req.user));
+   res.set('Cache-Control', 'no-store').json({ session, items, generated_at: new Date().toISOString() });
   } catch (error) { next(error); }
  });
  adminRouter.get('/sessions/:id/entries', async (req, res, next) => {

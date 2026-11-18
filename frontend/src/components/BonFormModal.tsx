@@ -1,5 +1,5 @@
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
-import { hasPlafondAuthorization } from '../utils/bonCreditAuthorization';
+import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
 import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
 import { snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
@@ -4633,16 +4633,17 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       const priceField = values.type === 'Commande' ? 'prix_achat' : 'prix_unitaire';
       const u = Number(item[priceField] || 0);
       return sum + q * u;
-    }, 0);
+    }, 0) + Number(values.montant_ignorer || 0);
 
     const soldeCumule = getContactTotalCumule(client);
     const limite = creditLimit.amount;
-    const nouveauSolde = soldeCumule + montantBon;
+    const nouveauSolde = projectBonCreditBalance(soldeCumule, montantBon, values.client_id,
+      values.type, isEditMode ? initialValues : null);
 
     // A grant can be issued while this form is open. Recheck the connected
     // employee's current global/client quota before refusing the modification.
     // Final confirmation and atomic consumption remain in the backend save.
-    if ((soldeCumule > limite || nouveauSolde > limite) && user?.role !== 'PDG') {
+    if (nouveauSolde > limite && user?.role !== 'PDG') {
       try {
         const authorizations = await refetchMyBonAuthorizations().unwrap();
         if (hasPlafondAuthorization(authorizations, values.client_id)) return true;
@@ -4653,7 +4654,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
     }
 
     // Si client déjà au-dessus de la limite
-    if (soldeCumule > limite) {
+    if (soldeCumule > limite && nouveauSolde > limite) {
       if (user?.role === 'PDG') {
         // PDG : juste un rappel discret (pas de popup répétitive)
         console.warn(`⚠️ Client ${client.nom_complet} déjà au-dessus de la limite (${soldeCumule.toFixed(2)} DH / ${limite.toFixed(2)} DH)`);

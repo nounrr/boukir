@@ -15,6 +15,7 @@ import NotificationBell from '../NotificationBell';
 import CashRegisterBell from '../CashRegisterBell';
 import PwaInstallButton from '../PwaInstallButton';
 import ThemeToggle from '../ThemeToggle';
+import ServiceRequestNotificationBell from '../ServiceRequestNotificationBell';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -63,6 +64,7 @@ const Header: React.FC<HeaderProps> = ({ onToggleSidebar, sidebarOpen, manualAcc
         <div className="flex items-center space-x-2 md:space-x-4">
           <PwaInstallButton />
           <ThemeToggle />
+          <ServiceRequestNotificationBell />
           {/* Version mobile compacte */}
           <div className="sm:hidden flex items-center space-x-1">
             <CashRegisterBell />

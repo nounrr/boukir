@@ -93,6 +93,7 @@ const DeliveryStatsPage = React.lazy(() => import('./pages/DeliveryRunsPage').th
 const CaissePage = React.lazy(() => import('./pages/CaissePage'));
 const ReportsPage = React.lazy(() => import('./pages/ReportsPage'));
 const InventoryPage = React.lazy(() => import('./pages/InventoryPage'));
+const InventoryCountingPage = React.lazy(() => import('./pages/InventoryCountingPage'));
 const ProductsTranslatePage = React.lazy(() => import('./pages/ProductsTranslatePage'));
 const ProductPhotoStudioPage = React.lazy(() => import('./pages/ProductPhotoStudioPage'));
 const ImageEnhancementPage = React.lazy(() => import('./pages/ImageEnhancementPage'));
@@ -800,6 +801,17 @@ const AppContent: React.FC = () => {
             <ProtectedRoute>
               <LayoutWithAccessCheck>
                 <InventoryPage />
+              </LayoutWithAccessCheck>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/comptage-inventaire"
+          element={
+            <ProtectedRoute>
+              <LayoutWithAccessCheck>
+                <InventoryCountingPage />
               </LayoutWithAccessCheck>
             </ProtectedRoute>
           }

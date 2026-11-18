@@ -14,3 +14,15 @@ export function hasPlafondAuthorization(authorizations: PlafondAuthorizations | 
   return positive(authorizations?.plafond_par_client?.[String(id)])
     || positive(authorizations?.bon_plafond_autorisations);
 }
+// The cumulative balance already contains counted Sortie bons. Cash bons are
+// excluded from that ledger, so their full amount remains a credit precheck.
+export function projectBonCreditBalance(balance: number, amount: number, clientId: unknown, bonType: string, existingBon?: {
+  id?: unknown; client_id?: unknown; statut?: unknown; montant_total?: unknown; montant_ignorer?: unknown;
+} | null) {
+  const excluded = ['annulé', 'annule', 'supprimé', 'supprime', 'brouillon', 'refusé', 'refuse', 'expiré', 'expire'];
+  const replaceExisting = Boolean(existingBon?.id && bonType === 'Sortie' &&
+    Number(existingBon.client_id) === Number(clientId) &&
+    !excluded.includes(String(existingBon.statut || '').trim().toLowerCase()));
+  const previous = replaceExisting ? Number(existingBon?.montant_total || 0) + Number(existingBon?.montant_ignorer || 0) : 0;
+  return Math.round((balance - previous + amount) * 100) / 100;
+}

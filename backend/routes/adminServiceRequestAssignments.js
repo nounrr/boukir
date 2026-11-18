@@ -1,3 +1,4 @@
+import { emitServiceRequestActivityChanged } from '../utils/serviceRequestRealtime.js';
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import { requireRoles } from '../middleware/auth.js';
@@ -326,6 +327,7 @@ router.post('/:id(\\d+)/assign', async (req, res, next) => {
       createdByEmployeeId: actor.id,
     });
     await connection.commit();
+    emitServiceRequestActivityChanged();
     await dispatchOperationalNotificationsSafely(deliveries);
     res.status(currentAssignment ? 200 : 201).json({
       assignment_id: assignmentId,
@@ -400,6 +402,7 @@ router.post('/:id(\\d+)/unassign', async (req, res, next) => {
       createdByEmployeeId: actor.id,
     });
     await connection.commit();
+    emitServiceRequestActivityChanged();
     await dispatchOperationalNotificationsSafely(deliveries);
     res.json({ status: 'confirmed', event: ASSIGNMENT_EVENTS.UNASSIGNED });
   } catch (error) {

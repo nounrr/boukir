@@ -1,3 +1,4 @@
+import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
 import { stockNameValidationSql, hasNameCorrectionsTable, loadStockNameValidation } from '../utils/stockNameValidation.js';
 import { ensureProductCategoriesSchema, parseCategoryIds, validateProductCategories, loadProductCategories, saveProductCategories } from '../utils/productCategories.js';
 import { Router } from 'express';
@@ -4284,8 +4285,8 @@ router.patch('/:id/base-unit', async (req, res, next) => {
     await ensureProductsColumns();
 
     const id = Number(req.params.id);
-    const baseUnit = String(req.body?.base_unit ?? '').replace(/\s+/g, ' ').trim();
-    const sourceUnitId = req.body?.source_unit_id == null || req.body?.source_unit_id === ''
+    let baseUnit = String(req.body?.base_unit ?? '').replace(/\s+/g, ' ').trim();
+    let sourceUnitId = req.body?.source_unit_id == null || req.body?.source_unit_id === ''
       ? null
       : Number(req.body.source_unit_id);
 
@@ -4318,8 +4319,18 @@ router.patch('/:id/base-unit', async (req, res, next) => {
     const now = new Date();
     const updatedBy = req.user?.id || null;
 
-    // No source unit means the user only changes the base-unit label. This is
-    // intentionally allowed without creating an additional unit or a factor.
+    // A standard/custom label matching an existing unit is also a conversion.
+    if (sourceUnitId === null && oldBaseUnit.toLocaleLowerCase('fr') !== baseUnit.toLocaleLowerCase('fr')) {
+      const [matching] = await connection.query(
+        'SELECT id FROM product_units WHERE product_id = ? AND LOWER(TRIM(unit_name)) = LOWER(?) FOR UPDATE',
+        [id, baseUnit]
+      );
+      if (matching.length > 1) {
+        await connection.rollback();
+        return res.status(400).json({ message: 'Plusieurs unités portent ce nom. Sélectionnez l’unité existante à convertir.' });
+      }
+      if (matching.length === 1) sourceUnitId = Number(matching[0].id);
+    }
     if (sourceUnitId === null) {
       await connection.query(
         'UPDATE products SET base_unit = ?, updated_by = ?, updated_at = ? WHERE id = ?',
@@ -4350,139 +4361,11 @@ router.patch('/:id/base-unit', async (req, res, next) => {
       return res.status(400).json({ message: 'Cette unité n’appartient pas au produit.' });
     }
 
-    const factor = Number(sourceUnits[0].conversion_factor);
-    if (!Number.isFinite(factor) || factor <= 0) {
-      await connection.rollback();
-      return res.status(400).json({ message: 'Le facteur de cette unité doit être supérieur à zéro.' });
-    }
-    if (oldBaseUnit.toLocaleLowerCase('fr') === baseUnit.toLocaleLowerCase('fr') && factor !== 1) {
-      await connection.rollback();
-      return res.status(400).json({ message: 'La nouvelle unité doit avoir un nom différent de l’ancienne unité de base.' });
-    }
-    const oldBaseFactor = 1 / factor;
-    if (oldBaseFactor < 0.0001 || Math.abs(oldBaseFactor - Math.round(oldBaseFactor * 10000) / 10000) > 1e-9) {
-      await connection.rollback();
-      return res.status(400).json({ message: 'Le facteur de l’ancienne unité de base ne peut pas être enregistré avec précision.' });
-    }
-
-    const [allUnits] = await connection.query(
-      'SELECT id, conversion_factor FROM product_units WHERE product_id = ? FOR UPDATE',
-      [id]
-    );
-    const rebasedFactors = allUnits.map((unit) => ({
-      id: Number(unit.id),
-      factor: Number(unit.id) === sourceUnitId ? 1 : Number(unit.conversion_factor) / factor,
-    }));
-    if (rebasedFactors.some((unit) => (
-      !Number.isFinite(unit.factor) || unit.factor < 0.0001 || unit.factor > 999999.9999
-    ))) {
-      await connection.rollback();
-      return res.status(400).json({
-        message: 'La conversion produit un facteur hors limites. Corrigez les facteurs des unités avant de continuer.',
-      });
-    }
-
-    await connection.query(
-      `UPDATE products SET
-         base_unit = ?,
-         quantite = quantite / ?,
-         stock_partage_ecom_qty = stock_partage_ecom_qty / ?,
-         prix_achat = prix_achat * ?,
-         cout_revient = cout_revient * ?,
-         prix_gros = prix_gros * ?,
-         prix_vente = prix_vente * ?,
-         prix_vente_2 = prix_vente_2 * ?,
-         updated_by = ?, updated_at = ?
-       WHERE id = ?`,
-      [baseUnit, factor, factor, factor, factor, factor, factor, factor, updatedBy, now, id]
-    );
-    await connection.query(
-      `UPDATE product_variants SET
-         stock_quantity = stock_quantity / ?,
-         prix_achat = prix_achat * ?,
-         cout_revient = cout_revient * ?,
-         prix_gros = prix_gros * ?,
-         prix_vente = prix_vente * ?,
-         prix_vente_2 = prix_vente_2 * ?,
-         updated_at = ?
-       WHERE product_id = ?`,
-      [factor, factor, factor, factor, factor, factor, now, id]
-    );
-    await connection.query(
-      `UPDATE product_snapshot SET
-         quantite = quantite / ?,
-         prix_achat = prix_achat * ?,
-         cout_revient = cout_revient * ?,
-         prix_gros = prix_gros * ?,
-         prix_vente = prix_vente * ?,
-         prix_vente_2 = prix_vente_2 * ?
-       WHERE product_id = ?`,
-      [factor, factor, factor, factor, factor, factor, id]
-    );
-
-    for (const unit of rebasedFactors) {
-      await connection.query(
-        `UPDATE product_units
-         SET conversion_factor = ?, is_default = ?, updated_at = ?
-         WHERE id = ? AND product_id = ?`,
-        [unit.factor, unit.id === sourceUnitId ? 1 : 0, now, unit.id, id]
-      );
-    }
-
-    // The former base remains selectable after the conversion. Existing bon
-    // lines with a NULL unit_id were entered in that base unit. Pin them to
-    // its new unit row so their displayed unit and stock conversion survive.
-    if (oldBaseUnit.toLocaleLowerCase('fr') !== baseUnit.toLocaleLowerCase('fr')) {
-      const [oldBaseRows] = await connection.query(
-        `SELECT id FROM product_units
-         WHERE product_id = ? AND LOWER(TRIM(unit_name)) = LOWER(?) AND id <> ?
-         LIMIT 1`,
-        [id, oldBaseUnit, sourceUnitId]
-      );
-      let oldBaseUnitId;
-      if (oldBaseRows.length > 0) {
-        oldBaseUnitId = oldBaseRows[0].id;
-        await connection.query(
-          `UPDATE product_units
-           SET conversion_factor = ?, prix_vente = NULL, facteur_isNormal = 1,
-               is_default = 0, updated_at = ?
-           WHERE id = ? AND product_id = ?`,
-          [oldBaseFactor, now, oldBaseUnitId, id]
-        );
-      } else {
-        const [inserted] = await connection.query(
-          `INSERT INTO product_units
-             (product_id, unit_name, conversion_factor, prix_vente, facteur_isNormal, is_default, created_at, updated_at)
-           VALUES (?, ?, ?, NULL, 1, 0, ?, ?)`,
-          [id, oldBaseUnit, oldBaseFactor, now, now]
-        );
-        oldBaseUnitId = inserted.insertId;
-      }
-
-      // All tables that store product/unit selections must be covered, not
-      // just the main sale and purchase bons (returns and charges also replay
-      // their quantities to calculate stock). Identifiers come from the
-      // database schema, never from the request.
-      const [unitItemTables] = await connection.query(
-        `SELECT c.TABLE_NAME AS table_name
-         FROM information_schema.COLUMNS c
-         JOIN information_schema.TABLES t
-           ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
-          AND t.TABLE_TYPE = 'BASE TABLE'
-         JOIN information_schema.COLUMNS p
-           ON p.TABLE_SCHEMA = c.TABLE_SCHEMA AND p.TABLE_NAME = c.TABLE_NAME
-          AND p.COLUMN_NAME = 'product_id'
-         WHERE c.TABLE_SCHEMA = DATABASE() AND c.COLUMN_NAME = 'unit_id'
-           AND c.TABLE_NAME <> 'product_units'`
-      );
-      for (const { table_name: tableName } of unitItemTables) {
-        const escapedTableName = String(tableName).replaceAll('`', '``');
-        await connection.query(
-          `UPDATE \`${escapedTableName}\` SET unit_id = ? WHERE product_id = ? AND unit_id IS NULL`,
-          [oldBaseUnitId, id]
-        );
-      }
-    }
+    baseUnit = String(sourceUnits[0].unit_name).trim();
+    const factor = await applyBaseUnitConversion(connection, {
+      id, oldBaseUnit, baseUnit, sourceUnitId,
+      sourceFactor: sourceUnits[0].conversion_factor, updatedBy, now,
+    });
 
     await connection.commit();
     res.json({

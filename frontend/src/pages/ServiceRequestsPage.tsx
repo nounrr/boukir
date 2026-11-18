@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowLeft, Bell, CalendarDays, Check, CheckCircle2, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleDot,
   Clock3, LockKeyhole, ExternalLink, FileText, Filter, HardHat, Loader2, MapPin, MessageCircle, Paperclip, Phone, RefreshCw, RotateCcw,
@@ -7,8 +7,10 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../hooks/redux';
 import { ServiceInterventionPanel } from '../components/service-requests/ServiceInterventionPanel';
+import { ServiceRequestMaalemFollowup } from '../components/ServiceRequestMaalemFollowup';
 import { ClientAmountCard, MaalemAmountCard } from '../components/service-requests/ServicePaymentPanel';
 import { money, PAYMENT_METHOD_LABELS } from '../components/service-requests/servicePaymentLabels';
+
 import { serviceRequestDashboardKpiFilters } from './serviceRequestDashboardPresets';
 import {
   type BackofficeServiceRequest,
@@ -422,6 +424,8 @@ function RequestRow({ request }: { request: BackofficeServiceRequest }) {
 
 export function ServiceRequestDetailPage() {
   const id = Number(useParams().id);
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
   const { token } = useAuth();
   const { data, isLoading, error, refetch } = useGetBackofficeServiceRequestQuery(id, { skip: !Number.isInteger(id) });
   const { data: options } = useGetServiceRequestFiltersQuery();
@@ -433,11 +437,11 @@ export function ServiceRequestDetailPage() {
   const [addAttachments, attachmentState] = useAddServiceRequestAttachmentsMutation();
   const request = data?.request;
   const [feedback, setFeedback] = useState('');
-  const [activeTab, setActiveTab] = useState<'info' | 'organize' | 'followup'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'organize' | 'maalem' | 'followup'>('info');
   const [organizationStep, setOrganizationStep] = useState<'confirmation' | 'assignment' | 'appointment' | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const [clientAgreed, setClientAgreed] = useState(false);
-  useEffect(() => { setActiveTab('info'); setOrganizationStep(null); setReviewed(false); setClientAgreed(false); setSelectedMaalemId(null); }, [id]);
+  useEffect(() => { setActiveTab(requestedTab === 'maalem' ? 'maalem' : 'info'); setOrganizationStep(null); setReviewed(false); setClientAgreed(false); setSelectedMaalemId(null); }, [id, requestedTab]);
   const [qualification, setQualification] = useState<Record<string, string | number>>({});
   const [note, setNote] = useState({ visibility: 'INTERNAL' as 'INTERNAL' | 'SHARED', body: '' });
   const [contact, setContact] = useState({ channel: 'WHATSAPP', contacted_at: new Date().toISOString().slice(0, 16), result: '', internal_observation: '' });
@@ -524,8 +528,9 @@ export function ServiceRequestDetailPage() {
     <RequestHero request={request} billing={billing} earning={currentEarning} confirmed={confirmed} terminal={terminal} whatsappUrl={whatsappUrl} nextAction={nextAction} onNextAction={openNextAction} />
     {feedback && <div role="status" className={`rounded-lg border px-4 py-3 text-sm ${feedback.includes('enregistr') || feedback.includes('mise à jour') || feedback.includes('succès') || feedback.includes('désaffecté') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>{feedback}</div>}
     <div role="tablist" aria-label="Détail de la demande" className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-      {([{ key: 'info', title: 'Informations', icon: FileText }, { key: 'organize', title: 'Organiser', icon: organizeUnlocked ? CheckCircle2 : LockKeyhole }, { key: 'followup', title: 'Suivi et historique', icon: Clock3, count: followupCount }] as const).map(({ key, title, icon: Icon, ...tab }) => <button key={key} type="button" id={`request-tab-${key}`} role="tab" aria-selected={activeTab === key} aria-controls={`request-panel-${key}`} disabled={key === 'organize' && !organizeUnlocked} onClick={() => { setActiveTab(key); if (key === 'organize') setOrganizationStep(null); }} onKeyDown={(event) => { if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')); const index = tabs.indexOf(event.currentTarget); const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]; target.focus(); target.click(); }} className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-400 ${activeTab === key ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}><Icon className="h-4 w-4 shrink-0" />{title}{'count' in tab && tab.count > 0 && <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${activeTab === key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>{tab.count}</span>}</button>)}
+      {([{ key: 'info', title: 'Informations', icon: FileText }, { key: 'organize', title: 'Organiser', icon: organizeUnlocked ? CheckCircle2 : LockKeyhole }, { key: 'maalem', title: 'Suivi du Maalem', icon: HardHat }, { key: 'followup', title: 'Suivi et historique', icon: Clock3, count: followupCount }] as const).map(({ key, title, icon: Icon, ...tab }) => <button key={key} type="button" id={`request-tab-${key}`} role="tab" aria-selected={activeTab === key} aria-controls={`request-panel-${key}`} disabled={key === 'organize' && !organizeUnlocked} onClick={() => { setActiveTab(key); if (key === 'organize') setOrganizationStep(null); }} onKeyDown={(event) => { if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')); const index = tabs.indexOf(event.currentTarget); const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]; target.focus(); target.click(); }} className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-400 ${activeTab === key ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}><Icon className="h-4 w-4 shrink-0" />{title}{'count' in tab && tab.count > 0 && <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${activeTab === key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>{tab.count}</span>}</button>)}
     </div>
+
     {!organizeUnlocked && activeTab === 'info' && <p className="flex items-center gap-2 text-sm text-slate-500"><LockKeyhole className="h-4 w-4 shrink-0" />Vérifiez les informations puis enregistrez pour organiser la demande.</p>}
     <div id="request-panel-info" role="tabpanel" aria-labelledby="request-tab-info" hidden={activeTab !== 'info'}>
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]"><div className="min-w-0 space-y-5"><Panel title="Vérifier les informations" icon={<Save className="h-5 w-5" />}>
@@ -601,6 +606,9 @@ export function ServiceRequestDetailPage() {
           </details> : <p className="mt-4 text-sm text-slate-500">{terminal ? 'Aucune modification d’affectation n’est disponible pour ce dossier.' : 'Confirmez la demande avec le client pour choisir un Maalem.'}</p>}
 </Panel>{request.current_assignment_id && <button type="button" onClick={() => setOrganizationStep('appointment')} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800">Voir le rendez-vous<ChevronRight className="h-4 w-4" /></button>}</div>}
       {visibleOrganizationStep === 'appointment' && <><div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-white px-4 py-3"><div><p className="text-sm font-semibold text-slate-800">{request.current_assigned_maalem_name || 'Maalem affecté'}</p><p className="mt-1 text-xs text-slate-500">Affectation visible dans son compte</p></div><button type="button" onClick={() => setOrganizationStep('assignment')} className="text-sm font-semibold text-blue-700 underline underline-offset-2">Voir l’affectation</button></div><ServiceInterventionPanel request={request} options={options} onChanged={refreshAll} notes={data.notes} review={data.review} /></>}
+    </div>
+    <div id="request-panel-maalem" role="tabpanel" aria-labelledby="request-tab-maalem" hidden={activeTab !== 'maalem'}>
+      {activeTab === 'maalem' && <ServiceRequestMaalemFollowup requestId={id} />}
     </div>
     <div id="request-panel-followup" role="tabpanel" aria-labelledby="request-tab-followup" hidden={activeTab !== 'followup'}>
       <div className="grid items-start gap-5 xl:grid-cols-2"><div className="min-w-0 space-y-5"><Panel title="Notes et instructions" icon={<MessageCircle className="h-5 w-5" />}><div className="space-y-3">{data.notes.map((item) => <div key={item.id} className={`rounded-lg border p-3 ${item.visibility === 'INTERNAL' ? 'border-amber-200 bg-amber-50' : 'border-blue-200 bg-blue-50'}`}><div className="flex justify-between text-xs font-semibold"><span>{item.visibility === 'INTERNAL' ? 'Note interne — privée' : 'Instruction partageable'}</span><span>{dateTime(item.created_at)}</span></div><p className="mt-2 whitespace-pre-wrap text-sm">{item.body}</p><p className="mt-2 text-xs text-slate-500">{item.actor_name}</p></div>)}</div>

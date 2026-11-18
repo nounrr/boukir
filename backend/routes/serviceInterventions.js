@@ -1,3 +1,4 @@
+import { emitServiceRequestActivityChanged } from '../utils/serviceRequestRealtime.js';
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
@@ -297,6 +298,7 @@ adminServiceInterventionsRouter.put('/by-request/:requestId(\\d+)/schedule', asy
       });
     }
     await connection.commit();
+    emitServiceRequestActivityChanged();
     await dispatchOperationalNotificationsSafely(deliveries);
     res.status(old ? 200 : 201).json({ intervention_id: interventionId, status: 'scheduled', event: wasPlanned ? 'ScheduleUpdated' : 'InterventionScheduled' });
   } catch (error) {
@@ -378,6 +380,7 @@ adminServiceInterventionsRouter.post('/:id(\\d+)/transition', async (req, res, n
       });
     }
     await connection.commit();
+    emitServiceRequestActivityChanged();
     if (nextStatus === 'closed') queueReviewInvitationScheduling(intervention.service_request_id);
     await dispatchOperationalNotificationsSafely(deliveries);
     res.json({ intervention_id: id, status: nextStatus, event });
@@ -433,6 +436,7 @@ maalemRouter.patch('/:id(\\d+)/progress', async (req, res, next) => {
     await history(connection, id, actor, 'ProgressUpdated', mission.status, mission.status,
       { progress_percent: Number(mission.progress_percent) }, { progress_percent: validation.value });
     await connection.commit();
+    emitServiceRequestActivityChanged();
     res.json({ intervention_id: id, status: mission.status, progress_percent: validation.value });
   } catch (error) { await connection.rollback().catch(() => {}); next(error); }
   finally { connection.release(); }
@@ -463,6 +467,7 @@ maalemRouter.patch('/:id(\\d+)/report', async (req, res, next) => {
     );
     await history(connection, id, actor, 'ReportUpdated', mission.status, mission.status, null, value);
     await connection.commit();
+    emitServiceRequestActivityChanged();
     res.json({ intervention_id: id, status: mission.status, report: value });
   } catch (error) { await connection.rollback().catch(() => {}); next(error); }
   finally { connection.release(); }
@@ -524,6 +529,7 @@ maalemRouter.post('/:id(\\d+)/transition', async (req, res, next) => {
       });
     }
     await connection.commit();
+    emitServiceRequestActivityChanged();
     await dispatchOperationalNotificationsSafely(deliveries);
     res.json({ intervention_id: id, status: nextStatus, event });
   } catch (error) { await connection.rollback().catch(() => {}); next(error); }
@@ -565,6 +571,7 @@ maalemRouter.post('/:id(\\d+)/photos', handlePhotos, async (req, res, next) => {
     }
     await history(connection, id, actor, 'PhotosAdded', mission.status, mission.status, null, { phase, photo_ids: ids });
     await connection.commit();
+    emitServiceRequestActivityChanged();
     res.status(201).json({ photo_ids: ids, phase });
   } catch (error) {
     await connection.rollback().catch(() => {});

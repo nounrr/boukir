@@ -115,6 +115,9 @@ export function initializeSocketServer(httpServer) {
     if (socket.user.type === 'employee') {
       socket.join('cash-register-notifications');
     }
+    if (socket.user.type === 'employee' && ['PDG', 'Manager', 'ManagerPlus'].includes(socket.user.role)) {
+      socket.join('service-request-notifications');
+    }
     console.log(`  → Joined room: user:${socket.user.id}`);
 
     // Join PDG users to PDG room for notifications

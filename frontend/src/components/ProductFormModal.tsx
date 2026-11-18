@@ -171,7 +171,7 @@ const validationSchema = Yup.object({
   units: Yup.array().of(
     Yup.object({
       unit_name: Yup.string().required('Nom requis'),
-      conversion_factor: Yup.number().transform(numberTransform()).typeError('Facteur requis').min(0.0001, 'Facteur > 0').required('Facteur requis'),
+      conversion_factor: Yup.number().transform(numberTransform()).typeError('Facteur requis').min(1e-12, 'Facteur > 0').required('Facteur requis'),
       prix_vente: Yup.number()
         .nullable()
         .transform(numberTransform(null))
@@ -2666,13 +2666,13 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                 }}
                                 onBlur={() => {
                                   const current = (formik.values.units?.[index] as any)?.conversion_factor;
-                                  const nextValue = current === '' || current == null ? 1 : Math.max(0.0001, toNonNegativeNum(current));
+                                  const nextValue = current === '' || current == null ? 1 : Math.max(1e-12, toNonNegativeNum(current));
                                   formik.setFieldValue(`units.${index}.conversion_factor`, nextValue);
                                 }}
                                 className="w-full px-2.5 py-1.5 text-sm border-2 border-gray-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
                                 placeholder="1.0"
-                                step="0.0001"
-                                min={0.0001}
+                                step="any"
+                                min={1e-12}
                               />
                               {asStringError((formik.errors.units?.[index] as any)?.conversion_factor) && (
                                 <p className="mt-1 text-xs text-red-600">{asStringError((formik.errors.units?.[index] as any)?.conversion_factor)}</p>

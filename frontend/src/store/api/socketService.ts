@@ -11,6 +11,7 @@ let reconnectAttempts = 0;
 const MAX_RECONNECT_ATTEMPTS = 5;
 type CashRegisterChangeListener = (data: unknown) => void;
 const cashRegisterChangeListeners = new Set<CashRegisterChangeListener>();
+const serviceRequestChangeListeners = new Set<() => void>();
 
 // Notification sound
 const notificationSound = new Audio('../../../public/notification01.mp3');
@@ -124,6 +125,10 @@ export function initializeSocket(token: string, dispatch: AppDispatch, userRole?
     });
   });
 
+  socket.on('service-request:changed', () => {
+    serviceRequestChangeListeners.forEach((listener) => listener());
+  });
+
   // Ping/pong for testing
   socket.on('pong', (data) => {
     console.log('🏓 Pong received:', data);
@@ -156,6 +161,11 @@ export function subscribeCashRegisterChanges(listener: CashRegisterChangeListene
   return () => {
     cashRegisterChangeListeners.delete(listener);
   };
+}
+
+export function subscribeServiceRequestChanges(listener: () => void) {
+  serviceRequestChangeListeners.add(listener);
+  return () => { serviceRequestChangeListeners.delete(listener); };
 }
 
 /**
