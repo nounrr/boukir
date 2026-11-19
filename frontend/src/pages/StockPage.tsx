@@ -1,3 +1,4 @@
+import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { convertStockUnitPrices } from '../utils/stockUnitPrices';
 import { filterStockRowsByUnvalidatedName } from '../utils/stockNameValidation';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
@@ -850,6 +851,8 @@ const StockPage: React.FC = () => {
                     <th className="px-2 py-1 text-right font-semibold">Qté</th>
                     {showInternalPrices && (<th className="px-2 py-1 text-right font-semibold">P.Achat</th>)}
                     <th className="px-2 py-1 text-right font-semibold">P.Vente</th>
+                    <th className="px-2 py-1 text-right font-semibold">PV2</th>
+                    <th className="px-2 py-1 text-right font-semibold">PV3</th>
                     {showInternalPrices && (<th className="px-2 py-1 text-right font-semibold">C.Revient</th>)}
                     {showInternalPrices && (<th className="px-2 py-1 text-right font-semibold">P.Gros</th>)}
                   </tr>
@@ -857,10 +860,10 @@ const StockPage: React.FC = () => {
                 <tbody>
                   {(() => {
                     // Group rows with identical prices, sum their quantities
-                    const grouped: Array<{ key: string; prix_achat: number | null; prix_vente: number | null; cout_revient: number | null; prix_gros: number | null; quantite: number; bons: string[] }> = [];
+                    const grouped: Array<{ key: string; prix_achat: number | null; prix_vente: number | null; prix_vente_2: number | null; cout_revient: number | null; prix_gros: number | null; quantite: number; bons: string[] }> = [];
                     const keyMap = new Map<string, number>();
                     for (const r of snapshotHover.rows) {
-                      const k = `${r.prix_achat ?? ''}|${r.prix_vente ?? ''}|${r.cout_revient ?? ''}|${r.prix_gros ?? ''}`;
+                      const k = `${r.prix_achat ?? ''}|${r.prix_vente ?? ''}|${r.prix_vente_2 ?? ''}|${r.cout_revient ?? ''}|${r.prix_gros ?? ''}`;
                       const idx = keyMap.get(k);
                       if (idx !== undefined) {
                         grouped[idx].quantite += Number(r.quantite || 0);
@@ -871,6 +874,7 @@ const StockPage: React.FC = () => {
                           key: k,
                           prix_achat: r.prix_achat,
                           prix_vente: r.prix_vente,
+                          prix_vente_2: r.prix_vente_2,
                           cout_revient: r.cout_revient,
                           prix_gros: r.prix_gros,
                           quantite: Number(r.quantite || 0),
@@ -884,6 +888,8 @@ const StockPage: React.FC = () => {
                         <td className="px-2 py-1 text-right font-semibold">{formatNum(g.quantite)}</td>
                         {showInternalPrices && (<td className="px-2 py-1 text-right">{g.prix_achat != null ? `${formatNum(g.prix_achat)} DH` : '—'}</td>)}
                         <td className="px-2 py-1 text-right">{g.prix_vente != null ? `${formatNum(g.prix_vente)} DH` : '—'}</td>
+                        <td className="px-2 py-1 text-right">{formatNum(g.prix_vente_2 ?? 0)} DH</td>
+                        <td className="px-2 py-1 text-right">{formatNum(calculateSalePrice3(g.prix_vente_2))} DH</td>
                         {showInternalPrices && (<td className="px-2 py-1 text-right">{g.cout_revient != null ? `${formatNum(g.cout_revient)} DH` : '—'}</td>)}
                         {showInternalPrices && (<td className="px-2 py-1 text-right">{g.prix_gros != null ? `${formatNum(g.prix_gros)} DH` : '—'}</td>)}
                       </tr>
@@ -1602,6 +1608,7 @@ const StockPage: React.FC = () => {
                 {showInternalPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix gros</th>)}
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente 2</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" title="PV2 − 3 % · automatique">Prix vente 3</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
               </tr>
@@ -1978,6 +1985,10 @@ const StockPage: React.FC = () => {
                         </>
                       );
                     })()}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900" title="PV2 − 3 % · automatique">
+                    {formatNum(getUnitDisplayPrices(product).prix_vente_3)} DH
+                    <span className="text-[10px] text-gray-500 ml-1">/ {getSelectedUnitLabel(product)}</span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${product.est_service

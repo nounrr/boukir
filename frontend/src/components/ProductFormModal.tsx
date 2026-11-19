@@ -1,3 +1,4 @@
+import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { isInternalPriceField } from '../utils/internalPrices';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -242,6 +243,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   const getSnapshotEditValue = (snap: any, field: string) => {
     const edit = snapshotEdits[snap.id];
+    if (field === 'prix_vente_3') return calculateSalePrice3(edit?.prix_vente_2 ?? snap.prix_vente_2 ?? 0);
     if (edit && edit[field] !== undefined) return edit[field];
     return snap[field] ?? '';
   };
@@ -2113,7 +2115,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           <div className="mt-6 p-5 bg-gradient-to-br from-gray-50 to-white rounded-xl border border-gray-200 shadow-sm">
             <h3 className="text-base font-bold text-gray-900 mb-4">Calculs automatiques des prix</h3>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Coût de revient */}
               {showInternalPrices && (<div className="space-y-2">
                 <label htmlFor="cout_revient_pourcentage" className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">
@@ -2307,6 +2309,14 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   <div className="text-xs text-gray-500">DH</div>
                 </div>
               </div>
+              <div className="space-y-2">
+                <label htmlFor="prix_vente_3" className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">Prix vente 3</label>
+                <div className="flex items-center min-h-[34px] text-xs text-gray-500">PV2 − 3 % · automatique</div>
+                <div className="text-lg font-semibold text-gray-900 bg-gray-50 px-3 py-2 rounded-xl border-2 border-gray-200 shadow-sm">
+                  <input id="prix_vente_3" type="text" readOnly value={calculateSalePrice3((formik.values as any).prix_vente_2)} className="w-full text-right bg-transparent border-0 focus:outline-none" />
+                  <div className="text-xs text-gray-500">DH</div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -2440,6 +2450,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                   { key: 'prix_vente', label: 'Prix Vente' },
                                   { key: 'prix_vente_pourcentage', label: '% Vente' },
                                   { key: 'prix_vente_2', label: 'Prix Vente 2' },
+                                  { key: 'prix_vente_3', label: 'Prix Vente 3 · PV2 − 3 %' },
                                 ].filter(({ key }) => showInternalPrices || !isInternalPriceField(key)).map(({ key, label }) => (
                                   <div key={key}>
                                     <label className="block text-xs font-semibold text-gray-600 mb-1">{label}</label>
@@ -2447,8 +2458,9 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                       type="text"
                                       inputMode="decimal"
                                       value={getSnapshotEditValue(s, key)}
-                                      disabled={!canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage')}
-                                      onChange={(e) => handleSnapshotFieldChange(s, key, e.target.value)}
+                                      readOnly={key === 'prix_vente_3'}
+                                      disabled={key === 'prix_vente_3' || (!canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage'))}
+                                      onChange={(e) => { if (key !== 'prix_vente_3') handleSnapshotFieldChange(s, key, e.target.value); }}
                                       onBlur={() => {
                                         if (key !== 'quantite') return;
                                         setSnapshotEditField(s.id, key, String(Math.max(0, toNum(getSnapshotEditValue(s, key)))));
@@ -3061,6 +3073,10 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                 <p className="mt-1 text-xs text-red-600">{asStringError(((formik.errors.variants as any)?.[index] as any)?.prix_vente_2)}</p>
                               )}
                             </div>
+                            <div>
+                              <label className="block text-xs font-medium text-gray-500 mb-1">Prix Vente 3 · PV2 − 3 %</label>
+                              <input type="text" readOnly value={calculateSalePrice3((variant as any).prix_vente_2)} className="w-full px-2.5 py-1.5 text-sm border-2 border-gray-200 rounded-lg bg-gray-50" />
+                            </div>
                           </div>
                           </VariantSection>
 
@@ -3113,6 +3129,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                               { key: 'prix_vente', label: 'Prix Vente' },
                                               { key: 'prix_vente_pourcentage', label: '% Vente' },
                                               { key: 'prix_vente_2', label: 'Prix Vente 2' },
+                                              { key: 'prix_vente_3', label: 'Prix Vente 3 · PV2 − 3 %' },
                                             ].filter(({ key }) => showInternalPrices || !isInternalPriceField(key)).map(({ key, label }) => (
                                               <div key={key}>
                                                 <label className="block text-xs font-semibold text-gray-600 mb-1">{label}</label>
@@ -3120,8 +3137,9 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                                   type="text"
                                                   inputMode="decimal"
                                                   value={getSnapshotEditValue(s, key)}
-                                                  disabled={!canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage')}
-                                                  onChange={(e) => handleSnapshotFieldChange(s, key, e.target.value)}
+                                                  readOnly={key === 'prix_vente_3'}
+                                                  disabled={key === 'prix_vente_3' || (!canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage'))}
+                                                  onChange={(e) => { if (key !== 'prix_vente_3') handleSnapshotFieldChange(s, key, e.target.value); }}
                                                   onBlur={() => {
                                                     if (key !== 'quantite') return;
                                                     setSnapshotEditField(s.id, key, String(Math.max(0, toNum(getSnapshotEditValue(s, key)))));

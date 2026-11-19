@@ -219,6 +219,7 @@ export interface ProductVariant {
     prix_vente_pourcentage?: number;
     prix_vente: number;
     prix_vente_2?: number;
+  readonly prix_vente_3?: number;
     stock_quantity: number;
   image_url?: string | null;
   gallery?: Array<{
@@ -359,6 +360,7 @@ export interface Product {
   prix_vente_pourcentage: number;
   prix_vente: number;
   prix_vente_2?: number;
+  readonly prix_vente_3?: number;
   est_service: boolean;
   rappel_non_calcule?: boolean;
   non_stockable?: boolean;
@@ -419,6 +421,7 @@ export interface CreateProductData {
   prix_gros_pourcentage?: number;
   prix_vente_pourcentage?: number;
   prix_vente_2?: number;
+  readonly prix_vente_3?: number;
   est_service?: boolean;
   rappel_non_calcule?: boolean;
   non_stockable?: boolean;

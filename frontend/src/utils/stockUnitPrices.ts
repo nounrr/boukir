@@ -1,3 +1,4 @@
+import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 type Prices = {
   prix_achat?: number | string | null;
   cout_revient?: number | string | null;
@@ -17,5 +18,6 @@ export function convertStockUnitPrices(prices: Prices, factor: number, manualPv:
     prix_gros: convert(prices.prix_gros),
     prix_vente: manualPv != null && Number.isFinite(manualPv) && manualPv > 0 ? manualPv : convert(prices.prix_vente),
     prix_vente_2: convert(prices.prix_vente_2),
+    prix_vente_3: calculateSalePrice3(convert(prices.prix_vente_2)),
   };
 }
