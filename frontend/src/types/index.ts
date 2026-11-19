@@ -506,6 +506,7 @@ export interface Contact {
   is_remise_pour_maalem?: boolean | number;
   bloque?: boolean | number;
   ne_repond_pas?: boolean | number;
+  client_taoufik?: boolean | number;
   rappel_date?: string | null;
   rappel_jours_initial?: number | null;
   rappel_defini_le?: string | null;

@@ -1,3 +1,4 @@
+import { ensureClientTaoufikSchema } from './db/ensureClientTaoufikSchema.js';
 import facturesRouter from './routes/factures.js';
 import { ensureFactureSchema } from './utils/factures.js';
 import express from 'express';
@@ -165,6 +166,7 @@ async function ensureSchemas() {
   await ensureProductRemiseColumns();
   await ensureContactsRemiseBalance();
   await ensureContactsBloqueColumn();
+  await ensureClientTaoufikSchema();
   await ensureBonsRemiseTargetColumns();
   await ensureEcommerceOrdersRemiseColumns();
   await ensureEcommerceOrderItemsRemiseColumns();

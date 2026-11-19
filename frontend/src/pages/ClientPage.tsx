@@ -1,3 +1,5 @@
+import ClientTaoufikCheckbox from '../components/ClientTaoufikCheckbox';
+import { getClientHighlight } from '../utils/clientHighlight';
 import { canDeleteClient } from '../../../shared/clientDeletionPermission.js';
 import DocumentModificationAuthor from '../components/DocumentModificationAuthor';
 import ClientNoResponseCheckbox from '../components/ClientNoResponseCheckbox';
@@ -2385,7 +2387,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
   const [selectedListIds, setSelectedListIds] = useState<Set<number>>(new Set());
   const [isGroupCreateOpen, setIsGroupCreateOpen] = useState(false);
   const [managedGroupId, setManagedGroupId] = useState<number | null>(null);
-  const clientsTableColspan = 17 + (canUseComments ? 1 : 0) + (canUseReminders ? 1 : 0);
+  const clientsTableColspan = 18 + (canUseComments ? 1 : 0) + (canUseReminders ? 1 : 0);
 
   const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleSearchChange = (val: string) => {
@@ -2690,7 +2692,6 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
 
   const renderClientDataRow = (client: Contact, rowLabel: string | number, rowKey?: string) => {
     const isBloque = Boolean(Number(client.bloque ?? 0));
-    const noResponse = Boolean(Number(client.ne_repond_pas ?? 0));
     const clientIdNum = Number(client.id);
     const clientCommentSummary = commentCounts[clientIdNum];
     const commentsTotal = clientCommentSummary?.total ?? 0;
@@ -2698,7 +2699,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
     const clientDisplayName = client.nom_complet || client.societe || `Client #${client.id}`;
     return (
     <React.Fragment key={rowKey ?? client.id}>
-    <tr className={`${noResponse ? 'bg-orange-100 hover:bg-orange-200' : isBloque ? 'bg-red-100 hover:bg-red-200' : isCommentsOpen ? 'bg-indigo-50' : 'hover:bg-blue-50'} transition-colors cursor-pointer`} onClick={() => handleRowClick(client.id)}>
+    <tr className={`${getClientHighlight(client, isCommentsOpen).row} transition-colors cursor-pointer`} onClick={() => handleRowClick(client.id)}>
       <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
         <input
           type="checkbox"
@@ -2779,6 +2780,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
         />
       </td>
       <td className="px-4 py-3 text-center"><ClientNoResponseCheckbox client={client} /></td>
+      <td className="px-4 py-3 text-center"><ClientTaoufikCheckbox client={client} /></td>
       <td className="px-4 py-3 text-right">
         <span className={`font-semibold text-sm ${client.solde < 0 ? 'text-red-600' : client.solde > 0 ? 'text-green-600' : 'text-gray-500'}`}>
           {fmt(client.solde)}
@@ -2796,7 +2798,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
           ? <span className="font-semibold text-sm text-emerald-700">{fmt(client.montant_garantie)}</span>
           : <span className="text-gray-300 text-xs">-</span>}
       </td>
-      <td className={`px-4 py-3 text-right border-l ${noResponse ? 'border-orange-200' : 'bg-yellow-50/60 border-yellow-100'}`}>
+      <td className={`px-4 py-3 text-right border-l ${getClientHighlight(client).total}`}>
         {client.total_cumule !== null && client.total_cumule !== undefined
           ? <span className={`font-bold text-sm ${client.total_cumule > 0 ? 'text-red-600' : client.total_cumule < 0 ? 'text-green-600' : 'text-gray-500'}`}>
               {fmt(client.total_cumule)}
@@ -2946,6 +2948,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
           <td className="px-4 py-3 text-right text-gray-400 text-xs">—</td>
           <td className="px-4 py-3 text-gray-400 text-xs text-center">-</td>
           <td className="px-4 py-3" />
+          <td className="px-4 py-3" />
           <td className="px-4 py-3 text-right">
             <span className={`font-semibold text-sm ${groupSolde < 0 ? 'text-red-600' : groupSolde > 0 ? 'text-green-600' : 'text-gray-500'}`}>
               {fmt(groupSolde)}
@@ -2974,11 +2977,10 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
   const renderMobileClient = (client: Contact, key: string) => {
     const id = Number(client.id);
     const blocked = Boolean(Number(client.bloque ?? 0));
-    const noResponse = Boolean(Number(client.ne_repond_pas ?? 0));
     const commentsOpen = openCommentsClientId === id;
     const commentCount = commentCounts[id]?.total ?? 0;
-    return <article key={key} className={`rounded-xl border p-4 shadow-sm ${noResponse ? 'border-orange-300 bg-orange-100' : blocked ? 'border-red-200 bg-red-50/60' : 'border-gray-200 bg-white'}`}>
-      <div className="mb-2"><ClientNoResponseCheckbox client={client} showLabel /></div>
+    return <article key={key} className={`rounded-xl border p-4 shadow-sm ${getClientHighlight(client).card}`}>
+      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1"><ClientNoResponseCheckbox client={client} showLabel /><ClientTaoufikCheckbox client={client} showLabel /></div>
       <div className="flex items-start gap-3"><input type="checkbox" checked={selectedListIds.has(id)} onChange={() => toggleListRowSelection(id)} aria-label={`Sélectionner ${client.nom_complet || client.societe || id} pour impression`} className="mt-1 h-5 w-5 shrink-0 accent-blue-600" /><div className="min-w-0 flex-1"><Link to={`/clients/${id}`} onClick={() => handleRowClick(id, false)} className="text-left text-base font-bold leading-tight text-gray-900 underline-offset-2 hover:underline">{client.nom_complet || client.societe || `Client #${id}`}</Link><p className="mt-1 font-mono text-xs text-gray-500">ID {id}{client.reference && ` · Réf ${client.reference}`}</p></div>{blocked && <span className="rounded bg-red-100 px-2 py-1 text-xs font-semibold text-red-700">Bloqué</span>}</div>
       {client.societe && <p className="mt-3 flex items-start gap-2 text-sm text-gray-700"><Building2 className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />{client.societe}</p>}
       <div className="mt-3 space-y-1.5 text-xs text-gray-600">{client.telephone && <a href={`tel:${client.telephone}`} className="flex items-center gap-2"><Phone className="h-3.5 w-3.5 text-gray-400" />{client.telephone}</a>}{client.email && <a href={`mailto:${client.email}`} className="flex items-center gap-2 break-all"><Mail className="h-3.5 w-3.5 shrink-0 text-gray-400" />{client.email}</a>}{client.adresse && <p className="flex items-start gap-2"><MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" />{client.adresse}</p>}</div>
@@ -3122,6 +3124,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
                 <th className="text-right px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Dernier paiement</th>
                 <th className="text-center px-4 py-3 font-semibold text-gray-600">Bloque</th>
                 <th className="text-center px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Ne répond pas</th>
+                <th className="text-center px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Client Taoufik</th>
                 <th className="text-right px-4 py-3 font-semibold text-gray-600 cursor-pointer select-none hover:text-blue-600" onClick={() => handleSort('solde')}>
                   Solde <SortIcon col="solde" />
                 </th>

@@ -62,7 +62,7 @@ type ClientBonLineCorrection = {
   unitPrice: number;
 };
 
-const contactsApi = api.injectEndpoints({
+export const contactsApi = api.injectEndpoints({
   endpoints: (builder) => ({
     getPaymentContactDirectory: builder.query<PaymentDirectoryContact[], void>({
       query: () => '/contacts/payment-directory',

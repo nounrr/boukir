@@ -1,0 +1,1 @@
+ALTER TABLE contacts ADD COLUMN client_taoufik TINYINT(1) NOT NULL DEFAULT 0;
