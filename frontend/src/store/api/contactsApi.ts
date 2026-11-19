@@ -171,6 +171,7 @@ export const contactsApi = api.injectEndpoints({
     >({
       query: ({ id, clientId, kind, edits }) => ({
         url: '/contacts/' + clientId + '/history/' + kind + '/' + id + '/lines',
+        headers: { 'x-modification-source': 'client-detail' },
         method: 'PATCH',
         body: { edits },
       }),

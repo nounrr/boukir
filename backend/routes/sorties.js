@@ -1,3 +1,4 @@
+import { historyItemPurchasePriceExpr } from '../utils/historyPurchasePrice.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
 import express from 'express';
@@ -67,6 +68,7 @@ router.get('/', async (_req, res) => {
               'quantite', si.quantite,
               'prix_unitaire', si.prix_unitaire,
               'prix_achat', COALESCE(ps.prix_achat, p.prix_achat),
+              'prix_achat_unite', ${historyItemPurchasePriceExpr('si')},
               'cout_revient', ${averageSnapshotCoutRevientExpr('si')},
               'remise_pourcentage', si.remise_pourcentage,
               'remise_montant', COALESCE(NULLIF(si.remise_montant, 0), (
@@ -199,6 +201,7 @@ router.get('/:id', async (req, res) => {
               'quantite', si.quantite,
               'prix_unitaire', si.prix_unitaire,
               'prix_achat', COALESCE(ps.prix_achat, p.prix_achat),
+              'prix_achat_unite', ${historyItemPurchasePriceExpr('si')},
               'cout_revient', ${averageSnapshotCoutRevientExpr('si')},
               'remise_pourcentage', si.remise_pourcentage,
               'remise_montant', COALESCE(NULLIF(si.remise_montant, 0), (
