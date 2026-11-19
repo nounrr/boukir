@@ -1,7 +1,7 @@
 export function calculatePurchaseIncrease(reference, purchasePrice, factor = 1) {
   const previous = Number(reference.prix_achat);
-  const next = Number(purchasePrice) / Number(factor);
-  if (!(previous > 0) || !(factor > 0) || !Number.isFinite(next) || next <= previous) return null;
+  const next = Number((Number(purchasePrice) / Number(factor)).toFixed(6));
+  if (!Number.isFinite(previous) || !Number.isFinite(Number(factor)) || !(previous > 0) || !(factor > 0) || !Number.isFinite(next) || next <= previous) return null;
   const ratio = next / previous;
   const previousCost = Number(reference.cout_revient ?? previous * (1 + Number(reference.cout_revient_pourcentage || 0) / 100));
   const previousWholesale = Number(reference.prix_gros ?? previous * (1 + Number(reference.prix_gros_pourcentage || 0) / 100));
@@ -38,9 +38,11 @@ export async function getPurchaseIncrease(connection, item) {
   `, [item.variant_id || null, item.product_id, item.variant_id || null]);
   if (!products.length || Number(products[0].est_service)) return null;
   const [snapshots] = await connection.query(
-    `SELECT prix_achat, prix_vente, prix_vente_2, cout_revient, prix_gros,
-      cout_revient_pourcentage, prix_gros_pourcentage
-     FROM product_snapshot WHERE product_id = ? AND variant_id <=> ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+    `SELECT ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.cout_revient, ps.prix_gros,
+      ps.cout_revient_pourcentage, ps.prix_gros_pourcentage
+     FROM product_snapshot ps JOIN bons_commande bc ON bc.id = ps.bon_commande_id
+     WHERE ps.product_id = ? AND ps.variant_id <=> ? AND ps.en_validation = 1
+       AND bc.statut = 'Validé' ORDER BY ps.id DESC LIMIT 1`,
     [item.product_id, item.variant_id || null]
   );
   let factor = 1;

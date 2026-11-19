@@ -1,3 +1,5 @@
+import { ensurePurchasePriceReviewSchema } from './db/ensurePurchasePriceReviewSchema.js';
+import purchasePriceReviewsRouter from './routes/purchasePriceReviews.js';
 import { ensureClientTaoufikSchema } from './db/ensureClientTaoufikSchema.js';
 import facturesRouter from './routes/factures.js';
 import { ensureFactureSchema } from './utils/factures.js';
@@ -167,6 +169,7 @@ async function ensureSchemas() {
   await ensureContactsRemiseBalance();
   await ensureContactsBloqueColumn();
   await ensureClientTaoufikSchema();
+  await ensurePurchasePriceReviewSchema();
   await ensureBonsRemiseTargetColumns();
   await ensureEcommerceOrdersRemiseColumns();
   await ensureEcommerceOrderItemsRemiseColumns();
@@ -466,6 +469,7 @@ app.use('/api/vehicules', vehiculesRouter);
 // Documents séparés
 app.use('/api/bons', bonsRouter);
 app.use('/api/commandes', commandesRouter);
+app.use('/api/purchase-price-reviews', purchasePriceReviewsRouter);
 app.use('/api/sorties', sortiesRouter);
 app.use('/api/comptant', comptantRouter);
 app.use('/api/charges', chargesRouter);

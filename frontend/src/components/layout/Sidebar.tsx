@@ -1,3 +1,4 @@
+import { useGetPurchasePriceReviewAccessQuery } from '../../store/api/purchasePriceReviewsApi';
 import { useGetFacturesAccessQuery } from '../../store/api/facturesApi';
 import { useGetProjetsAccessQuery } from '../../store/api/projetsApi';
 import React from 'react';
@@ -94,6 +95,8 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
     refetchOnFocus: true,
   });
   const canViewSalePriceCorrections = user?.role === 'PDG' || salePriceCorrectionAccess?.allowed === true;
+  const { data: purchaseReviewAccess } = useGetPurchasePriceReviewAccessQuery(undefined, { skip: !user?.role, refetchOnFocus: true });
+  const canViewPurchaseReviews = purchaseReviewAccess?.allowed === true;
   const { data: archivedProductsAccess } = useGetArchivedProductsAccessQuery(undefined, {
     skip: !user?.role,
     pollingInterval: 30000,
@@ -146,6 +149,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
         { name: 'Produits Translate', href: '/products/translate', icon: Languages, show: !isChefChauffeur },
         { name: 'Correction noms', href: '/products/name-corrections', icon: FileCheck2, show: !isChefChauffeur },
         { name: 'Correction prix ventes', href: '/products/sale-price-corrections', icon: CircleDollarSign, show: canViewSalePriceCorrections },
+        { name: 'Hausses prix d’achat', href: '/products/purchase-price-reviews', icon: BadgeDollarSign, show: canViewPurchaseReviews },
         { name: 'Solver prix achat', href: '/solver-prix-achat', icon: BadgeDollarSign, show: user?.role !== 'Chauffeur' && canViewInternalPrices(user) },
         { name: 'Solver catégorie', href: '/solver-categorie', icon: FolderTree, show: !isChefChauffeur },
       ],

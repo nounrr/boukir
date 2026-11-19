@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateReviewPrices,validateReviewSelection,sameCatalogPrices} from './purchasePriceReviews.js';
+import {purchaseReviewAccess} from '../routes/purchasePriceReviews.js';
+
+test('manual prices preserve zeros and reject blanks, nonfinite, negative or overflowing values',()=>{
+ const p={sale_price:150,sale_price_2:140,cost_price:105,wholesale_price:120};
+ assert.equal(validateReviewPrices(p,100).sale_percentage,50);
+ assert.equal(validateReviewPrices({...p,sale_price_2:0},100).sale_price_2,0);
+ for(const invalid of ['',null,false,[],NaN,Infinity,-1,1e12]) assert.throws(()=>validateReviewPrices({...p,cost_price:invalid},100));
+ assert.throws(()=>validateReviewPrices({...p,sale_price:2000},100),/pourcentage/);
+ assert.throws(()=>validateReviewSelection([{id:1,revision:1},{id:1,revision:1}]));
+ assert.throws(()=>validateReviewSelection([]));
+ assert.equal(sameCatalogPrices({prix_achat:0},{prix_achat:null}),false);
+});
+
+test('purchase reviews do not bypass internal-price or employee validation restrictions',()=>{
+ assert.deepEqual(purchaseReviewAccess({role:'PDG'}),{allowed:true,can_validate:true});
+ assert.deepEqual(purchaseReviewAccess({role:'Manager',acces_prix_internes:1}),{allowed:true,can_validate:false});
+ assert.deepEqual(purchaseReviewAccess({role:'ManagerPlus',cin:'K601598',acces_prix_internes:1,acces_correction_prix_vente:1}),{allowed:true,can_validate:false});
+ assert.deepEqual(purchaseReviewAccess({role:'ManagerPlus',acces_prix_internes:0,acces_correction_prix_vente:1}),{allowed:false,can_validate:false});
+});
+
+test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cannot be applied twice', {skip:process.env.RUN_DB_TESTS!=='1'}, async()=>{
+ const {default:pool}=await import('../db/pool.js');
+ const {ensurePurchasePriceReviewSchema}=await import('../db/ensurePurchasePriceReviewSchema.js');
+ const {ensureSalePrice3Schema}=await import('../db/ensureSalePrice3Schema.js');
+ const {default:express}=await import('express');
+ const {default:reviewRouter}=await import('../routes/purchasePriceReviews.js');
+ const connection=await pool.getConnection();
+ const [[{originalDb}]]=await connection.query('SELECT DATABASE() originalDb');
+ const fixtureDb='boukir_review_test_'+Date.now();
+ assert.match(fixtureDb,/^boukir_review_test_\d+$/);
+ const saved={query:pool.query,execute:pool.execute,getConnection:pool.getConnection};
+ let server;
+ try {
+  await connection.query('CREATE DATABASE `'+fixtureDb+'`');
+  const tables=['products','product_variants','product_units','product_snapshot','bons_commande','commande_items','contacts','vehicules','livraisons','employees',
+   'sortie_items','comptant_items','ecommerce_order_items','ecommerce_order_item_snapshot_allocations','avoir_client_items','avoir_comptant_items','avoir_fournisseur_items','avoir_ecommerce_items'];
+  for(const table of tables) await connection.query(`CREATE TABLE \`${fixtureDb}\`.\`${table}\` LIKE \`${originalDb}\`.\`${table}\``);
+  await connection.query('USE `'+fixtureDb+'`');
+  await ensurePurchasePriceReviewSchema(connection);await ensureSalePrice3Schema(connection);
+  pool.query=connection.query.bind(connection);pool.execute=connection.execute.bind(connection);
+  pool.getConnection=async()=>({query:connection.query.bind(connection),execute:connection.execute.bind(connection),beginTransaction:connection.beginTransaction.bind(connection),commit:connection.commit.bind(connection),rollback:connection.rollback.bind(connection),release(){}});
+  const {default:commandesRouter}=await import('../routes/commandes.js');
+  // Route-level harness: authentication is supplied as already validated by the app.
+  const app=express();app.use(express.json());
+  app.use((req,res,next)=>{req.user={_currentUserValidated:true,id:1,role:req.headers['x-role']||'PDG',cin:req.headers['x-cin']||'',acces_prix_internes:1,acces_correction_prix_vente:1};next();});
+  app.use('/commandes',commandesRouter);app.use('/reviews',reviewRouter);
+  app.use((error,req,res,next)=>res.status(500).json({message:error.message}));
+  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+  const base='http://127.0.0.1:'+server.address().port;
+  const call=async(path,method='GET',body,headers={})=>{
+   const res=await fetch(base+path,{method,headers:{'Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)});
+   const data=await res.json();return {status:res.status,data};
+  };
+  const ok=async(path,method,body,headers)=>{const r=await call(path,method,body,headers);assert.ok(r.status<300,JSON.stringify(r));return r.data;};
+  await connection.query("INSERT INTO products (id,designation,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros,cout_revient_pourcentage,prix_gros_pourcentage,prix_vente_pourcentage) VALUES (1,'Fixture',100,150,140,105,120,5,20,50),(2,'Parent',999,999,999,999,999,0,0,0)");
+  await connection.query("INSERT INTO product_variants (id,product_id,variant_name,reference,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros,stock_quantity) VALUES (7,2,'Fixture variant','V7',2,3,2.8,2.1,2.4,0)");
+  await connection.query("INSERT INTO product_units (id,product_id,unit_name,conversion_factor,is_default) VALUES (9,2,'Pack',50,0)");
+  const payload=(price=120,status='En attente',product=1,variant=null,unit=null)=>({date_creation:'2026-11-19',montant_total:price,statut:status,created_by:1,items:[{product_id:product,variant_id:variant,unit_id:unit,quantite:1,prix_unitaire:price,total:price}]});
+  const prices=async(id=1)=>{const [[r]]=await connection.query('SELECT prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros,prix_vente_3 FROM products WHERE id=?',[id]);return Object.fromEntries(Object.entries(r).map(([k,v])=>[k,Number(v)]));};
+  const original=await prices();
+  assert.equal((await call('/commandes','POST',payload(120,'Validé',1,null,9))).status,400);
+  assert.deepEqual(await prices(),original);
+  // A historical validated bon is not enrolled merely because it is edited.
+  await connection.query("INSERT INTO bons_commande (id,date_creation,montant_total,statut,created_by) VALUES (80,'2026-11-18',100,'Validé',1)");
+  await connection.query('INSERT INTO commande_items (bon_commande_id,product_id,quantite,prix_unitaire,total) VALUES (80,1,1,100,100)');
+  await connection.query('INSERT INTO product_snapshot (product_id,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros,quantite,bon_commande_id,en_validation) VALUES (1,100,150,140,105,120,1,80,1)');
+  await ok('/commandes/80','PUT',payload(110,'Validé'));
+  assert.equal((await ok('/reviews')).total,0);
+  const draft=await ok('/commandes','POST',payload());
+  assert.deepEqual(await prices(),original);assert.equal((await ok('/reviews')).total,0);
+  await ok(`/commandes/${draft.id}/statut`,'PATCH',{statut:'Validé'});
+  assert.deepEqual(await prices(),original);
+  let pending=(await ok('/reviews')).data;assert.equal(pending.length,1);
+  let row=pending[0];assert.equal(Number(row.purchase_price),120);assert.equal(Number(row.previous_purchase_price),110);
+  const [[lot]]=await connection.query('SELECT * FROM product_snapshot WHERE bon_commande_id=?',[draft.id]);
+  assert.equal(Number(lot.cout_revient),105);assert.equal(Number(lot.prix_gros),120);
+  await ok(`/commandes/${draft.id}/statut`,'PATCH',{statut:'Validé'});
+  assert.equal((await ok('/reviews')).total,1);
+  const selection={items:[{id:Number(row.id),revision:row.revision,prices:{sale_price:190,sale_price_2:180,cost_price:130,wholesale_price:150}}]};
+  assert.equal((await call('/reviews/apply','POST',selection,{'x-cin':'K601598','x-role':'ManagerPlus'})).status,403);
+  assert.equal((await call('/reviews/apply','POST',{items:[{...selection.items[0],prices:{...selection.items[0].prices,cost_price:''}}]})).status,400);
+  assert.deepEqual(await prices(),original);
+  await ok('/reviews/apply','POST',selection);
+  assert.equal((await call('/reviews/apply','POST',selection)).status,409);
+  const after=await prices();assert.equal(after.prix_achat,120);assert.equal(after.prix_vente,190);assert.equal(after.prix_vente_3,174.6);
+  const [[oldLot]]=await connection.query('SELECT prix_vente,cout_revient FROM product_snapshot WHERE bon_commande_id=80');
+  assert.equal(Number(oldLot.prix_vente),150);assert.equal(Number(oldLot.cout_revient),105);
+  const [[appliedLot]]=await connection.query('SELECT prix_vente,cout_revient,prix_vente_3 FROM product_snapshot WHERE bon_commande_id=?',[draft.id]);
+  assert.equal(Number(appliedLot.prix_vente),190);assert.equal(Number(appliedLot.cout_revient),130);assert.equal(Number(appliedLot.prix_vente_3),174.6);
+  // Direct validation and alternate units produce a pending variant-only proposal.
+  const variant=await ok('/commandes','POST',payload(150,'Validé',2,7,9));
+  row=(await ok('/reviews')).data[0];assert.equal(Number(row.purchase_price),3);assert.equal(Number(row.previous_purchase_price),2);
+  const [[parent]]=await connection.query('SELECT prix_achat FROM products WHERE id=2');assert.equal(Number(parent.prix_achat),999);
+  await ok('/reviews/apply','POST',{items:[{id:Number(row.id),revision:row.revision,prices:{sale_price:4.5,sale_price_2:4.2,cost_price:3.15,wholesale_price:3.6}}]});
+  const [[v]]=await connection.query('SELECT prix_achat,prix_vente,prix_vente_3 FROM product_variants WHERE id=7');
+  assert.equal(Number(v.prix_achat),3);assert.equal(Number(v.prix_vente),4.5);assert.equal(Number(v.prix_vente_3),4.074);
+  const [[unchangedParent]]=await connection.query('SELECT prix_achat FROM products WHERE id=2');assert.equal(Number(unchangedParent.prix_achat),999);
+  const next=await ok('/commandes','POST',payload(150,'En attente'));
+  await ok(`/commandes/${next.id}`,'PUT',payload(150,'Validé'));
+  row=(await ok('/reviews')).data[0];assert.equal(Number(row.bon_commande_id),next.id);
+  // Editing purchase price invalidates the old selection and recalculates a proposal.
+  await ok(`/commandes/${next.id}`,'PUT',payload(160,'Validé'));
+  assert.equal((await call('/reviews/apply','POST',{items:[{id:Number(row.id),revision:row.revision,prices:selection.items[0].prices}]})).status,409);
+  row=(await ok('/reviews')).data[0];assert.equal(Number(row.purchase_price),160);
+  await ok(`/commandes/${next.id}/statut`,'PATCH',{statut:'Annulé'});
+  assert.equal((await ok('/reviews')).total,0);
+  await ok(`/commandes/${next.id}/statut`,'PATCH',{statut:'Validé'});
+  assert.equal((await ok('/reviews')).total,1);
+  row=(await ok('/reviews')).data[0];
+  await ok('/reviews/dismiss','POST',{items:[{id:Number(row.id),revision:row.revision}]});
+  assert.equal((await ok('/reviews')).total,0);assert.equal((await prices()).prix_vente,190);
+  // A later validated purchase prevents an older proposal from overwriting prices.
+  const earlier=await ok('/commandes','POST',payload(200,'Validé'));
+  const earlierRow=(await ok('/reviews')).data[0];
+  const later=await ok('/commandes','POST',payload(220,'Validé'));
+  const laterRow=(await ok('/reviews')).data[0];
+  const decision=r=>({id:Number(r.id),revision:r.revision,prices:{sale_price:300,sale_price_2:280,cost_price:230,wholesale_price:260}});
+  assert.equal((await call('/reviews/apply','POST',{items:[decision(earlierRow)]})).status,409);
+  // Catalogue changes also require a fresh, deliberate review rather than silently overwriting them.
+  await connection.query('UPDATE products SET prix_vente=191 WHERE id=1');
+  assert.equal((await call('/reviews/apply','POST',{items:[decision(laterRow)]})).status,409);
+  await connection.query('UPDATE products SET prix_vente=190 WHERE id=1');
+  await ok('/reviews/apply','POST',{items:[decision(laterRow)]});
+  const [[superseded]]=await connection.query('SELECT status FROM purchase_price_reviews WHERE id=?',[earlierRow.id]);
+  assert.equal(superseded.status,'superseded');
+  assert.equal((await prices()).prix_vente,300);
+  const removed=await ok('/commandes','POST',payload(240,'Validé'));
+  await ok('/commandes/'+removed.id,'DELETE');assert.equal((await ok('/reviews')).total,0);
+ } finally {
+  if(server) await new Promise(resolve=>server.close(resolve));
+  Object.assign(pool,saved);
+  await connection.rollback();await connection.query('USE `'+originalDb+'`');
+  await connection.query('DROP DATABASE IF EXISTS `'+fixtureDb+'`');
+  connection.release();await pool.end();
+ }
+});

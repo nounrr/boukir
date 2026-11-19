@@ -6,6 +6,7 @@ import { canManageBon, canValidate } from '../utils/permissions.js';
 import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
 import { buildCommandeStockDeltaMaps } from '../utils/commandeStock.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
+import { syncPurchasePriceReviews, ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
 import { getPurchaseIncrease } from '../utils/purchasePriceIncrease.js';
 
 const router = express.Router();
@@ -315,40 +316,9 @@ router.post('/', verifyToken, async (req, res) => {
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
 
-    // Calculate every increase before updating the catalogue to avoid compounding
-    // when the same product appears on several lines of this purchase.
-    if (st !== 'Annulé') {
-      const increases = new Map();
-      for (const item of normalizedItems) {
-        await connection.query('SELECT id FROM products WHERE id = ? FOR UPDATE', [item.product_id]);
-        const increase = await getPurchaseIncrease(connection, item);
-        const key = `${item.product_id}:${item.variant_id || 0}`;
-        if (increase && (!increases.has(key) || increase.purchase_price > increases.get(key).increase.purchase_price)) {
-          increases.set(key, { item, increase });
-        }
-      }
-      for (const { item, increase } of increases.values()) {
-        if (item.variant_id) {
-          await connection.query(
-            `UPDATE product_variants
-             SET prix_achat = ?, prix_vente = ?, prix_vente_2 = ?, prix_gros = ?, cout_revient = ?,
-                 prix_gros_pourcentage = ?, cout_revient_pourcentage = ?
-             WHERE id = ? AND product_id = ?`,
-            [increase.purchase_price, increase.sale_price, increase.sale_price_2, increase.wholesale_price,
-              increase.cost_price, increase.wholesale_percentage, increase.cost_percentage, item.variant_id, item.product_id]
-          );
-        } else {
-          await connection.query(
-            `UPDATE products
-             SET prix_achat = ?, prix_vente = ?, prix_vente_2 = ?, prix_gros = ?, cout_revient = ?,
-                 prix_gros_pourcentage = ?, cout_revient_pourcentage = ?
-             WHERE id = ?`,
-            [increase.purchase_price, increase.sale_price, increase.sale_price_2, increase.wholesale_price,
-              increase.cost_price, increase.wholesale_percentage, increase.cost_percentage, item.product_id]
-          );
-        }
-      }
-    }
+    // Purchase increases are reviewed separately; creating a bon never raises catalogue prices.
+    if (st === 'Validé') await ensureDirectValidatedCommandeSnapshots(connection, commandeId);
+    await syncPurchasePriceReviews(connection, commandeId, { enroll: st === 'Validé' });
 
   await saveBonGerantNumber(connection, 'bons_commande', commandeId, req.body?.numero_gerant, req.user);
     await connection.commit();
@@ -357,7 +327,7 @@ router.post('/', verifyToken, async (req, res) => {
   } catch (error) {
     await connection.rollback();
     console.error('Erreur lors de la création du bon de commande:', error);
-    res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message || String(error) });
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Erreur du serveur', error: error?.sqlMessage || error?.message || String(error) });
   } finally {
     connection.release();
   }
@@ -669,7 +639,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       }
 
       // After snapshot insertion, apply pricing rules for a changed purchase price:
-      // - cout_revient and prix_gros keep their percentages and recompute their prices
+      // - cost/wholesale amounts remain fixed until an explicit price review approval
       // - prix_vente stays fixed and only its percentage is recomputed
       await connection.execute(
         `UPDATE product_snapshot ps
@@ -685,13 +655,13 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
             AND ((ci.variant_id IS NULL AND ps.variant_id IS NULL) OR (ci.variant_id = ps.variant_id))
           SET
             ps.prix_achat = ci.prix_unitaire,
-            ps.cout_revient = CASE
-              WHEN ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN ps.cout_revient
-              ELSE ci.prix_unitaire * (1 + (COALESCE(ps.cout_revient_pourcentage, 0) / 100))
+            ps.cout_revient_pourcentage = CASE
+              WHEN ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN LEAST(GREATEST(COALESCE(ps.cout_revient_pourcentage,0),-999.99),999.99)
+              ELSE LEAST(GREATEST(ROUND(((ps.cout_revient / ci.prix_unitaire)-1)*100,2),-999.99),999.99)
             END,
-            ps.prix_gros = CASE
-              WHEN ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN ps.prix_gros
-              ELSE ci.prix_unitaire * (1 + (COALESCE(ps.prix_gros_pourcentage, 0) / 100))
+            ps.prix_gros_pourcentage = CASE
+              WHEN ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN LEAST(GREATEST(COALESCE(ps.prix_gros_pourcentage,0),-999.99),999.99)
+              ELSE LEAST(GREATEST(ROUND(((ps.prix_gros / ci.prix_unitaire)-1)*100,2),-999.99),999.99)
             END,
             ps.prix_vente_pourcentage = CASE
               WHEN ps.prix_vente IS NULL OR ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN LEAST(GREATEST(COALESCE(ps.prix_vente_pourcentage, 0), -999.99), 999.99)
@@ -804,6 +774,8 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       }
     }
 
+    await syncPurchasePriceReviews(connection, id, { enroll: enteringValidation });
+
     // Charger la version enrichie pour réponse
     const [rows] = await connection.execute(`
       SELECT bc.*, f.nom_complet AS fournisseur_nom, v.nom AS vehicule_nom
@@ -818,7 +790,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
   } catch (error) {
     await connection.rollback();
     console.error('PATCH /commandes/:id/statut', error);
-    res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message });
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Erreur du serveur', error: error?.sqlMessage || error?.message });
   } finally {
     connection.release();
   }
@@ -1110,7 +1082,7 @@ router.put('/:id', verifyToken, async (req, res) => {
 
       // NOTE: percentages are defined relative to prix_achat (same formula as ProductModal: price = prix_achat * (1 + pct/100)).
       // Business rule when purchase price changes:
-      // - keep cout_revient_pourcentage and prix_gros_pourcentage fixed, recompute their prices
+      // - keep cost/wholesale amounts fixed; only refresh percentages for the actual purchase
       // - keep prix_vente fixed, recompute only prix_vente_pourcentage
       await connection.execute(
         `UPDATE product_snapshot ps
@@ -1131,13 +1103,13 @@ router.put('/:id', verifyToken, async (req, res) => {
             ps.quantite = ci.quantite,
             ps.en_validation = ?,
             ps.created_at = COALESCE(bc.date_creation, bc.created_at, ps.created_at),
-            ps.cout_revient = CASE
-              WHEN ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN ps.cout_revient
-              ELSE ci.prix_unitaire * (1 + (COALESCE(ps.cout_revient_pourcentage, 0) / 100))
+            ps.cout_revient_pourcentage = CASE
+              WHEN ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN LEAST(GREATEST(COALESCE(ps.cout_revient_pourcentage,0),-999.99),999.99)
+              ELSE LEAST(GREATEST(ROUND(((ps.cout_revient / ci.prix_unitaire)-1)*100,2),-999.99),999.99)
             END,
-            ps.prix_gros = CASE
-              WHEN ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN ps.prix_gros
-              ELSE ci.prix_unitaire * (1 + (COALESCE(ps.prix_gros_pourcentage, 0) / 100))
+            ps.prix_gros_pourcentage = CASE
+              WHEN ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN LEAST(GREATEST(COALESCE(ps.prix_gros_pourcentage,0),-999.99),999.99)
+              ELSE LEAST(GREATEST(ROUND(((ps.prix_gros / ci.prix_unitaire)-1)*100,2),-999.99),999.99)
             END,
             ps.prix_vente_pourcentage = CASE
               WHEN ps.prix_vente IS NULL OR ci.prix_unitaire IS NULL OR ci.prix_unitaire = 0 THEN LEAST(GREATEST(COALESCE(ps.prix_vente_pourcentage, 0), -999.99), 999.99)
@@ -1165,6 +1137,7 @@ router.put('/:id', verifyToken, async (req, res) => {
       }
     }
 
+    await syncPurchasePriceReviews(connection, id, { enroll: oldStatut !== 'Validé' && st === 'Validé' });
     await saveBonGerantNumber(connection, 'bons_commande', id, req.body?.numero_gerant, req.user);
     await connection.commit();
     res.json({ message: 'Bon de commande mis à jour avec succès' });
@@ -1248,6 +1221,7 @@ router.delete('/:id', verifyToken, async (req, res) => {
     }
 
     await connection.execute('DELETE FROM livraisons WHERE bon_type = "Commande" AND bon_id = ?', [id]);
+    await connection.execute("UPDATE purchase_price_reviews SET status='cancelled',decided_at=NOW(),revision=revision+1 WHERE bon_commande_id=? AND status='pending'", [id]);
     const [result] = await connection.execute('DELETE FROM bons_commande WHERE id = ?', [id]);
     if (result.affectedRows === 0) {
       await connection.rollback();

@@ -273,7 +273,7 @@ export const bonsApi = api.injectEndpoints({
         return [
           { type: actualTagType, id: 'LIST' },
           { type: 'Bon', id: 'LIST' },
-          ...(type === 'Commande' ? [{ type: 'Product' as const }] : []),
+          ...(type === 'Commande' ? [{ type: 'Product' as const }, { type: 'PurchasePriceReview' as const }] : []),
           ...(!_error && (type === 'Sortie' || type === 'Comptant')
             ? [{ type: 'Employee' as const, id: 'ME_BON_AUTHORIZATIONS' }]
             : []),
@@ -364,6 +364,7 @@ export const bonsApi = api.injectEndpoints({
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
           { type: 'Product', id: 'LIST' },
+          'PurchasePriceReview',
           { type: 'Employee', id: 'ME_BON_AUTHORIZATIONS' },
           'Contact',
         ];
@@ -584,6 +585,7 @@ export const bonsApi = api.injectEndpoints({
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
           { type: 'Product', id: 'LIST' },
+          'PurchasePriceReview',
           'Contact',
         ];
       },
@@ -706,6 +708,7 @@ export const bonsApi = api.injectEndpoints({
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
           { type: 'Product', id: 'LIST' },
+          'PurchasePriceReview',
           'Contact', // Solde cumulé dépend du statut des bons
           ...(!_error && (type === 'Sortie' || type === 'Comptant')
             ? [{ type: 'Employee' as const, id: 'ME_BON_AUTHORIZATIONS' }]

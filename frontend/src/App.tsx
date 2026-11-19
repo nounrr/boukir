@@ -83,6 +83,7 @@ const ProjetsPage = React.lazy(() => import('./pages/ProjetsPage'));
 const SolverPrixAchatPage = React.lazy(() => import('./pages/SolverPrixAchatPage'));
 const SolverCategoriePage = React.lazy(() => import('./pages/SolverCategoriePage'));
 const SalePriceCorrectionsPage = React.lazy(() => import('./pages/SalePriceCorrectionsPage'));
+const PurchasePriceReviewsPage = React.lazy(() => import('./pages/PurchasePriceReviewsPage'));
 
 // Les pages les plus volumineuses sont chargées uniquement lorsqu'elles sont ouvertes.
 const StockPage = React.lazy(() => import('./pages/StockPage'));
@@ -939,6 +940,17 @@ const AppContent: React.FC = () => {
             <ProtectedRoute requiredRoles={['PDG','Manager','ManagerPlus','Employé']}>
               <LayoutWithAccessCheck>
                 <SolverCategoriePage />
+              </LayoutWithAccessCheck>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/products/purchase-price-reviews"
+          element={
+            <ProtectedRoute>
+              <LayoutWithAccessCheck>
+                <PurchasePriceReviewsPage />
               </LayoutWithAccessCheck>
             </ProtectedRoute>
           }

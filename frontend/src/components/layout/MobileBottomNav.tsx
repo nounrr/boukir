@@ -1,3 +1,4 @@
+import { useGetPurchasePriceReviewAccessQuery } from '../../store/api/purchasePriceReviewsApi';
 import { useGetFacturesAccessQuery } from '../../store/api/facturesApi';
 import { useGetProjetsAccessQuery } from '../../store/api/projetsApi';
 import React, { useState } from 'react';
@@ -47,6 +48,8 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
     refetchOnFocus: true,
   });
   const canViewSalePriceCorrections = user?.role === 'PDG' || salePriceCorrectionAccess?.allowed === true;
+  const { data: purchaseReviewAccess } = useGetPurchasePriceReviewAccessQuery(undefined, { skip: !user?.role, refetchOnFocus: true });
+  const canViewPurchaseReviews = purchaseReviewAccess?.allowed === true;
   const { data: archivedProductsAccess } = useGetArchivedProductsAccessQuery(undefined, {
     skip: !user?.role,
     pollingInterval: 30000,
@@ -95,6 +98,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
         { name: 'Produits archivés', to: '/products/archived', show: canViewArchivedProducts },
         { name: 'Solver prix achat', to: '/solver-prix-achat', show: user?.role === 'PDG' },
         { name: 'Correction prix ventes', to: '/products/sale-price-corrections', show: canViewSalePriceCorrections },
+        { name: 'Hausses prix d’achat', to: '/products/purchase-price-reviews', show: canViewPurchaseReviews },
       ],
     },
     {
