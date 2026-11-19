@@ -1,3 +1,4 @@
+import type { SalePublicationChoice } from '../../utils/salePricePublication';
 import { api } from './apiSlice';
 import type { Product, CreateProductData, ProductImageTarget } from '../../types';
 
@@ -13,6 +14,7 @@ export interface HistoricalSalePrice {
 }
 
 export interface SalePriceCorrectionRow {
+  ecom_published: boolean;
   product_id: number;
   variant_id: number | null;
   active_variant_count: number;
@@ -46,6 +48,7 @@ export interface WebSalePriceResult {
 }
 
 export interface SalePriceCorrectionRequest {
+  ecom_published: boolean;
   id: number;
   product_id: number;
   variant_id: number | null;
@@ -326,6 +329,7 @@ const productsApi = api.injectEndpoints({
     correctBonProductPrices: builder.mutation<
       { success: boolean; updatedProducts: number; updatedVariants: number; updatedSnapshots: number },
       {
+        publication?: SalePublicationChoice[];
         corrections: Array<{
           product_id: number;
           variant_id?: number | null;
@@ -368,6 +372,7 @@ const productsApi = api.injectEndpoints({
     updateSalePriceCorrections: builder.mutation<
       { success: boolean; processed: number; pending_validation?: boolean; queued?: number; updatedProducts?: number; updatedVariants?: number; updatedSnapshots?: number },
       {
+        publication?: SalePublicationChoice[];
         corrections: Array<{
           product_id: number;
           variant_id: number | null;
@@ -398,7 +403,7 @@ const productsApi = api.injectEndpoints({
 
     decideSalePriceCorrectionRequests: builder.mutation<
       { success: boolean; decision: 'approve' | 'reject'; processed: number; failed: Array<{ id: number; message: string }> },
-      { ids: number[]; decision: 'approve' | 'reject' }
+      { ids: number[]; decision: 'approve' | 'reject'; publication?: SalePublicationChoice[] }
     >({
       query: (body) => ({ url: '/products/sale-price-corrections/requests/decide', method: 'POST', body }),
       invalidatesTags: ['Product', 'SalePriceCorrectionRequest'],

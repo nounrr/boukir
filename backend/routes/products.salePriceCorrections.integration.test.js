@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { salePriceCorrectionAction } from '../../frontend/src/utils/salePriceChoice.ts';
+import { applySalePublicationChoices } from '../utils/salePricePublication.js';
 
 // Opt-in, loopback MySQL only. All writes target connection-local TEMPORARY
 // tables shadowing the catalogue tables; no real product is changed.
@@ -25,7 +26,7 @@ test('sale price corrections persist to catalogue and stock', {
         id INT PRIMARY KEY, product_id INT, variant_id INT,
         prix_vente DECIMAL(15,6), prix_vente_2 DECIMAL(15,2),
         quantite DECIMAL(15,3) DEFAULT 1, en_validation INT DEFAULT 1,
-        is_deleted INT DEFAULT 0, sale_price_corrected_at DATETIME,
+        is_deleted INT DEFAULT 0, ecom_published INT DEFAULT 0, sale_price_corrected_at DATETIME,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME, updated_by INT
       ) ENGINE=InnoDB`);
@@ -46,12 +47,13 @@ test('sale price corrections persist to catalogue and stock', {
         expected_prix_vente: 140, expected_prix_vente_2: 140,
       };
     }
-    async function apply(corrections) {
+    async function apply(corrections,publication=[]) {
       const { normalized, error } = normalizeSalePriceCorrections({ corrections });
       assert.equal(error, undefined);
       await connection.beginTransaction();
       try {
         const result = await applySalePriceCorrections(connection, normalized, null, true);
+        await applySalePublicationChoices(connection,publication,null);
         await connection.commit();
         return result;
       } catch (error) {
@@ -129,6 +131,19 @@ test('sale price corrections persist to catalogue and stock', {
         assert.equal(Number(row.prix_vente), 0);
         assert.equal(row.sale_price_corrected_at, null);
       }
+    });
+    await t.test('publication and unpublication commit with the corrected prices; a conflict rolls both back',async()=>{
+      await reset();
+      const choice={product_id:6190,ecom_published:true,expected_ecom_published:false};
+      await apply([correction(93,160,150)],[choice]);
+      const published=async()=>Number((await connection.query('SELECT ecom_published FROM products WHERE id=6190'))[0][0].ecom_published);
+      assert.equal(await published(),1);
+      await assert.rejects(apply([{...correction(93,170,155),expected_prix_vente:160,expected_prix_vente_2:150}],[choice]),{httpStatus:409});
+      assert.equal(Number((await stored()).variant.prix_vente),160);assert.equal(await published(),1);
+      await apply([{...correction(93,170,155),expected_prix_vente:160,expected_prix_vente_2:150}],[{...choice,ecom_published:false,expected_ecom_published:true}]);
+      assert.equal(await published(),0);assert.equal(Number((await stored()).variant.prix_vente),170);
+      await apply([{...correction(93,180,160),expected_prix_vente:170,expected_prix_vente_2:155}]);
+      assert.equal(await published(),0,'legacy requests without a checkbox choice preserve publication');
     });
   } finally {
     await connection.end();

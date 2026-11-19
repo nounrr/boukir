@@ -1,3 +1,5 @@
+import SalePublicationCheckbox from '../components/SalePublicationCheckbox';
+import { salePublicationChoices } from '../utils/salePricePublication';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Clock, Eraser, ImageOff, Loader2, RefreshCw, RotateCcw, Search, Send, Sparkles, Wand2, X } from 'lucide-react';
@@ -201,6 +203,9 @@ const ChoiceColumn: React.FC<{ label: string; tone: Tone; current: number; choic
 
 type CorrectionRowProps = {
   row: SalePriceCorrectionRow;
+  published: boolean;
+  publicationDisabled: boolean;
+  onPublicationChange: (value: boolean) => void;
   index: number;
   decision?: Decision;
   applyToAllVariants: boolean;
@@ -244,7 +249,7 @@ const WebPrices: React.FC<{ groups?: WebPriceGroup[]; error?: string }> = ({ gro
   </div>)}</div>;
 };
 
-const CorrectionRow = React.memo<CorrectionRowProps>(({ row, index, decision, applyToAllVariants, coveredByGroup, focused, checked, readOnly, saving, webResult, onSelect, onKeepBoth, onClear, onToggleApplyToAllVariants, onFocus, onToggleCheck, registerRow }) => {
+const CorrectionRow = React.memo<CorrectionRowProps>(({ row, published, publicationDisabled, onPublicationChange, index, decision, applyToAllVariants, coveredByGroup, focused, checked, readOnly, saving, webResult, onSelect, onKeepBoth, onClear, onToggleApplyToAllVariants, onFocus, onToggleCheck, registerRow }) => {
   const key = rowKey(row);
   const pv1 = resolvePrice(decision?.pv1, row.current_prix_vente);
   const pv2 = resolvePrice(decision?.pv2, row.current_prix_vente_2);
@@ -276,6 +281,7 @@ const CorrectionRow = React.memo<CorrectionRowProps>(({ row, index, decision, ap
             <p className="font-bold leading-5 text-stone-900">{row.designation}</p>
             {row.variant_name ? <p className="mt-0.5 text-sm font-semibold text-indigo-700">{row.variant_name}</p> : <p className="mt-0.5 text-xs text-stone-400">Produit de base</p>}
             <p className="mt-1 text-[11px] tabular-nums text-stone-500">ID {row.product_id}{row.reference ? ` · Réf. ${row.reference}` : ''}{row.variant_reference ? ` · Var. ${row.variant_reference}` : ''}</p>
+            <SalePublicationCheckbox checked={published} disabled={publicationDisabled} onChange={onPublicationChange} />
             {webResult && !hasWebPrice(webResult) ? <span title={webResult.error || 'Aucun prix vérifié trouvé sur Internet'} className="mt-1 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">Sans infos</span> : null}
             {webResult?.searched_at ? <p className="mt-1 text-[10px] text-stone-500">Recherche du {formatCorrectedAt(webResult.searched_at)}</p> : null}
             {typeof webResult?.usage?.estimated_cost_usd === 'number' ? <p className="mt-1 text-[11px] font-semibold tabular-nums text-indigo-700">
@@ -393,6 +399,7 @@ const PriceChange: React.FC<{ label: string; tone: Tone; from: number; to: numbe
 /** Onglet « À valider » : corrections soumises par les rôles non validateurs. */
 const ValidationPanel: React.FC<{ canValidate: boolean }> = ({ canValidate }) => {
   const [view, setView] = useState<'pending' | 'history'>('pending');
+  const [publicationDrafts,setPublicationDrafts]=useState<Record<number,boolean>>({});
   const [selected, setSelected] = useState<Record<number, true>>({});
   const { data, isLoading, isFetching, isError, refetch } = useGetSalePriceCorrectionRequestsQuery({ status: view }, { refetchOnMountOrArgChange: true });
   const [decide, { isLoading: isDeciding }] = useDecideSalePriceCorrectionRequestsMutation();
@@ -401,20 +408,20 @@ const ValidationPanel: React.FC<{ canValidate: boolean }> = ({ canValidate }) =>
   const selectedIds = requests.filter((request) => selected[request.id]).map((request) => request.id);
   const allSelected = requests.length > 0 && selectedIds.length === requests.length;
 
-  useEffect(() => { setSelected({}); }, [view]);
+  useEffect(() => { setSelected({}); setPublicationDrafts({}); }, [view]);
 
   const runDecision = async (ids: number[], decision: 'approve' | 'reject') => {
     if (!ids.length || isDeciding) return;
     const confirmation = await showConfirmation(
       decision === 'approve'
-        ? `${ids.length} correction(s) seront appliquées au catalogue et au stock.`
+        ? `${ids.length} correction(s) seront appliquées au catalogue et au stock. Les choix de publication e-commerce seront enregistrés.`
         : `${ids.length} correction(s) seront refusées. Les prix ne changent pas.`,
       decision === 'approve' ? 'Valider les corrections ?' : 'Refuser les corrections ?'
     );
     if (!confirmation.isConfirmed) return;
     try {
-      const result = await decide({ ids, decision }).unwrap();
-      setSelected({});
+      const result = await decide({ ids, decision, publication: decision==='approve' ? salePublicationChoices(requests.filter(row=>ids.includes(row.id)),publicationDrafts) : undefined }).unwrap();
+      setSelected({}); setPublicationDrafts({});
       if (result.processed) showSuccess(`${result.processed} correction(s) ${decision === 'approve' ? 'validée(s) et appliquée(s)' : 'refusée(s)'}`);
       if (result.failed.length) {
         showError(result.failed.map((failure) => `#${failure.id} : ${failure.message}`).join('\n'), `${result.failed.length} demande(s) non traitée(s)`);
@@ -506,6 +513,7 @@ const ValidationPanel: React.FC<{ canValidate: boolean }> = ({ canValidate }) =>
                         <p className="font-bold leading-5 text-stone-900">{request.designation}</p>
                         {request.variant_name ? <p className="text-sm font-semibold text-indigo-700">{request.variant_name}</p> : <p className="text-xs text-stone-400">Produit de base</p>}
                         <p className="mt-0.5 text-[11px] tabular-nums text-stone-500">ID {request.product_id}{request.reference ? ` · Réf. ${request.reference}` : ''} · Demande #{request.id}</p>
+                        <SalePublicationCheckbox checked={view==='pending' ? publicationDrafts[request.product_id] ?? request.ecom_published : request.ecom_published} disabled={!selectable || isDeciding} onChange={value=>setPublicationDrafts(current=>({...current,[request.product_id]:value}))} />
                         {request.apply_to_all_variants ? <span className="mt-1 inline-flex rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-800">Produit + toutes ses variantes</span> : null}
                       </div>
                     </div>
@@ -550,6 +558,7 @@ const SalePriceCorrectionsContent: React.FC<{ canValidate: boolean }> = ({ canVa
   const [filter, setFilter] = useState<RowFilter>('all');
   const [webFilter, setWebFilter] = useState<WebFilter>('all');
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
+  const [publicationDrafts,setPublicationDrafts]=useState<Record<number,boolean>>({});
   const [groupKeys, setGroupKeys] = useState<Record<string, true>>({});
   const [checkedKeys, setCheckedKeys] = useState<Record<string, true>>({});
   const [webModel, setWebModel] = useState('gpt-5-mini');
@@ -904,7 +913,7 @@ const SalePriceCorrectionsContent: React.FC<{ canValidate: boolean }> = ({ canVa
     return () => window.removeEventListener('keydown', handler);
   }, [clearRow, decisions, focusedKey, isSaving, keepBoth, readOnly, selectChoice, visibleRows]);
 
-  const resetView = (tab: CorrectionTab) => { setActiveTab(tab); setPage(1); setFilter('all'); setWebFilter('all'); setDecisions({}); setGroupKeys({}); setCheckedKeys({}); setFocusedKey(null); };
+  const resetView = (tab: CorrectionTab) => { setActiveTab(tab); setPage(1); setFilter('all'); setWebFilter('all'); setDecisions({}); setPublicationDrafts({}); setGroupKeys({}); setCheckedKeys({}); setFocusedKey(null); };
 
   const sendBackToPending = async () => {
     if (!checkedRows.length || isSaving) return;
@@ -969,12 +978,13 @@ const SalePriceCorrectionsContent: React.FC<{ canValidate: boolean }> = ({ canVa
     if (!readyRows.length || isSaving) return;
     const groupedCount = readyRows.filter((row) => groupKeys[rowKey(row)]).length;
     const confirmation = await showConfirmation(
-      `${readyRows.length} ligne(s) décidée(s)${canValidate ? ' seront traitée(s)' : ' seront envoyée(s) pour validation'}, dont ${changedCount} avec modification de prix.${groupedCount ? ` ${groupedCount} produit(s) concernent aussi toutes leurs variantes actives.` : ''}${canValidate ? '' : ' Les prix ne changeront qu’après validation par le PDG ou un ManagerPlus autorisé.'}`,
+      `${readyRows.length} ligne(s) décidée(s)${canValidate ? ' seront traitée(s)' : ' seront envoyée(s) pour validation'}, dont ${changedCount} avec modification de prix.${groupedCount ? ` ${groupedCount} produit(s) concernent aussi toutes leurs variantes actives.` : ''}${canValidate ? ' Les choix de publication e-commerce seront enregistrés avec la validation.' : ' Les prix ne changeront qu’après validation par le PDG ou un ManagerPlus autorisé.'}`,
       canValidate ? 'Corriger les prix de vente ?' : 'Envoyer pour validation ?'
     );
     if (!confirmation.isConfirmed) return;
     try {
       const result = await applyCorrections({
+        publication: canValidate ? salePublicationChoices(readyRows,publicationDrafts) : undefined,
         corrections: readyRows.map((row) => {
           const decision = decisions[rowKey(row)];
           const prixVente = resolvePrice(decision.pv1, row.current_prix_vente)!;
@@ -983,14 +993,14 @@ const SalePriceCorrectionsContent: React.FC<{ canValidate: boolean }> = ({ canVa
           return { product_id: row.product_id, variant_id: row.variant_id, action: salePriceCorrectionAction(decision, applyToAllVariants), apply_to_all_variants: applyToAllVariants, prix_vente: prixVente, prix_vente_2: prixVente2, expected_prix_vente: row.current_prix_vente, expected_prix_vente_2: row.current_prix_vente_2 };
         }),
       }).unwrap();
-      setDecisions({}); setGroupKeys({}); setFocusedKey(null);
+      setDecisions({}); setPublicationDrafts({}); setGroupKeys({}); setFocusedKey(null);
       if (result.pending_validation) showSuccess(`${result.queued ?? readyRows.length} correction(s) envoyée(s) dans « À valider »`);
       else showSuccess(`${result.processed} ligne(s) traitée(s)`);
       await refetch();
     } catch (submitError) {
       const apiError = submitError as { status?: number; data?: { message?: string } };
       showError(apiError.data?.message || 'Impossible d’appliquer les corrections.', apiError.status === 409 ? 'Prix modifiés entre-temps' : 'Échec de la correction');
-      if (apiError.status === 409) { setDecisions({}); setGroupKeys({}); await refetch(); }
+      if (apiError.status === 409) { setDecisions({}); setPublicationDrafts({}); setGroupKeys({}); await refetch(); }
     }
   };
 
@@ -1233,7 +1243,10 @@ const SalePriceCorrectionsContent: React.FC<{ canValidate: boolean }> = ({ canVa
                     const key = rowKey(row);
                     return (
                       <CorrectionRow
-                        key={key} row={row} index={index} decision={decisions[key]} applyToAllVariants={Boolean(groupKeys[key])}
+                        key={key} row={row} index={index} decision={decisions[key]}
+                        published={readOnly ? row.ecom_published : publicationDrafts[row.product_id] ?? row.ecom_published}
+                        publicationDisabled={readOnly || isSaving || !canValidate}
+                        onPublicationChange={value=>setPublicationDrafts(current=>({...current,[row.product_id]:value}))} applyToAllVariants={Boolean(groupKeys[key])}
                         coveredByGroup={row.variant_id !== null && groupedProductIds.has(row.product_id)} focused={focusedKey === key}
                         checked={Boolean(checkedKeys[key])} readOnly={readOnly} saving={isSaving} webResult={webResults[key]}
                         onSelect={selectChoice} onKeepBoth={keepBoth} onClear={clearRow} onToggleApplyToAllVariants={toggleApplyToAllVariants} onFocus={focusRow}

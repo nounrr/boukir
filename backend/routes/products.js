@@ -1,3 +1,4 @@
+import { normalizeSalePublicationChoices, assertPublicationTargets, applySalePublicationChoices } from '../utils/salePricePublication.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
 import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
@@ -4916,7 +4917,7 @@ router.get('/sale-price-corrections', requireSalePriceCorrectionAccess, async (r
              p.prix_vente AS product_prix_vente, p.prix_vente_2 AS product_prix_vente_2,
              p.prix_achat AS product_prix_achat, p.cout_revient AS product_cout_revient,
              NULL AS variant_prix_achat, NULL AS variant_cout_revient,
-             NULL AS variant_prix_vente, NULL AS variant_prix_vente_2, p.sale_price_corrected_at AS corrected_at,
+             NULL AS variant_prix_vente, NULL AS variant_prix_vente_2, p.sale_price_corrected_at AS corrected_at, p.ecom_published,
              (SELECT COUNT(*) FROM product_variants pv0 WHERE pv0.product_id = p.id AND COALESCE(pv0.is_deleted, 0) = 0) AS active_variant_count
       FROM products p
       WHERE ${SALE_PRICE_SELLABLE_SQL}
@@ -4927,7 +4928,7 @@ router.get('/sale-price-corrections', requireSalePriceCorrectionAccess, async (r
              COALESCE(${salePriceText('pv.image_url')}, ${salePriceText('p.image_url')}),
              p.prix_vente, p.prix_vente_2, p.prix_achat, p.cout_revient,
              pv.prix_achat, pv.cout_revient,
-             pv.prix_vente, pv.prix_vente_2, pv.sale_price_corrected_at, 0 AS active_variant_count
+             pv.prix_vente, pv.prix_vente_2, pv.sale_price_corrected_at, p.ecom_published, 0 AS active_variant_count
       FROM products p
       JOIN product_variants pv ON pv.product_id = p.id AND COALESCE(pv.is_deleted, 0) = 0
       WHERE ${SALE_PRICE_SELLABLE_SQL}
@@ -5045,6 +5046,7 @@ router.get('/sale-price-corrections', requireSalePriceCorrectionAccess, async (r
       return {
         product_id: Number(entity.product_id), variant_id: entity.variant_id == null ? null : Number(entity.variant_id),
         active_variant_count: Number(entity.active_variant_count || 0),
+        ecom_published: Boolean(Number(entity.ecom_published)),
         reference: entity.product_reference ?? null, designation: entity.designation,
         variant_name: entity.variant_name ?? null, variant_reference: entity.variant_reference ?? null,
         image_url: entity.image_url ?? null,
@@ -5221,6 +5223,9 @@ router.patch('/sale-price-corrections', requireSalePriceCorrectionAccess, async 
   try {
     const { normalized, error } = normalizeSalePriceCorrections(req.body);
     if (error) return res.status(400).json({ message: error });
+    const publication=normalizeSalePublicationChoices(req.body?.publication);
+    assertPublicationTargets(publication,normalized.map(row=>row.productId));
+    if(publication.length&&!canValidateSalePriceCorrections(req.user)) return res.status(403).json({message:'La publication e-commerce doit être décidée lors de la validation par un responsable autorisé.'});
 
     await ensureProductsColumns();
     await ensureSalePriceCorrectionColumns();
@@ -5255,6 +5260,7 @@ router.patch('/sale-price-corrections', requireSalePriceCorrectionAccess, async 
 
     const hasEnValidation = await hasProductSnapshotEnValidationColumn();
     const result = await applySalePriceCorrections(connection, normalized, req.user?.id || null, hasEnValidation);
+    await applySalePublicationChoices(connection,publication,req.user?.id||null);
     await connection.commit();
     revalidateProductIds(normalized.map(correction => correction.productId));
     res.json({ success: true, ...result });
@@ -5283,7 +5289,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
       params.push(req.user?.id || 0);
     }
     const [rows] = await pool.query(
-      `SELECT r.*, p.designation, p.reference_2 AS reference, pv.variant_name,
+      `SELECT r.*, p.ecom_published, p.designation, p.reference_2 AS reference, pv.variant_name,
               COALESCE(pv.image_url, p.image_url) AS image_url,
               req_e.nom_complet AS requested_by_name, dec_e.nom_complet AS decided_by_name
          FROM sale_price_correction_requests r
@@ -5303,6 +5309,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
         product_id: Number(row.product_id),
         variant_id: row.variant_id == null ? null : Number(row.variant_id),
         designation: row.designation,
+        ecom_published: Boolean(Number(row.ecom_published)),
         reference: row.reference ?? null,
         variant_name: row.variant_name ?? null,
         image_url: row.image_url ?? null,
@@ -5334,6 +5341,13 @@ router.post('/sale-price-corrections/requests/decide', requireSalePriceCorrectio
     if (!decision || !ids.length) return res.status(400).json({ message: 'ids et decision requis' });
     if (ids.length > 100) return res.status(400).json({ message: 'Maximum 100 demandes par requête' });
 
+    const publication=normalizeSalePublicationChoices(req.body?.publication);
+    if(decision!=='approve'&&publication.length) return res.status(400).json({message:'La publication accompagne uniquement une validation.'});
+    if(publication.length){
+      const [targets]=await pool.query('SELECT DISTINCT product_id FROM sale_price_correction_requests WHERE id IN (?)',[ids]);
+      assertPublicationTargets(publication,targets.map(row=>row.product_id));
+    }
+    const publicationDone=new Set();
     await ensureProductsColumns();
     await ensureSalePriceCorrectionColumns();
     const hasEnValidation = await hasProductSnapshotEnValidationColumn();
@@ -5365,12 +5379,16 @@ router.post('/sale-price-corrections/requests/decide', requireSalePriceCorrectio
             expectedPrixVente: Number(request.expected_prix_vente),
             expectedPrixVente2: Number(request.expected_prix_vente_2),
           }], userId, hasEnValidation);
+          if(!publicationDone.has(Number(request.product_id))){
+            await applySalePublicationChoices(connection,publication.filter(choice=>choice.product_id===Number(request.product_id)),userId);
+          }
         }
         await connection.query(
           'UPDATE sale_price_correction_requests SET statut = ?, decided_by = ?, decided_at = NOW() WHERE id = ?',
           [decision === 'approve' ? 'Validé' : 'Refusé', userId, id]
         );
         await connection.commit();
+        if(decision==='approve') publicationDone.add(Number(request.product_id));
         done.push({ id, product_id: Number(request.product_id) });
       } catch (err) {
         try { await connection.rollback(); } catch { }
@@ -5383,7 +5401,7 @@ router.post('/sale-price-corrections/requests/decide', requireSalePriceCorrectio
 
     if (decision === 'approve' && done.length) revalidateProductIds(done.map((row) => row.product_id));
     res.json({ success: true, decision, processed: done.length, failed });
-  } catch (err) { next(err); }
+  } catch (err) { if(err?.httpStatus) return res.status(err.httpStatus).json({message:err.message}); next(err); }
 });
 
 // POST /products/sale-price-corrections/reset
