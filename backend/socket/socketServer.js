@@ -118,6 +118,8 @@ export function initializeSocketServer(httpServer) {
       socket.join('staff');
       socket.join(`employee:${socket.user.id}`);
       if (socket.user.role) socket.join(`role:${socket.user.role}`);
+      // Announce staff change-signal support while preserving service-request subscriptions.
+      socket.emit('staff:hello', { at: new Date().toISOString() });
     }
     if (socket.user.type === 'employee' && ['PDG', 'Manager', 'ManagerPlus'].includes(socket.user.role)) {
       socket.join('service-request-notifications');
