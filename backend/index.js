@@ -18,6 +18,8 @@ import { hideInternalPricesInApiResponses } from './middleware/internalPriceVisi
 import { canViewInternalPrices } from './utils/internalPricePermissions.js';
 import { enforceWeeklyPasswordChange } from './middleware/passwordPolicy.js';
 import { notifyCashRegisterChanges } from './middleware/cashRegisterRealtime.js';
+import { notifyStaffChanges } from './middleware/staffRealtime.js';
+import staffPushTokensRouter from './routes/staffPushTokens.js';
 import jwt from 'jsonwebtoken';
 
 import employeesRouter from './routes/employees.js';
@@ -110,6 +112,7 @@ import livraisonsRouter from './routes/livraisons.js';
 import deliveryRunsRouter from './routes/deliveryRuns.js';
 import notificationsRouter from './routes/notifications.js';
 import gestionAssistantRouter from './routes/gestionAssistant.js';
+import vehiculePositionsRouter from './routes/vehiculePositions.js';
 import aiRouter from './routes/ai.js';
 import inventoryRouter from './routes/inventory.js';
 import statsRouter from './routes/stats.js';
@@ -359,6 +362,8 @@ app.use(morgan('dev', {
 // Broadcast a lightweight signal after successful mutations that may affect
 // the fond de caisse. Connected PDG clients then reload the canonical day view.
 app.use(notifyCashRegisterChanges);
+// Les applications de l'équipe se rechargent seules après chaque changement, et les actions importantes sont notifiées.
+app.use(notifyStaffChanges);
 
 // Personnel documents and payment proofs are private. Catalogue assets and
 // bon PDFs remain publicly served by the generic static mount below.
@@ -410,6 +415,7 @@ app.get('/api/db/info', requireRole('PDG'), (_req, res) => {
 // Routes
 app.use('/api/employees', employeesRouter);
 app.use('/api/auth', authRouter);
+app.use('/api/staff', staffPushTokensRouter); // team phones' push tokens
 app.use('/api/users/auth', pushTokensRouter); // customer phones' push tokens
 app.use('/api/users/auth', usersRouter); // E-commerce users authentication
 
@@ -503,6 +509,7 @@ app.use('/api/livraisons', livraisonsRouter);
 app.use('/api/delivery-runs', deliveryRunsRouter);
 app.use('/api/notifications', notificationsRouter);
 app.use('/api/gestion-assistant', gestionAssistantRouter); // Assistant de gestion de la direction (PDG, ManagerPlus)
+app.use('/api/vehicule-positions', vehiculePositionsRouter); // Suivi GPS des véhicules (positions envoyées par les téléphones des chauffeurs)
 app.use('/api/inventory', inventoryRouter);
 app.use('/api/inventory-count', inventoryCountingRouter);
 app.use('/api/stats', statsRouter);
