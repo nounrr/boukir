@@ -32,3 +32,16 @@ test('employee stock PDF omits purchase, cost and wholesale columns, including s
   assert.equal(managerTable.body[0].length, 12);
   assert.equal(managerTable.body[1][5].text, '102');
 });
+
+
+test('stock PDF uses variant costs for references 3375 and 1863 without snapshots', () => {
+ const rows=buildDocDefinition([{
+  id:3380,designation:'Collier de serrage',base_unit:'paket 100 pcs',cout_revient:2958,prix_gros:3000,
+  variants:[
+   {id:224,reference:'3375',variant_name:'3,6 × 200',prix_achat:6,cout_revient:6.12,prix_gros:7},
+   {id:225,reference:'1863',variant_name:'4,8 × 500',prix_achat:75,cout_revient:76.5,prix_gros:83},
+  ],
+ }]).content[0].table.body;
+ assert.equal(rows[2][0].text,'3375');assert.equal(rows[2][6].text,'6.12');assert.equal(rows[2][7].text,'7');
+ assert.equal(rows[3][0].text,'1863');assert.equal(rows[3][6].text,'76.5');assert.equal(rows[3][7].text,'83');
+});

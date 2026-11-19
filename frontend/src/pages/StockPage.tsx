@@ -1,3 +1,4 @@
+import { getStockVariantCostFields } from '../utils/stockVariantCosts';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { convertStockUnitPrices } from '../utils/stockUnitPrices';
 import { filterStockRowsByUnvalidatedName } from '../utils/stockNameValidation';
@@ -576,6 +577,7 @@ const StockPage: React.FC = () => {
             variant_reference: variantReference,
             parent_reference: parentReference,
             prix_achat: variant.prix_achat,
+            ...getStockVariantCostFields(variant),
             prix_vente: variant.prix_vente,
             prix_vente_2: variant.prix_vente_2 ?? product.prix_vente_2,
             quantite: variant.stock_quantity,
