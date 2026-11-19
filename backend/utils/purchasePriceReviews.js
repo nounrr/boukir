@@ -48,11 +48,15 @@ export async function loadReviewCatalog(db, productId, variantId, lock = false) 
 // The new bon is excluded even after its snapshots have been inserted/updated.
 // Only real validated purchases are eligible as the preceding reference.
 export async function loadPreviousReviewReference(db, productId, variantId, bonId, fallback) {
+  // Historical imports must not compare an older bon against a later purchase.
+  const [[anchor]] = await db.query(`SELECT MIN(id) id FROM product_snapshot
+    WHERE bon_commande_id=? AND product_id=? AND variant_id <=> ?`,[bonId,productId,variantId||null]);
+  const boundary = anchor?.id != null ? 'ps.id < ?' : 'bc.id < ?';
   const [rows] = await db.query(`SELECT ps.* FROM product_snapshot ps
     JOIN bons_commande bc ON bc.id = ps.bon_commande_id
     WHERE ps.product_id = ? AND ps.variant_id <=> ? AND ps.bon_commande_id <> ?
-      AND ps.en_validation = 1 AND bc.statut = 'Validé'
-    ORDER BY ps.id DESC LIMIT 1`, [productId, variantId || null, bonId]);
+      AND ps.en_validation = 1 AND bc.statut = 'Validé' AND ${boundary}
+    ORDER BY ps.id DESC LIMIT 1`, [productId, variantId || null, bonId,anchor?.id ?? bonId]);
   return rows[0] || fallback;
 }
 

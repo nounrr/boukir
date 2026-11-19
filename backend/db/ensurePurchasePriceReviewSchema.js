@@ -1,7 +1,7 @@
 import pool from './pool.js';
 
 export async function ensurePurchasePriceReviewSchema(db = pool) {
-  // Enrollment is event driven: existing validated documents are never backfilled.
+  // Enrollment is event driven; historical imports require the explicit monthly script.
   await db.query(`CREATE TABLE IF NOT EXISTS purchase_price_review_bons (
     bon_commande_id INT NOT NULL PRIMARY KEY,
     enrolled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
