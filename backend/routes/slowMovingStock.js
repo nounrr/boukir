@@ -9,6 +9,7 @@ import {
   assembleSlowMovingStock,
   buildSlowMovingStockQueries,
   parsePositiveInteger,
+  parseSlowMovingStockFilters,
   SLOW_MOVING_STOCK_LIMITS,
 } from '../utils/slowMovingStockQuery.js';
 
@@ -32,11 +33,12 @@ router.get('/', async (req, res, next) => {
       SLOW_MOVING_STOCK_LIMITS.default,
       SLOW_MOVING_STOCK_LIMITS.max
     );
+    const filters = parseSlowMovingStockFilters(req.query);
     const q = String(req.query.q || '').trim().slice(0, 200);
     const settings = await getSlowMovingStockSettings();
     const [[periodRow]] = await pool.query(
-      'SELECT DATE_SUB(NOW(), INTERVAL ? MONTH) AS period_start',
-      [settings.lookbackMonths]
+      "SELECT DATE_SUB(NOW(), INTERVAL ? MONTH) AS period_start, DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL ? MONTH), '%Y-%m-%d') AS purchase_cutoff",
+      [settings.lookbackMonths, filters.purchaseAgeMonths || 1]
     );
     const periodStartSql = toMysqlDateTime(periodRow?.period_start);
     const queries = buildSlowMovingStockQueries({
@@ -63,6 +65,8 @@ router.get('/', async (req, res, next) => {
       catalogRows: [...parentRows, ...variantRows],
       salesRows: [...sortieSalesRows, ...comptantSalesRows, ...ecommerceSalesRows],
       stockEntryRows,
+      ...filters,
+      purchasedBefore: filters.purchasedBefore || (filters.purchaseAgeMonths ? periodRow.purchase_cutoff : null),
       salesThreshold: settings.salesThreshold,
       page,
       limit,

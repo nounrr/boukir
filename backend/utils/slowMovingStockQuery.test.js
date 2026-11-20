@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assembleSlowMovingStock,
+  parseSlowMovingStockFilters,
   buildSlowMovingStockQueries,
   FINAL_BACKOFFICE_STATUSES,
   STOCK_ENTRY_BACKOFFICE_STATUSES,
@@ -65,7 +66,7 @@ test('last stock date uses pending and validated purchase orders', () => {
   assert.deepEqual(STOCK_ENTRY_BACKOFFICE_STATUSES, ['En attente', 'Validé', 'Valide']);
   assert.match(queries.stockEntries.sql, /FROM bons_commande header/);
   assert.match(queries.stockEntries.sql, /INNER JOIN commande_items item/);
-  assert.match(queries.stockEntries.sql, /MAX\(header\.date_creation\) AS last_stock_at/);
+  assert.match(queries.stockEntries.sql, /DATE_FORMAT\(MAX\(header\.date_creation\)/);
   assert.match(queries.stockEntries.sql, /COALESCE\(item\.variant_id, ps\.variant_id\)/);
 });
 
@@ -100,6 +101,51 @@ test('catalog and separate sale sources are merged, sorted and paginated', () =>
     skuCount: 2,
     productCount: 2,
     totalStock: 12,
+    totalPurchaseValue: 0,
     zeroSalesCount: 1,
   });
+});
+
+
+test('purchase price bounds and real calendar dates are validated', () => {
+  assert.deepEqual(parseSlowMovingStockFilters({ minPurchasePrice: '0', maxPurchasePrice: '12.5', purchaseAgeMonths: '4' }),
+    { minPurchasePrice: 0, maxPurchasePrice: 12.5, purchaseAgeMonths: 4, purchasedBefore: null });
+  for (const query of [
+    { minPurchasePrice: '10', maxPurchasePrice: '2' }, { minPurchasePrice: '-1' },
+    { maxPurchasePrice: 'NaN' }, { minPurchasePrice: [] }, { purchasedBefore: '2026-02-30' },
+    { purchasedBefore: 'bad' }, { purchaseAgeMonths: '0' }, { purchaseAgeMonths: '2.5' },
+    { purchaseAgeMonths: '4', purchasedBefore: '2026-01-01' },
+  ]) assert.throws(() => parseSlowMovingStockFilters(query), (error) => error.status === 400);
+});
+
+test('price and last-purchase filters precede pagination and totals exclude recent or unknown purchases', () => {
+  const args = {
+    catalogRows: [
+      {product_id: 1, variant_id: null, stock_current: 3, purchase_price: 10},
+      {product_id: 1, variant_id: 11, stock_current: 7, purchase_price: 20},
+      {product_id: 2, variant_id: null, stock_current: 4, purchase_price: 15},
+      {product_id: 3, variant_id: null, stock_current: 5, purchase_price: 10},
+      {product_id: 4, variant_id: null, stock_current: 6, purchase_price: 30},
+    ],
+    stockEntryRows: [
+      {product_id: 1, variant_id: null, last_stock_at: '2026-01-01 09:00:00'},
+      {product_id: 1, variant_id: 11, last_stock_at: '2026-07-20 23:59:59'},
+      {product_id: 2, variant_id: null, last_stock_at: '2026-01-01 09:00:00'},
+      {product_id: 2, variant_id: null, last_stock_at: '2026-11-18 09:00:00'},
+      {product_id: 4, variant_id: null, last_stock_at: '2026-01-01 09:00:00'},
+    ],
+    salesRows: [], salesThreshold: 3, page: 1, limit: 1,
+    minPurchasePrice: 10, maxPurchasePrice: 20, purchasedBefore: '2026-07-20',
+  };
+  const first = assembleSlowMovingStock(args);
+  assert.equal(first.total, 2);
+  assert.equal(first.data[0].variant_id, 11);
+  assert.equal(first.data[0].stock_purchase_value, 140);
+  assert.equal(first.summary.totalStock, 10);
+  assert.equal(first.summary.totalPurchaseValue, 170);
+  const next = assembleSlowMovingStock({...args, page: 2});
+  assert.equal(next.data[0].product_id, 1);
+  assert.equal(next.data[0].variant_id, null);
+  assert.deepEqual(next.summary, first.summary);
+  assert.equal(assembleSlowMovingStock({...args, minPurchasePrice: 100, maxPurchasePrice: 100}).summary.totalPurchaseValue, 0);
 });
