@@ -1,3 +1,4 @@
+import {saveBonFreeLines,validateFreeEcommerceCredit} from '../utils/bonFreeLines.js';
 import express from 'express';
 import pool from '../db/pool.js';
 import { forbidRoles, requireRoles, verifyToken } from '../middleware/auth.js';
@@ -529,7 +530,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
     const normalizedItems = Array.isArray(items) ? items.map(normalizeItem) : [];
-    if (normalizedItems.length === 0) {
+    if (normalizedItems.length === 0 && !req.freeBon?.items?.length) {
       await connection.rollback();
       return res.status(400).json({ message: 'Aucun item fourni' });
     }
@@ -595,6 +596,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       await applyEcommerceStockRestore(connection, normalizedItems, req.user?.id ?? createdBy ?? null, avoirId);
     }
 
+    await saveBonFreeLines(connection,'AvoirEcommerce',avoirId,req);
     await connection.commit();
     res.status(201).json({ message: 'Avoir ecommerce créé avec succès', id: avoirId, numero: `AVE${String(avoirId).padStart(2, '0')}` });
   } catch (error) {
@@ -690,7 +692,7 @@ router.put('/:id', async (req, res) => {
       });
 
       items = sanitizedItems;
-      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0) + (req.freeBon?.total || 0);
       ecommerce_order_id = oldBon.ecommerce_order_id;
       order_number = oldBon.order_number;
       customer_name = oldBon.customer_name;
@@ -777,6 +779,7 @@ router.put('/:id', async (req, res) => {
       await applyEcommerceStockRestore(connection, normalizedItems, req.user?.id ?? null, Number(id));
     }
 
+    await saveBonFreeLines(connection,'AvoirEcommerce',id,req);
     await connection.commit();
     res.json({ message: 'Avoir ecommerce mis à jour avec succès' });
   } catch (error) {
@@ -890,6 +893,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     }
 
     await connection.execute('UPDATE avoirs_ecommerce SET statut = ? WHERE id = ?', [statut, id]);
+    await validateFreeEcommerceCredit(connection,id);
     await connection.commit();
     res.json({ success: true, message: 'Statut mis à jour', data: { id: Number(id), statut } });
   } catch (error) {

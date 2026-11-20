@@ -1,3 +1,4 @@
+import {saveBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
 import pool from '../db/pool.js';
@@ -245,6 +246,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
     await saveBonGerantNumber(connection, 'avoirs_comptant', avoirId, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'AvoirComptant',avoirId,req);
     await connection.commit();
     res.status(201).json({ message: 'Avoir comptant créé avec succès', id: avoirId, numero: finalNumero });
   } catch (error) {
@@ -332,7 +334,7 @@ router.put('/:id', async (req, res) => {
       });
 
       items = sanitizedItems;
-      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0) + (req.freeBon?.total || 0);
       date_creation = oldBon.date_creation;
       client_nom = oldBon.client_nom;
       phone = oldBon.phone;
@@ -394,6 +396,7 @@ router.put('/:id', async (req, res) => {
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'avoirs_comptant', id, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'AvoirComptant',id,req);
     await connection.commit();
     res.json({ message: 'Avoir comptant mis à jour avec succès' });
   } catch (error) {
@@ -550,6 +553,7 @@ router.delete('/:id', async (req, res) => {
     }
     await connection.execute('DELETE FROM avoir_comptant_items WHERE avoir_comptant_id = ?', [id]);
     await connection.execute('DELETE FROM avoirs_comptant WHERE id = ?', [id]);
+    await saveBonFreeLines(connection,'AvoirComptant',id,req);
     await connection.commit();
     res.json({ success: true, id: Number(id) });
   } catch (error) {

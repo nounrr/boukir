@@ -10,6 +10,7 @@ import { showSuccess } from '../utils/notifications';
 import BonModificationNote from './BonModificationNote';
 
 export type HistoryCorrectionItem = {
+  line_mode?: string;
   id: number;
   designation?: string;
   product_id: number;
@@ -77,7 +78,7 @@ export default function ClientHistoryCorrectionDialog({ document, kind, clientId
           expectedStatus: document.statut === 'Validé' ? 'Validé' : 'En attente',
         }).unwrap();
       } else {
-        const edits = lines.map(line => ({
+        const edits = lines.filter(line=>line.line_mode!=='detail').map(line => ({
           id: line.id,
           expectedQuantity: Number(line.quantite),
           expectedUnitPrice: Number(line.prix_unitaire),
@@ -131,8 +132,9 @@ export default function ClientHistoryCorrectionDialog({ document, kind, clientId
                   <div>
                     <div className="text-sm font-medium text-gray-900">{line.designation || 'Produit #' + line.product_id}</div>
                     <div className="text-xs text-gray-600">
-                      Ligne #{line.id}{line.variant_id ? ' · Variante #' + line.variant_id : ''}
+                      {line.line_mode==='detail'?'Ligne libre':'Ligne #'+line.id}{line.variant_id ? ' · Variante #' + line.variant_id : ''}
                       {line.product_snapshot_id ? ' · Lot #' + line.product_snapshot_id : ''}
+                      {line.line_mode==='detail' && <span className="block">Ligne libre : modifiable depuis la page Bons.</span>}
                     </div>
                   </div>
                   {showPurchasePrice && <label className="text-xs font-medium text-gray-700">
@@ -144,12 +146,12 @@ export default function ClientHistoryCorrectionDialog({ document, kind, clientId
                   <label className="text-xs font-medium text-gray-700">
                     Quantité
                     <input className={inputClass} aria-label={'Quantité ligne ' + line.id} inputMode="decimal" value={line.quantity}
-                      disabled={saving} onChange={event => editLine(line.id, 'quantity', event.target.value)} />
+                      disabled={saving || line.line_mode==='detail'} onChange={event => editLine(line.id, 'quantity', event.target.value)} />
                   </label>
                   <label className="text-xs font-medium text-gray-700">
                     Prix unitaire (DH)
                     <input className={inputClass} aria-label={'Prix unitaire ligne ' + line.id} inputMode="decimal" value={line.unitPrice}
-                      disabled={saving} onChange={event => editLine(line.id, 'unitPrice', event.target.value)} />
+                      disabled={saving || line.line_mode==='detail'} onChange={event => editLine(line.id, 'unitPrice', event.target.value)} />
                   </label>
                 </div>
               ))}

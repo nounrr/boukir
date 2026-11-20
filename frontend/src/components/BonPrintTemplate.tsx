@@ -611,7 +611,7 @@ const BonPrintTemplate: React.FC<BonPrintTemplateProps> = ({
               const promoPct = hasPromo ? ((originalCents - puCents) / originalCents) * 100 : 0;
               const priceToShowCents = hasPromo ? originalCents : puCents;
 
-              const productId = item.product_id ?? item.produit_id ?? item.id ?? '';
+              const productId = item.line_mode === 'detail' ? '' : (item.product_id ?? item.produit_id ?? item.id ?? '');
               const rowKey = productId || `${item.designation}-${index}`;
               // Build designation with variant name if available
               const vIdRaw = item.variant_id ?? item.variantId;

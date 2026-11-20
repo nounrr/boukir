@@ -1,3 +1,4 @@
+import {saveBonFreeLines} from '../utils/bonFreeLines.js';
 import { historyItemPurchasePriceExpr } from '../utils/historyPurchasePrice.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
@@ -266,6 +267,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
     await saveBonGerantNumber(connection, 'avoirs_client', avoirId, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Avoir',avoirId,req);
     await connection.commit();
     res.status(201).json({ message: 'Avoir client créé avec succès', id: avoirId, numero: finalNumero });
   } catch (error) {
@@ -355,7 +357,7 @@ router.put('/:id', async (req, res) => {
       });
 
       items = sanitizedItems;
-      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0) + (req.freeBon?.total || 0);
       date_creation = oldBon.date_creation;
       client_id = oldBon.client_id;
       fournisseur_id = oldBon.fournisseur_id;
@@ -383,7 +385,7 @@ router.put('/:id', async (req, res) => {
 
     // Recalculate strict total from items to ensure consistency
     if (!isChefChauffeur && Array.isArray(items)) {
-      montant_total = items.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+      montant_total = items.reduce((sum, item) => sum + (Number(item.total) || 0), 0) + (req.freeBon?.total || 0);
     }
 
     await connection.execute(`
@@ -451,6 +453,7 @@ router.put('/:id', async (req, res) => {
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'avoirs_client', id, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Avoir',id,req);
     await connection.commit();
     res.json({ message: 'Avoir client mis à jour avec succès' });
   } catch (error) {
@@ -633,6 +636,7 @@ router.delete('/:id', async (req, res) => {
     await connection.execute('DELETE FROM avoir_client_items WHERE avoir_client_id = ?', [id]);
     await connection.execute('DELETE FROM avoirs_client WHERE id = ?', [id]);
 
+    await saveBonFreeLines(connection,'Avoir',id,req);
     await connection.commit();
     res.json({ success: true, id: Number(id) });
   } catch (error) {

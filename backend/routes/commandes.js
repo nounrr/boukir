@@ -1,3 +1,4 @@
+import {saveBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
 import pool from '../db/pool.js';
@@ -248,7 +249,7 @@ router.post('/', verifyToken, async (req, res) => {
     const inclusEnCaisse = req.body?.inclus_en_caisse ? 1 : 0;
     const normalizedItems = await normalizeServiceCommandeItems(connection, items);
     const effectiveMontantTotal = normalizedItems.length
-      ? normalizedItems.reduce((sum, item) => sum + (Number(item?.total) || 0), 0)
+      ? normalizedItems.reduce((sum, item) => sum + (Number(item?.total) || 0), 0) + (req.freeBon?.total || 0)
       : Number(montant_total || 0);
 
     // Validation des champs requis (détaillée)
@@ -321,6 +322,7 @@ router.post('/', verifyToken, async (req, res) => {
     await syncPurchasePriceReviews(connection, commandeId, { enroll: st === 'Validé' });
 
   await saveBonGerantNumber(connection, 'bons_commande', commandeId, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Commande',commandeId,req);
     await connection.commit();
   const numero = `CMD${String(commandeId).padStart(2, '0')}`;
   res.status(201).json({ message: 'Bon de commande créé avec succès', id: commandeId, numero });
@@ -889,7 +891,7 @@ router.put('/:id', verifyToken, async (req, res) => {
       });
 
       items = sanitizedItems;
-      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0) + (req.freeBon?.total || 0);
       // lock header fields
       date_creation = oldBon.date_creation;
       fournisseur_id = oldBon.fournisseur_id;
@@ -907,7 +909,7 @@ router.put('/:id', verifyToken, async (req, res) => {
 
     items = await normalizeServiceCommandeItems(connection, items);
     if (items.length > 0) {
-      montant_total = items.reduce((sum, item) => sum + (Number(item?.total) || 0), 0);
+      montant_total = items.reduce((sum, item) => sum + (Number(item?.total) || 0), 0) + (req.freeBon?.total || 0);
     }
 
     // validations minimales (détaillées)
@@ -1139,6 +1141,7 @@ router.put('/:id', verifyToken, async (req, res) => {
 
     await syncPurchasePriceReviews(connection, id, { enroll: oldStatut !== 'Validé' && st === 'Validé' });
     await saveBonGerantNumber(connection, 'bons_commande', id, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Commande',id,req);
     await connection.commit();
     res.json({ message: 'Bon de commande mis à jour avec succès' });
   } catch (error) {
@@ -1228,6 +1231,7 @@ router.delete('/:id', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Commande non trouvée' });
     }
 
+    await saveBonFreeLines(connection,'Commande',id,req);
     await connection.commit();
     res.json({ message: 'Bon de commande supprimé avec succès' });
   } catch (error) {

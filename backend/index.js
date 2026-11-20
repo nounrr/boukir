@@ -1,3 +1,4 @@
+import {ensureBonFreeLinesSchema,prepareBonFreeLines,bonFreeLineResponses} from './utils/bonFreeLines.js';
 import employeeBonsRouter from './routes/employeeBons.js';
 import {ensureEmployeeBonsSchema} from './utils/employeeBons.js';
 import { ensurePurchasePriceReviewSchema } from './db/ensurePurchasePriceReviewSchema.js';
@@ -167,6 +168,7 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 getJwtSecret();
 
 async function ensureSchemas() {
+  await ensureBonFreeLinesSchema();
   await ensureEmployeeBonsSchema();
   await ensureCategoryColumns();
   await ensureProductRemiseColumns();
@@ -366,6 +368,8 @@ app.use((req, res, next) => {
 
 // Block access until password is changed (weekly Monday policy)
 app.use(hideInternalPricesInApiResponses);
+app.use(prepareBonFreeLines);
+app.use(bonFreeLineResponses);
 app.use(enforceWeeklyPasswordChange);
 
 app.use(morgan('dev', {
