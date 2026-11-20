@@ -1,3 +1,5 @@
+import employeeBonsRouter from './routes/employeeBons.js';
+import {ensureEmployeeBonsSchema} from './utils/employeeBons.js';
 import { ensurePurchasePriceReviewSchema } from './db/ensurePurchasePriceReviewSchema.js';
 import purchasePriceReviewsRouter from './routes/purchasePriceReviews.js';
 import { ensureClientTaoufikSchema } from './db/ensureClientTaoufikSchema.js';
@@ -165,6 +167,7 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 getJwtSecret();
 
 async function ensureSchemas() {
+  await ensureEmployeeBonsSchema();
   await ensureCategoryColumns();
   await ensureProductRemiseColumns();
   await ensureContactsRemiseBalance();
@@ -507,6 +510,7 @@ app.use('/api/fond-caisse', fondCaisseRouter);
 
 app.use('/api/documents', documentsRouter);
 app.use('/api', employeSalairesRouter);
+app.use('/api/employee-bons',employeeBonsRouter);
 app.use('/api/absences', absencesRouter);
 app.use('/api/pointage', pointageRouter);
 app.use('/api/pdg-board', pdgBoardRouter);

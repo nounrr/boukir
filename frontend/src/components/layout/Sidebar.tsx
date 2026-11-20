@@ -1,3 +1,4 @@
+import {useGetEmployeeBonsAccessQuery} from '../../store/api/employeeBonsApi';
 import { useGetPurchasePriceReviewAccessQuery } from '../../store/api/purchasePriceReviewsApi';
 import { useGetFacturesAccessQuery } from '../../store/api/facturesApi';
 import { useGetProjetsAccessQuery } from '../../store/api/projetsApi';
@@ -77,6 +78,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const { user } = useAuth();
   const { data: factureAccess } = useGetFacturesAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
+  const {data:employeeBonsAccess}=useGetEmployeeBonsAccessQuery(undefined,{skip:!user?.role,refetchOnFocus:true});
   const { data: projetAccess } = useGetProjetsAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
   const { data: deliveryAccess } = useDeliveryAccessQuery(undefined, { skip: !user, pollingInterval: 30000, refetchOnFocus: true });
   const isChefChauffeur = user?.role === 'ChefChauffeur';
@@ -158,6 +160,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
       title: 'Ventes',
       items: [
         { name: 'Bons', href: '/bons', icon: FileText, show: true },
+        {name:'Bons employés',href:'/bons-employes',icon:FileText,show:employeeBonsAccess?.allowed===true},
         { name: 'Livraisons', href: '/livraisons', icon: Truck, show: deliveryAccess?.allowed === true },
         { name: 'Stats livraisons', href: '/livraisons/statistiques', icon: BarChart3, show: deliveryAccess?.allowed === true },
         { name: 'Remises', href: '/remises', icon: Percent, show: !isChefChauffeur },

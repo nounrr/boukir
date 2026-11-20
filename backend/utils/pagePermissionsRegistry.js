@@ -1,3 +1,4 @@
+import {ensureEmployeeBonsSchema} from './employeeBons.js';
 import { ensureFactureSchema } from './factures.js';
 import { ensureProjetPermissionSchema } from './projetPermissions.js';
 import pool from '../db/pool.js';
@@ -26,6 +27,7 @@ import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema } from './chargePermi
  *  3. rien d'autre : l'API et l'ecran PDG s'adaptent automatiquement.
  */
 export const PAGE_PERMISSION_GROUPS = Object.freeze([
+  {key:'employee_bons',label:'Bons employés',page:'Bons employés',href:'/bons-employes',description:'Enregistrer un montant pris par un employé dans son suivi existant.',permissions:[{key:'view',column:'acces_bons_employes',label:'Accéder aux bons employés',description:'Consulter et créer les bons employés. Hors PDG, les montants restent en attente de validation.'}]},
   {
     key: 'factures', label: 'Factures', page: 'Factures', href: '/factures',
     description: 'Factures clients : fichiers, montants, mois et échéances.',
@@ -362,6 +364,7 @@ export function parsePagePermissionUpdate(body, employee) {
 
 /** Garantit que toutes les colonnes du registre existent avant lecture. */
 export async function ensurePagePermissionSchema(db = pool) {
+  await ensureEmployeeBonsSchema(db);
   await ensureFactureSchema(db);
   await ensureProjetPermissionSchema(db);
   await ensureEmployeePagePermissionSchema(db);

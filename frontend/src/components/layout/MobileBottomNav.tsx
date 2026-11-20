@@ -1,3 +1,4 @@
+import {useGetEmployeeBonsAccessQuery} from '../../store/api/employeeBonsApi';
 import { useGetPurchasePriceReviewAccessQuery } from '../../store/api/purchasePriceReviewsApi';
 import { useGetFacturesAccessQuery } from '../../store/api/facturesApi';
 import { useGetProjetsAccessQuery } from '../../store/api/projetsApi';
@@ -31,6 +32,7 @@ interface MobileBottomNavProps {
 const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false }) => {
   const { user } = useAuth();
   const { data: factureAccess } = useGetFacturesAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
+  const {data:employeeBonsAccess}=useGetEmployeeBonsAccessQuery(undefined,{skip:!user?.role,refetchOnFocus:true});
   const { data: projetAccess } = useGetProjetsAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
   const { data: deliveryAccess } = useDeliveryAccessQuery(undefined, { skip: !user, pollingInterval: 30000, refetchOnFocus: true });
   const navigate = useNavigate();
@@ -62,6 +64,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
       key: 'ops', label: 'Opérations', icon: FileText,
       items: [
         { name: 'Bons', to: '/bons', show: true },
+        {name:'Bons employés',to:'/bons-employes',show:employeeBonsAccess?.allowed===true},
         { name: 'Produits archivés', to: '/products/archived', show: canViewArchivedProducts },
         { name: 'Projets', to: '/projets', show: projetAccess?.allowed === true },
         { name: 'Factures', to: '/factures', show: factureAccess?.allowed === true },
@@ -105,6 +108,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
       key: 'bons', label: 'Bons', icon: FileText,
       items: [
         { name: 'Bons', to: '/bons', show: true },
+        {name:'Bons employés',to:'/bons-employes',show:employeeBonsAccess?.allowed===true},
         { name: 'Projets', to: '/projets', show: projetAccess?.allowed === true },
         { name: 'Factures', to: '/factures', show: factureAccess?.allowed === true },
         { name: 'Livraisons', to: '/livraisons', show: deliveryAccess?.allowed === true },

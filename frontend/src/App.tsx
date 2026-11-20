@@ -1,3 +1,4 @@
+const EmployeeBonsPage = React.lazy(() => import('./pages/EmployeeBonsPage'));
 import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { initializeAuth, logout, refreshUser } from './store/slices/authSlice';
@@ -167,6 +168,7 @@ const AppContent: React.FC = () => {
       <Router>
         <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-gray-600">Chargement…</div>}>
           <Routes>
+<Route path="/bons-employes" element={<ProtectedRoute><LayoutWithAccessCheck><EmployeeBonsPage /></LayoutWithAccessCheck></ProtectedRoute>} />
           <Route path="/payment-phone-capture/:token" element={<PaymentPhoneCapturePage />} />
           {/* Route de login */}
           <Route 
