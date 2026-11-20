@@ -1,3 +1,4 @@
+import { getPointageArrivalSettings, savePointageArrivalSettings } from '../utils/pointageArrivalSettings.js';
 import { Router, json } from 'express';
 import pool from '../db/pool.js';
 import { buildDailyPresence, isCalendarDate } from '../utils/pointageDaily.js';
@@ -91,6 +92,21 @@ export function createPointageRouters(db = pool, providedConfig) {
       res.json(await setPointageRequirement(db, id, req.body.obligatoire, req.user.id, today));
     } catch (error) { if (error.status) return res.status(error.status).json({ message: error.message }); next(error); }
   });
+  admin.get('/arrival-settings', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      res.json(await getPointageArrivalSettings(db));
+    } catch (error) { next(error); }
+  });
+  admin.put('/arrival-settings', requireRole('PDG'), async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      res.json(await savePointageArrivalSettings(req.body, db));
+    } catch (error) {
+      if (error.status === 400) return res.status(400).json({ message: error.message });
+      next(error);
+    }
+  });
   admin.get('/daily', async (req, res, next) => {
     try {
       const config = await getConfig();
@@ -104,7 +120,7 @@ export function createPointageRouters(db = pool, providedConfig) {
       const page = Number(req.query.page || 1), limit = 50;
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || Number(month.slice(0, 4)) < 2020
           || (day && (!isCalendarDate(day) || !day.startsWith(month + '-')))
-          || (status && !['absent', 'present', 'termine'].includes(status))
+          || (status && !['absent', 'present', 'termine', 'retard'].includes(status))
           || (employeeId !== null && (!Number.isSafeInteger(employeeId) || employeeId <= 0))
           || search.length > 200 || !Number.isSafeInteger(page) || page < 1 || page > 100000) {
         return res.status(400).json({ message: 'Filtres de présence invalides.' });
@@ -126,16 +142,17 @@ export function createPointageRouters(db = pool, providedConfig) {
         db.query(`SELECT id, employe_id, DATE_FORMAT(date_absence, '%Y-%m-%d') AS date_absence, type_absence, motif
           FROM employe_absences WHERE date_absence >= ? AND date_absence < DATE_ADD(?, INTERVAL 1 MONTH)`, [from, from]),
       ]);
+      const arrivalSettings = await getPointageArrivalSettings(db);
       const report = buildDailyPresence({ month, employees: employeesResult[0], periods: periodsResult[0],
-        events: eventsResult[0], absences: absencesResult[0], now, timezone });
+        events: eventsResult[0], absences: absencesResult[0], now, timezone, arrivalReference: arrivalSettings.heure_entree_reference });
       const needle = search.toLocaleLowerCase('fr');
       const filtered = report.data.filter(row => (!day || row.date_pointage === day)
         && (employeeId === null || row.employe_id === employeeId)
         && (!needle || `${row.nom_complet || ''} ${row.cin} ${row.role || ''}`.toLocaleLowerCase('fr').includes(needle)));
       const summary = filtered.reduce((totals, row) => {
-        totals[row.statut]++; totals.temps_travail_minutes += row.temps_travail_minutes; return totals;
-      }, { absent: 0, present: 0, termine: 0, temps_travail_minutes: 0 });
-      const visible = status ? filtered.filter(row => row.statut === status) : filtered;
+        totals[row.statut]++; if (row.en_retard) totals.retards++; totals.temps_travail_minutes += row.temps_travail_minutes; return totals;
+      }, { absent: 0, present: 0, termine: 0, retards: 0, temps_travail_minutes: 0 });
+      const visible = status ? filtered.filter(row => status === 'retard' ? row.en_retard : row.statut === status) : filtered;
       const displayedIds = new Set(report.data.map(row => row.employe_id));
       res.set('Cache-Control', 'no-store');
       res.json({ ...report, data: visible.slice((page - 1) * limit, page * limit),

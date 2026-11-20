@@ -1,3 +1,4 @@
+import PointageArrivalSettings from './PointageArrivalSettings';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarDays, CheckCircle2, Clock, Loader2, Users } from 'lucide-react';
@@ -26,6 +27,7 @@ export function DailyPresenceTable({ rows }: { rows: DailyPresenceRow[] }) {
         </div> : <div><p className="text-xs text-slate-500">Aucune entrée enregistrée</p>{row.sortie && <p className="mt-1 text-xs text-amber-800">Sortie reçue : <time className="tabular-nums">{row.sortie}</time></p>}</div>}
       </td>
       <td className="min-w-[170px] px-4 py-4"><span className={`inline-flex whitespace-nowrap rounded-md px-2 py-1 text-xs font-bold ring-1 ring-inset ${statusStyles[row.statut]}`}>{statusLabels[row.statut]}</span>
+        {row.en_retard && <span className="mt-2 inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-1 text-xs font-bold text-amber-900 ring-1 ring-inset ring-amber-300"><Clock size={12} />En retard · {durationLabel(row.retard_minutes)}</span>}
         {row.anomalies.map(anomaly => <p key={anomaly} className="mt-2 text-xs text-amber-800">{anomalyLabels[anomaly] || anomaly}</p>)}
         {row.absence_saisie && <p title={row.absence_saisie.motif || undefined} className="mt-2 text-xs text-slate-500">Absence saisie : {row.absence_saisie.type_absence === 'totale' ? 'journée entière' : 'partielle'}</p>}
       </td>
@@ -37,7 +39,7 @@ export function DailyPresenceTable({ rows }: { rows: DailyPresenceRow[] }) {
 export default function PointagePanel({ month, onMonthChange, canConfigure = false }: { month: string; onMonthChange: (month: string) => void; canConfigure?: boolean }) {
   const [day, setDay] = useState('');
   const [employeeId, setEmployeeId] = useState('');
-  const [status, setStatus] = useState<DailyPresenceStatus | ''>('');
+  const [status, setStatus] = useState<DailyPresenceStatus | 'retard' | ''>('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [showRaw, setShowRaw] = useState(false);
@@ -49,19 +51,20 @@ export default function PointagePanel({ month, onMonthChange, canConfigure = fal
   const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal text-slate-900';
   const summary = data?.summary;
   return <div className="space-y-4">
+    <PointageArrivalSettings canConfigure={canConfigure} />
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-label="Présences quotidiennes">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4 sm:p-5"><div><h2 className="font-bold text-slate-900">Présences du mois</h2><p className="mt-1 text-sm text-slate-600">Une ligne par employé et par jour · {data?.timezone || 'Africa/Casablanca'}</p></div><button type="button" disabled={isFetching} onClick={() => refetch()} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50">{isFetching && <Loader2 size={14} className="animate-spin" />}Actualiser</button></div>
       <div className="grid gap-3 border-b border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <label className="text-xs font-semibold text-slate-600">Mois<input aria-label="Mois des présences" type="month" value={month} max={data?.today.slice(0, 7)} onChange={event => { if (event.target.value) { setDay(''); setPage(1); onMonthChange(event.target.value); } }} className={inputClass} /></label>
         <label className="text-xs font-semibold text-slate-600">Jour<input aria-label="Jour des présences" type="date" min={`${month}-01`} max={data?.today?.startsWith(month) ? data.today : `${month}-${new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate()}`} value={day} onChange={event => filter(() => setDay(event.target.value))} className={inputClass} /></label>
         <label className="text-xs font-semibold text-slate-600">Employé<select value={employeeId} onChange={event => filter(() => setEmployeeId(event.target.value))} className={inputClass}><option value="">Tous les employés</option>{data?.employees.map(employee => <option key={employee.id} value={employee.id}>{employee.nom_complet || employee.cin}</option>)}</select></label>
-        <label className="text-xs font-semibold text-slate-600">Présence<select value={status} onChange={event => filter(() => setStatus(event.target.value as DailyPresenceStatus | ''))} className={inputClass}><option value="">Tous les statuts</option><option value="absent">Absent</option><option value="present">Présent</option><option value="termine">Travail terminé</option></select></label>
+        <label className="text-xs font-semibold text-slate-600">Présence<select value={status} onChange={event => filter(() => setStatus(event.target.value as DailyPresenceStatus | 'retard' | ''))} className={inputClass}><option value="">Tous les statuts</option><option value="absent">Absent</option><option value="present">Présent</option><option value="termine">Travail terminé</option><option value="retard">En retard</option></select></label>
         <label className="text-xs font-semibold text-slate-600">Recherche<input type="search" value={search} onChange={event => filter(() => setSearch(event.target.value))} placeholder="Nom ou CIN…" className={inputClass} /></label>
       </div>
       {filtered && <div className="border-b border-slate-100 px-4 py-2"><button type="button" onClick={clear} className="text-xs font-semibold text-blue-700 underline">Effacer les filtres</button></div>}
       {isError ? <p role="alert" className="p-6 text-sm text-red-700">Impossible de charger les présences. <button type="button" onClick={() => refetch()} className="underline">Réessayer</button></p> : !data ? <p role="status" className="p-6 text-sm text-slate-600">Chargement des présences…</p> : <>
-        <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 border-b border-slate-200 lg:grid-cols-4 lg:divide-y-0">
-          {[{ label: 'Absents', value: summary?.absent || 0, style: 'text-rose-700', icon: Users }, { label: 'Présents', value: summary?.present || 0, style: 'text-blue-700', icon: CalendarDays }, { label: 'Travail terminé', value: summary?.termine || 0, style: 'text-emerald-700', icon: CheckCircle2 }, { label: 'Temps de travail', value: durationLabel(summary?.temps_travail_minutes || 0), style: 'text-slate-900', icon: Clock }].map(metric => <div key={metric.label} className="px-4 py-4"><p className="flex items-center gap-2 text-xs font-semibold text-slate-500"><metric.icon size={14} />{metric.label}</p><p className={`mt-2 text-xl font-bold tabular-nums ${metric.style}`}>{metric.value}</p></div>)}
+        <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 border-b border-slate-200 lg:grid-cols-5 lg:divide-y-0">
+          {[{ label: 'Absents', value: summary?.absent || 0, style: 'text-rose-700', icon: Users }, { label: 'Présents', value: summary?.present || 0, style: 'text-blue-700', icon: CalendarDays }, { label: 'Travail terminé', value: summary?.termine || 0, style: 'text-emerald-700', icon: CheckCircle2 }, { label: 'En retard', value: summary?.retards || 0, style: 'text-amber-800', icon: Clock }, { label: 'Temps de travail', value: durationLabel(summary?.temps_travail_minutes || 0), style: 'text-slate-900', icon: Clock }].map(metric => <div key={metric.label} className="px-4 py-4"><p className="flex items-center gap-2 text-xs font-semibold text-slate-500"><metric.icon size={14} />{metric.label}</p><p className={`mt-2 text-xl font-bold tabular-nums ${metric.style}`}>{metric.value}</p></div>)}
         </div>
         {data.unassigned_count > 0 && <p className="border-b border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900">{data.unassigned_count} passage(s) sans employé associé. <button type="button" onClick={() => setShowRaw(true)} className="font-semibold underline">Consulter les passages détaillés</button><> · <Link to="/employees/pointage-settings" className="font-semibold underline">Associer les identifiants</Link></></p>}
         {data.data.length ? <DailyPresenceTable rows={data.data} /> : <div className="p-8 text-center"><Users className="mx-auto h-8 w-8 text-slate-400" /><p className="mt-3 font-semibold text-slate-800">Aucune présence pour cette sélection</p><p className="mx-auto mt-2 max-w-xl text-sm text-slate-500">{filtered ? 'Essayez un autre jour, un autre employé ou effacez les filtres.' : 'Les employés avec « Pointage obligatoire » apparaissent chaque jour à partir de l’activation. Les passages associés apparaissent également ici.'}</p>{canConfigure && <Link to="/employees" className="mt-4 inline-block text-sm font-semibold text-blue-700 underline">Choisir les employés obligés de pointer</Link>}</div>}
