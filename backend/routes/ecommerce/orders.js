@@ -1,3 +1,5 @@
+import { validateOrderTransition, ORDER_STATUS_LABELS } from '../../utils/ecommerceOrderWorkflow.js';
+import { createEcommerceOrderEditHandler, ecommerceOrderEditVersion } from '../../utils/ecommerceOrderEdit.js';
 import { Router } from 'express';
 import pool from '../../db/pool.js';
 import { awardEcommerceOrderRemise } from '../../utils/ecommerceOrderRemise.js';
@@ -257,7 +259,7 @@ async function restoreQuantityToActiveSnapshot(connection, { productId, variantI
   return insertResult.insertId;
 }
 
-async function restoreEcommerceOrderStock(connection, orderId) {
+async function restoreEcommerceOrderStock(connection, orderId, { allocationsReady = false } = {}) {
   const snapshotEnabled = await hasProductSnapshotTable(connection);
   const [items] = await connection.query(
     `SELECT oi.id, oi.product_id, oi.variant_id, oi.quantity,
@@ -282,7 +284,7 @@ async function restoreEcommerceOrderStock(connection, orderId) {
     return;
   }
 
-  await ensureEcommerceSnapshotAllocationsTable(connection);
+  if (!allocationsReady) await ensureEcommerceSnapshotAllocationsTable(connection);
   const [allocs] = await connection.query(
     `SELECT snapshot_id, quantity, product_id, variant_id
      FROM ecommerce_order_item_snapshot_allocations
@@ -2693,7 +2695,7 @@ router.get('/:id', async (req, res, next) => {
     const { email } = req.query; // Allow guest to fetch by email
 
     const role = req.user?.role != null ? String(req.user.role).trim() : '';
-    const isBackoffice = role.length > 0;
+    const isBackoffice = req.user?.type_compte == null && ['PDG', 'ManagerPlus', 'ChefChauffeur'].includes(role);
 
     // Get order (+ pickup location if any)
     const [orders] = await pool.query(`
@@ -2748,13 +2750,13 @@ router.get('/:id', async (req, res, next) => {
     }
 
     // Verify ownership (user_id match or email match)
-    if (userId && order.user_id !== userId) {
+    if (!isBackoffice && userId && Number(order.user_id) !== Number(userId)) {
       return res.status(403).json({ message: 'Accès non autorisé' });
     }
-    if (!userId && email && order.customer_email !== email) {
+    if (!isBackoffice && !userId && email && order.customer_email !== email) {
       return res.status(403).json({ message: 'Accès non autorisé' });
     }
-    if (!userId && !email) {
+    if (!isBackoffice && !userId && !email) {
       return res.status(401).json({ message: 'Authentification requise' });
     }
 
@@ -2775,6 +2777,7 @@ router.get('/:id', async (req, res, next) => {
         subtotal,
         discount_percentage,
         discount_amount,
+        is_indisponible,
         remise_percent_applied,
         remise_amount
       FROM ecommerce_order_items
@@ -2809,6 +2812,7 @@ router.get('/:id', async (req, res, next) => {
     res.json({
       order: {
         id: order.id,
+        edit_version: isBackoffice ? ecommerceOrderEditVersion(order, items) : undefined,
         order_number: order.order_number,
 
         user_id: order.user_id ?? null,
@@ -2892,6 +2896,7 @@ router.get('/:id', async (req, res, next) => {
           subtotal: Number(item.subtotal),
           discount_percentage: Number(item.discount_percentage),
           discount_amount: Number(item.discount_amount),
+          is_indisponible: Number(item.is_indisponible || 0),
           remise_percent_applied: Number(item.remise_percent_applied || 0),
           remise_amount: Number(item.remise_amount || 0)
         })),
@@ -2913,6 +2918,11 @@ router.get('/:id', async (req, res, next) => {
 
 // ==================== UPDATE ORDER STATUS (ADMIN/SYSTEM) ====================
 // PUT /api/ecommerce/orders/:id/status - Update order status
+router.put('/:id', createEcommerceOrderEditHandler(pool, {
+  snapshotEnabled: hasProductSnapshotTable, ensureAllocations: ensureEcommerceSnapshotAllocationsTable,
+  restore: restoreEcommerceOrderStock, consume: consumeSnapshotStockFIFO,
+}));
+
 router.put('/:id/status', async (req, res, next) => {
   const connection = await pool.getConnection();
   
@@ -2925,6 +2935,8 @@ router.put('/:id/status', async (req, res, next) => {
 
     const orderId = Number(req.params.id);
     const { status, payment_status, admin_notes } = req.body;
+    if (status !== undefined && (typeof status !== 'string' || !Object.hasOwn(ORDER_STATUS_LABELS, status))) return res.status(400).json({ message: 'Statut de commande invalide.' });
+    if (payment_status !== undefined && !['pending', 'paid', 'failed', 'refunded'].includes(payment_status)) return res.status(400).json({ message: 'Statut de paiement invalide.' });
     const userId = req.user?.id; // Admin/employee ID
 
     // Ensure schema for remise
@@ -2933,6 +2945,7 @@ router.put('/:id/status', async (req, res, next) => {
     await ensureEcommerceOrdersRemiseColumns(connection);
     await ensureEcommerceOrderItemsRemiseColumns(connection);
 
+    await ensureEcommerceSnapshotAllocationsTable(connection);
     await connection.beginTransaction();
 
     // Get current order (lock row)
@@ -2964,6 +2977,7 @@ router.put('/:id/status', async (req, res, next) => {
     }
 
     const currentOrder = orders[0];
+    validateOrderTransition(currentOrder.status, status);
     const updates = [];
     const params = [];
 
@@ -3006,7 +3020,7 @@ router.put('/:id/status', async (req, res, next) => {
           changed_by_type,
           notes
         ) VALUES (?, ?, ?, 'admin', ?)
-      `, [orderId, currentOrder.status, status, admin_notes || `Status changed to ${status}`]);
+      `, [orderId, currentOrder.status, status, admin_notes || `Statut : ${ORDER_STATUS_LABELS[status]}`]);
     }
 
     // Update payment status if provided
@@ -3029,7 +3043,7 @@ router.put('/:id/status', async (req, res, next) => {
           orderId,
           `payment:${currentOrder.payment_status}`,
           `payment:${effectivePaymentStatus}`,
-          admin_notes || `Payment status changed to ${effectivePaymentStatus}`,
+          admin_notes || `Statut de paiement : ${{ pending: 'En attente', paid: 'Payé', failed: 'Échoué', refunded: 'Remboursé' }[effectivePaymentStatus]}`,
         ]
       );
     }
@@ -3048,11 +3062,11 @@ router.put('/:id/status', async (req, res, next) => {
     // Keep inventory synchronized when cancellation is performed from the
     // backoffice status menu (the customer cancellation endpoint uses the
     // same helper below).
-    if (['cancelled', 'refunded'].includes(currentOrder.status) && status && status !== currentOrder.status) {
+    if (currentOrder.status === 'refunded' && status && status !== currentOrder.status) {
       throw Object.assign(new Error('Une commande annulée ou remboursée ne peut pas être réactivée'), { status: 409 });
     }
     if (status === 'cancelled' && currentOrder.status !== 'cancelled') {
-      await restoreEcommerceOrderStock(connection, orderId);
+      await restoreEcommerceOrderStock(connection, orderId, { allocationsReady: true });
     }
 
     // Perform update

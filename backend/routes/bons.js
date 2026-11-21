@@ -1184,6 +1184,9 @@ router.patch('/:type/:id/livre', async (req, res) => {
       return res.status(400).json({ message: 'Le champ livre doit être un booléen' });
     }
 
+    if (type === 'Ecommerce') {
+      return res.status(409).json({ message: 'Pour un bon e-commerce, utilisez les étapes de statut : confirmation, préparation, livraison puis livré.' });
+    }
     await pool.query(`UPDATE ${cfg.table} SET livre = ? WHERE id = ?`, [livre ? 1 : 0, id]);
     const [rows] = await pool.query(`SELECT id, livre FROM ${cfg.table} WHERE id = ? LIMIT 1`, [id]);
     if (!rows.length) {

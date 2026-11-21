@@ -1,3 +1,5 @@
+import EcommerceBonEditModal from '../components/EcommerceBonEditModal';
+import { ecommerceStatusLabel, ecommercePaymentLabel, ecommerceNextStatuses } from '../utils/ecommerceOrderWorkflow';
 import DocumentSaisieCheckbox from '../components/DocumentSaisieCheckbox';
 import BonModificationNote from '../components/BonModificationNote';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
@@ -5,7 +7,7 @@ import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import { useDeliveryAccessQuery, useAddDeliveryQueueMutation, useDeliveryQueueQuery } from '../store/api/deliveryRunsApi';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
-  import { Ban, Plus, ScanBarcode, Search, Trash2, Edit, Eye, CheckCircle2, Clock, XCircle, Printer, Copy, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Send, Package, PackageCheck, Truck, RotateCcw, File, FileCheck2, MapPin } from 'lucide-react';
+  import { Percent, Ban, Plus, ScanBarcode, Search, Trash2, Edit, Eye, CheckCircle2, Clock, XCircle, Printer, Copy, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Send, Package, PackageCheck, Truck, RotateCcw, File, FileCheck2, MapPin } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useCreateBonLinkMutation, useGetBonLinksBatchMutation } from '../store/api/bonLinksApi';
   import { Formik, Form, Field } from 'formik';
@@ -248,6 +250,7 @@ const BonsPage = () => {
   const currentTabLabel = BON_TAB_LABELS[currentTab];
   const effectiveCurrentTabLabel = BON_TAB_LABELS[effectiveCurrentTab];
 
+  const [ecommerceEditId, setEcommerceEditId] = useState<number | null>(null);
   const [isEcommerceRemiseModalOpen, setIsEcommerceRemiseModalOpen] = useState(false);
   const [selectedEcommerceForRemise, setSelectedEcommerceForRemise] = useState<any>(null);
   const [ecommerceRemiseDraftItems, setEcommerceRemiseDraftItems] = useState<Array<any>>([]);
@@ -360,7 +363,7 @@ const BonsPage = () => {
   const SHOW_WHATSAPP_BUTTON = currentUser?.role === 'PDG' || currentUser?.role === 'ManagerPlus';
 
   // Lock body scroll when any modal is open so only modal content scrolls
-  const anyModalOpen = isViewModalOpen || isEcommerceRemiseModalOpen ||
+  const anyModalOpen = ecommerceEditId != null || isViewModalOpen || isEcommerceRemiseModalOpen ||
     isNewClientModalOpen || isNewSupplierModalOpen || isNewVehicleModalOpen ||
     isCreateAvoirModalOpen || isCreateAvoirClientModalOpen || isProductModalOpen ||
     isDevisTransformModalOpen || isThermalPrintModalOpen || isPrintModalOpen || isDuplicateModalOpen ||
@@ -653,7 +656,7 @@ const BonsPage = () => {
       'Numéro': 120, 'Date création': 130, 'Ref': 80, 'Client': 220, 'Fournisseur': 220, 'Véhicule': 200,
       'Téléphone': 150, 'Adresse livraison': 220, 'Montant': 120, 'Poids (kg)': 90, 'Inclus en caisse': 120,
       'Profit': 110, 'Mouvement': 120, 'Créé par': 140, 'Dernier modifié par': 150, 'Duplication': 170,
-      'Livré': 100, 'Statut': 130, 'Payment status': 140, 'Actions': 230, 'Imprimé': 80, '#1': 48,
+      'Livré': 100, 'Statut': 130, 'Statut de paiement': 140, 'Actions': 230, 'Imprimé': 80, '#1': 48,
     },
   });
 
@@ -960,7 +963,7 @@ const BonsPage = () => {
         return;
       }
       await updateEcommerceOrderStatus({ id: bon.id, status }).unwrap();
-      showSuccess(`Statut e-commerce mis à jour: ${status}`);
+      showSuccess(`Statut e-commerce mis à jour : ${ecommerceStatusLabel(status)}`);
     } catch (error: any) {
       console.error('Erreur mise à jour statut e-commerce:', error);
       const httpStatus = error?.status;
@@ -980,11 +983,11 @@ const BonsPage = () => {
   ) => {
     try {
       if (!canChangeEcommerceStatus) {
-        showError('Permission refusée: vous ne pouvez pas changer le payment status e-commerce.');
+        showError('Permission refusée: vous ne pouvez pas changer le statut de paiement e-commerce.');
         return;
       }
       await updateEcommerceOrderStatus({ id: bon.id, payment_status }).unwrap();
-      showSuccess(`Payment status e-commerce mis à jour: ${payment_status}`);
+      showSuccess(`Statut de paiement mis à jour : ${ecommercePaymentLabel(payment_status)}`);
     } catch (error: any) {
       console.error('Erreur mise à jour payment status e-commerce:', error);
       const httpStatus = error?.status;
@@ -993,7 +996,7 @@ const BonsPage = () => {
         showError('Session expirée. Veuillez vous reconnecter.');
         dispatch(logout());
       } else {
-        showError(`Erreur lors du changement de payment status: ${msg}`);
+        showError(`Erreur lors du changement du statut de paiement : ${msg}`);
       }
     }
   };
@@ -1496,6 +1499,7 @@ const BonsPage = () => {
 
   // Calcule le montant total d'un bon (aligné avec BonFormModal + tolérant aux données backend hétérogènes)
   const computeMontantTotal = (bon: any): number => {
+    if ((bon?.type || currentTab) === 'Ecommerce') return Number(bon?.montant_total) || 0;
     const items = parseItemsSafe(bon?.items);
     if (!items.length) return Number(bon?.montant_total) || 0; // fallback direct
     const type = bon?.type || currentTab;
@@ -3123,6 +3127,7 @@ const BonsPage = () => {
                 tableSnapshot={() => bonsTable.prefs}
                 onRestoreTable={(table) => bonsTable.setPrefs(table as TablePrefs)}
                 amountSupported={effectiveCurrentTab !== 'Ecommerce'}
+                statusOptions={effectiveCurrentTab === 'Ecommerce' ? Object.keys(ecommerceNextStatuses) : undefined}
               />
               {bonsTable.menuButton}
             </div>
@@ -3372,7 +3377,7 @@ const BonsPage = () => {
                     />
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider relative">
-                    Payment status
+                    Statut de paiement
                     <span 
                       className="absolute top-0 right-0 w-2 h-full cursor-col-resize hover:bg-blue-400 bg-blue-200 opacity-30 hover:opacity-80 transition-opacity"
                       onMouseDown={(e) => startResize(e, (showAuditCols ? 13 : 11) + contactRefColOffset)}
@@ -3547,7 +3552,7 @@ const BonsPage = () => {
                           return (
                             <div className="text-xs text-gray-500">
                               <span className="font-medium">Paiement:</span> {formatPaymentMethod(pm)}
-                              {ps ? ` • ${safeText(ps)}` : ''}
+                              {ps ? ` • ${ecommercePaymentLabel(ps)}` : ''}
                             </div>
                           );
                         })()}
@@ -3775,7 +3780,7 @@ const BonsPage = () => {
                       <td className="px-4 py-2">
                         <span className={`inline-flex items-center gap-2 px-2 py-1 text-xs font-semibold rounded-full ${getStatusClasses(bon.statut)}`}>
                           {getStatusIcon(bon.statut)}
-                          {bon.statut || '-'}
+                          {(bon.type === 'Ecommerce' || effectiveCurrentTab === 'Ecommerce') ? ecommerceStatusLabel(bon.statut) : bon.statut || '-'}
                         </span>
                       </td>
                       <td className="px-4 py-2">
@@ -3792,12 +3797,12 @@ const BonsPage = () => {
                               onChange={(e) => handleChangeEcommercePaymentStatus(bon, e.target.value as any)}
                               disabled={!canChangeEcommerceStatus}
                               className="w-full max-w-[160px] text-xs border border-gray-300 rounded px-2 py-1 bg-white disabled:opacity-60"
-                              title={!canChangeEcommerceStatus ? 'Permission refusée' : 'Changer payment status'}
+                              title={!canChangeEcommerceStatus ? 'Permission refusée' : 'Changer le statut de paiement'}
                             >
-                              <option value="pending">pending</option>
-                              <option value="paid">paid</option>
-                              <option value="failed">failed</option>
-                              <option value="refunded">refunded</option>
+                              <option value="pending">En attente</option>
+                              <option value="paid">Payé</option>
+                              <option value="failed">Échoué</option>
+                              <option value="refunded">Remboursé</option>
                             </select>
                           );
                         })()}
@@ -3897,6 +3902,7 @@ const BonsPage = () => {
                             );
                           })()}
 
+                          {((effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce') && isPdg) && <button type="button" onClick={() => openEcommerceRemiseEditor(bon)} className="text-purple-600 hover:text-purple-800" title="Modifier les remises" aria-label="Modifier les remises"><Percent size={ACTION_ICON_SIZE} /></button>}
                           {/* Ecommerce: always visible confirm icon (others in 3-dot menu) */}
                           {(() => {
                             const isEcom = effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce';
@@ -4017,6 +4023,7 @@ const BonsPage = () => {
                             if (bon.statut === 'Annulé') return null;
                             
                             const isEcom = effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce';
+                            if (isEcom && !['pending', 'confirmed', 'processing'].includes(getEcommerceStatusValue(bon))) return null;
                             const canOpenEditModal = canModifyBons(currentUser) || isEmployee26CommandeOverride || (isChefChauffeur && !isEcom);
                             return canOpenEditModal ? (
                               <button
@@ -4027,7 +4034,7 @@ const BonsPage = () => {
                                     return;
                                   }
                                   if (isEcom) {
-                                    openEcommerceRemiseEditor(bon);
+                                    setEcommerceEditId(Number(bon.id));
                                     return;
                                   }
                                   openEditPage(bon);
@@ -4132,18 +4139,18 @@ const BonsPage = () => {
                                     if (!isEcom || !canChangeEcommerceStatus) return null;
                                     const current = getEcommerceStatusValue(bon);
                                     const actions: Array<{ status: any; title: string; cls: string; Icon: any }> = [
-                                      { status: 'pending', title: 'pending', cls: 'text-yellow-600 hover:bg-yellow-50 hover:text-yellow-800', Icon: Clock },
-                                      { status: 'confirmed', title: 'confirmed', cls: 'text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800', Icon: CheckCircle2 },
-                                      { status: 'processing', title: 'processing', cls: 'text-blue-600 hover:bg-blue-50 hover:text-blue-800', Icon: Package },
-                                      { status: 'shipped', title: 'shipped', cls: 'text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800', Icon: Truck },
-                                      { status: 'delivered', title: 'delivered', cls: 'text-green-600 hover:bg-green-50 hover:text-green-800', Icon: CheckCircle2 },
-                                      { status: 'cancelled', title: 'cancelled', cls: 'text-red-600 hover:bg-red-50 hover:text-red-800', Icon: XCircle },
-                                      { status: 'refunded', title: 'refunded', cls: 'text-purple-600 hover:bg-purple-50 hover:text-purple-800', Icon: RotateCcw },
+                                      { status: 'pending', title: ecommerceStatusLabel('pending'), cls: 'text-yellow-600 hover:bg-yellow-50 hover:text-yellow-800', Icon: Clock },
+                                      { status: 'confirmed', title: ecommerceStatusLabel('confirmed'), cls: 'text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800', Icon: CheckCircle2 },
+                                      { status: 'processing', title: ecommerceStatusLabel('processing'), cls: 'text-blue-600 hover:bg-blue-50 hover:text-blue-800', Icon: Package },
+                                      { status: 'shipped', title: ecommerceStatusLabel('shipped'), cls: 'text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800', Icon: Truck },
+                                      { status: 'delivered', title: ecommerceStatusLabel('delivered'), cls: 'text-green-600 hover:bg-green-50 hover:text-green-800', Icon: CheckCircle2 },
+                                      { status: 'cancelled', title: ecommerceStatusLabel('cancelled'), cls: 'text-red-600 hover:bg-red-50 hover:text-red-800', Icon: XCircle },
+                                      { status: 'refunded', title: ecommerceStatusLabel('refunded'), cls: 'text-purple-600 hover:bg-purple-50 hover:text-purple-800', Icon: RotateCcw },
                                     ];
                                     return (
                                       <div className="flex gap-1">
                                         {actions.map(({ status, title, cls, Icon }) => {
-                                          if (String(status) === current) return null;
+                                          if (!ecommerceNextStatuses[current]?.includes(String(status))) return null;
                                           return (
                                             <button
                                               key={String(status)}
@@ -4727,7 +4734,7 @@ const BonsPage = () => {
                       <p className="text-sm font-semibold text-gray-600">Statut:</p>
                         <span className={`inline-flex items-center gap-2 px-3 py-1 text-sm font-semibold rounded-full ${getStatusClasses(selectedBon.statut)}`}>
                         {getStatusIcon(selectedBon.statut)}
-                        {selectedBon.statut}
+                        {selectedBon.type === 'Ecommerce' ? ecommerceStatusLabel(selectedBon.statut) : selectedBon.statut}
                       </span>
                     </div>
                     <div>
@@ -4925,7 +4932,7 @@ const BonsPage = () => {
                                 raw?.payment_status === 'paid' ? 'bg-green-100 text-green-800' :
                                 raw?.payment_status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                                 'bg-gray-100 text-gray-800'
-                              }`}>{raw?.payment_status || '-'}</span>
+                              }`}>{ecommercePaymentLabel(raw?.payment_status)}</span>
                             </div>
                             <div>
                               <span className="text-gray-500">is_solde</span>
@@ -5042,22 +5049,22 @@ const BonsPage = () => {
                                 raw?.status === 'delivered' ? 'bg-green-100 text-green-800' :
                                 raw?.status === 'cancelled' ? 'bg-red-100 text-red-800' :
                                 'bg-gray-100 text-gray-800'
-                              }`}>{raw?.status || '-'}</span>
+                              }`}>{ecommerceStatusLabel(raw?.status)}</span>
                             </div>
                             <div>
-                              <span className="text-gray-500">confirmed_at</span>
+                              <span className="text-gray-500">Confirmée le</span>
                               <p className="font-semibold text-gray-900">{raw?.confirmed_at ? formatDateTimeWithHour(raw.confirmed_at) : '-'}</p>
                             </div>
                             <div>
-                              <span className="text-gray-500">shipped_at</span>
+                              <span className="text-gray-500">Expédiée le</span>
                               <p className="font-semibold text-gray-900">{raw?.shipped_at ? formatDateTimeWithHour(raw.shipped_at) : '-'}</p>
                             </div>
                             <div>
-                              <span className="text-gray-500">delivered_at</span>
+                              <span className="text-gray-500">Livrée le</span>
                               <p className="font-semibold text-gray-900">{raw?.delivered_at ? formatDateTimeWithHour(raw.delivered_at) : '-'}</p>
                             </div>
                             <div>
-                              <span className="text-gray-500">cancelled_at</span>
+                              <span className="text-gray-500">Annulée le</span>
                               <p className="font-semibold text-gray-900">{raw?.cancelled_at ? formatDateTimeWithHour(raw.cancelled_at) : '-'}</p>
                             </div>
                           </div>
@@ -5242,6 +5249,8 @@ const BonsPage = () => {
         )}
 
         {/* Modal: modifier remises e-commerce */}
+        {ecommerceEditId != null && <EcommerceBonEditModal key={ecommerceEditId} id={ecommerceEditId} onClose={() => setEcommerceEditId(null)} onSaved={() => { setEcommerceEditId(null); showSuccess('Bon e-commerce modifié.'); }} />}
+
         {isEcommerceRemiseModalOpen && selectedEcommerceForRemise && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-lg p-6 w-full max-w-3xl max-h-[90vh] overflow-y-auto">

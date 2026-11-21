@@ -717,6 +717,17 @@ export const bonsApi = api.injectEndpoints({
       },
     }),
 
+    getEcommerceBonOrder: builder.query<any, number>({
+      query: id => `/ecommerce/orders/${id}`,
+      providesTags: (_result, _error, id) => [{ type: 'Ecommerce', id }],
+    }),
+    getEcommercePickupLocations: builder.query<any, void>({
+      query: () => '/ecommerce/pickup-locations',
+    }),
+    editEcommerceBonOrder: builder.mutation<any, { id: number; data: any }>({
+      query: ({ id, data }) => ({ url: `/ecommerce/orders/${id}`, method: 'PUT', body: data }),
+      invalidatesTags: (_result, error, { id }) => error ? [] : [{ type: 'Ecommerce', id }, { type: 'Ecommerce', id: 'LIST' }, { type: 'Bon', id: 'LIST' }, 'Product', 'Contact'],
+    }),
     // E-commerce: update order status (admin)
     updateEcommerceOrderStatus: builder.mutation<
       any,
@@ -932,3 +943,5 @@ export const {
 // Explicit re-export (avoids occasional TS server cache issues)
 export const useUpdateEcommerceOrderStatusMutation = bonsApi.useUpdateEcommerceOrderStatusMutation;
 export const useUpdateEcommerceOrderRemisesMutation = bonsApi.useUpdateEcommerceOrderRemisesMutation;
+
+export const { useGetEcommerceBonOrderQuery, useGetEcommercePickupLocationsQuery, useEditEcommerceBonOrderMutation } = bonsApi;
