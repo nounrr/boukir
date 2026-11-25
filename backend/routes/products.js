@@ -276,6 +276,14 @@ const ensureProductsColumns = initializeOnce(async () => {
         await pool.query(`ALTER TABLE product_units ADD COLUMN prix_vente DECIMAL(10,2) DEFAULT NULL AFTER conversion_factor`);
       }
 
+      const [pv2Cols] = await pool.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'product_units' AND COLUMN_NAME = 'prix_vente_2'"
+      );
+      if (!pv2Cols.length) {
+        try { await pool.query('ALTER TABLE product_units ADD COLUMN prix_vente_2 DECIMAL(10,2) DEFAULT NULL AFTER prix_vente'); }
+        catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+      }
+
       // Ensure facteur_isNormal column (1 => default/auto price, 0 => manual override)
       const [colFlag] = await pool.query(
         `SELECT COLUMN_NAME FROM information_schema.COLUMNS
@@ -1149,6 +1157,7 @@ async function runProductSearch(query) {
         'unit_name', pu.unit_name,
         'conversion_factor', pu.conversion_factor,
         'prix_vente', pu.prix_vente,
+        'prix_vente_2', pu.prix_vente_2,
         'facteur_isNormal', pu.facteur_isNormal,
         'is_default', pu.is_default
       )) FROM product_units pu WHERE pu.product_id = p.id) as units,
@@ -1195,6 +1204,7 @@ async function runProductSearch(query) {
         'unit_name', pu.unit_name,
         'conversion_factor', pu.conversion_factor,
         'prix_vente', pu.prix_vente,
+        'prix_vente_2', pu.prix_vente_2,
         'facteur_isNormal', pu.facteur_isNormal,
         'is_default', pu.is_default
       )) FROM product_units pu WHERE pu.product_id = p.id) as units,
@@ -1809,6 +1819,7 @@ router.get('/with-snapshots', async (req, res, next) => {
                'id', pu.id, 'unit_name', pu.unit_name,
                'conversion_factor', pu.conversion_factor,
                'prix_vente', pu.prix_vente,
+        'prix_vente_2', pu.prix_vente_2,
                'facteur_isNormal', pu.facteur_isNormal,
                'is_default', pu.is_default
              )) FROM product_units pu WHERE pu.product_id = p.id) AS units
@@ -2050,6 +2061,7 @@ router.get('/', async (req, res, next) => {
         'unit_name', pu.unit_name,
         'conversion_factor', pu.conversion_factor,
         'prix_vente', pu.prix_vente,
+        'prix_vente_2', pu.prix_vente_2,
         'facteur_isNormal', pu.facteur_isNormal,
         'is_default', pu.is_default
       )) FROM product_units pu WHERE pu.product_id = p.id) as units,
@@ -2095,6 +2107,7 @@ router.get('/', async (req, res, next) => {
         'unit_name', pu.unit_name,
         'conversion_factor', pu.conversion_factor,
         'prix_vente', pu.prix_vente,
+        'prix_vente_2', pu.prix_vente_2,
         'facteur_isNormal', pu.facteur_isNormal,
         'is_default', pu.is_default
       )) FROM product_units pu WHERE pu.product_id = p.id) as units,
@@ -3338,6 +3351,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         ...u,
         conversion_factor: Number(u.conversion_factor),
         prix_vente: u.prix_vente === null || u.prix_vente === undefined ? null : Number(u.prix_vente),
+        prix_vente_2: u.prix_vente_2 == null ? null : Number(u.prix_vente_2),
         facteur_isNormal: u.facteur_isNormal === null || u.facteur_isNormal === undefined ? 1 : Number(u.facteur_isNormal) ? 1 : 0,
         is_default: !!u.is_default
       }))
@@ -3605,11 +3619,13 @@ router.post('/', upload.fields([
         const pvNum = pvRaw === '' || pvRaw === null || pvRaw === undefined ? null : Number(pvRaw);
         const pvVal = pvNum !== null && Number.isFinite(pvNum) ? pvNum : null;
         // Normalize flag: presence of an explicit unit selling price => manual override (0), otherwise auto (1).
+        const pv2Raw = u?.prix_vente_2;
+        const pv2Val = pv2Raw == null || pv2Raw === '' ? null : Number(pv2Raw);
         const facteur_isNormal = pvVal === null ? 1 : 0;
         await pool.query(
-          `INSERT INTO product_units (product_id, unit_name, conversion_factor, prix_vente, facteur_isNormal, is_default, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [id, u.unit_name, Number(u.conversion_factor), pvVal, facteur_isNormal, u.is_default ? 1 : 0, now, now]
+          `INSERT INTO product_units (product_id, unit_name, conversion_factor, prix_vente, prix_vente_2, facteur_isNormal, is_default, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [id, u.unit_name, Number(u.conversion_factor), pvVal, pv2Val, facteur_isNormal, u.is_default ? 1 : 0, now, now]
         );
       }
     }
@@ -3692,6 +3708,7 @@ router.post('/', upload.fields([
         ...u,
         conversion_factor: Number(u.conversion_factor),
         prix_vente: u.prix_vente === null || u.prix_vente === undefined ? null : Number(u.prix_vente),
+        prix_vente_2: u.prix_vente_2 == null ? null : Number(u.prix_vente_2),
         facteur_isNormal: u.facteur_isNormal === null || u.facteur_isNormal === undefined ? 1 : Number(u.facteur_isNormal) ? 1 : 0,
         is_default: !!u.is_default,
       })),
@@ -4126,11 +4143,14 @@ router.put('/:id', upload.fields([
             const pvNum = pvRaw === '' || pvRaw === null || pvRaw === undefined ? null : Number(pvRaw);
             const pvVal = pvNum !== null && Number.isFinite(pvNum) ? pvNum : null;
             // Normalize flag: presence of an explicit unit selling price => manual override (0), otherwise auto (1).
+            const pv2Raw = u?.prix_vente_2;
+            const pv2Val = pv2Raw == null || pv2Raw === '' ? null : Number(pv2Raw);
             const facteur_isNormal = pvVal === null ? 1 : 0;
             const unitVals = [
               u?.unit_name,
               Number(u?.conversion_factor ?? 0),
               pvVal,
+              pv2Val,
               facteur_isNormal,
               u?.is_default ? 1 : 0,
             ];
@@ -4138,21 +4158,21 @@ router.put('/:id', upload.fields([
             if (unitId && Number.isFinite(unitId)) {
               const [updated] = await pool.query(
                 `UPDATE product_units
-                 SET unit_name = ?, conversion_factor = ?, prix_vente = ?, facteur_isNormal = ?, is_default = ?, updated_at = ?
+                 SET unit_name = ?, conversion_factor = ?, prix_vente = ?, prix_vente_2 = ?, facteur_isNormal = ?, is_default = ?, updated_at = ?
                  WHERE id = ? AND product_id = ?`,
                 [...unitVals, now, unitId, id]
               );
               if (!(updated && updated.affectedRows > 0)) {
                 await pool.query(
-                  `INSERT INTO product_units (product_id, unit_name, conversion_factor, prix_vente, facteur_isNormal, is_default, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                  `INSERT INTO product_units (product_id, unit_name, conversion_factor, prix_vente, prix_vente_2, facteur_isNormal, is_default, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                   [id, ...unitVals, now, now]
                 );
               }
             } else {
               await pool.query(
-                `INSERT INTO product_units (product_id, unit_name, conversion_factor, prix_vente, facteur_isNormal, is_default, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                `INSERT INTO product_units (product_id, unit_name, conversion_factor, prix_vente, prix_vente_2, facteur_isNormal, is_default, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [id, ...unitVals, now, now]
               );
             }
@@ -4278,6 +4298,7 @@ router.put('/:id', upload.fields([
         ...u,
         conversion_factor: Number(u.conversion_factor),
         prix_vente: u.prix_vente ? Number(u.prix_vente) : null,
+        prix_vente_2: u.prix_vente_2 == null ? null : Number(u.prix_vente_2),
         facteur_isNormal: u.facteur_isNormal === null || u.facteur_isNormal === undefined ? 1 : Number(u.facteur_isNormal) ? 1 : 0,
         is_default: !!u.is_default
       }))
@@ -5290,6 +5311,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
     }
     const [rows] = await pool.query(
       `SELECT r.*, p.ecom_published, p.designation, p.reference_2 AS reference, pv.variant_name,
+              CASE WHEN r.variant_id IS NULL THEN p.prix_achat ELSE pv.prix_achat END AS purchase_price,
               COALESCE(pv.image_url, p.image_url) AS image_url,
               req_e.nom_complet AS requested_by_name, dec_e.nom_complet AS decided_by_name
          FROM sale_price_correction_requests r
@@ -5313,6 +5335,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
         reference: row.reference ?? null,
         variant_name: row.variant_name ?? null,
         image_url: row.image_url ?? null,
+        purchase_price: row.purchase_price == null ? null : Number(row.purchase_price),
         action: row.action,
         apply_to_all_variants: Number(row.apply_to_all_variants) === 1,
         prix_vente: Number(row.prix_vente),

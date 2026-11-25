@@ -1,4 +1,4 @@
-﻿import express from 'express';
+import express from 'express';
 import pool from '../db/pool.js';
 
 const router = express.Router();
@@ -217,7 +217,7 @@ router.get('/depot-2/stock', async (req, res, next) => {
             'id', pu.id,
             'unit_name', pu.unit_name,
             'conversion_factor', pu.conversion_factor,
-            'prix_vente', pu.prix_vente,
+            'prix_vente', pu.prix_vente, 'prix_vente_2', pu.prix_vente_2,
             'facteur_isNormal', pu.facteur_isNormal,
             'is_default', pu.is_default
           )) FROM product_units pu WHERE pu.product_id = p.id) AS units
@@ -291,7 +291,7 @@ router.get('/depot-2/transfer-products', async (req, res, next) => {
            pv.variant_name,
            (SELECT JSON_ARRAYAGG(JSON_OBJECT(
               'id', pu.id, 'unit_name', pu.unit_name, 'conversion_factor', pu.conversion_factor,
-              'prix_vente', pu.prix_vente, 'facteur_isNormal', pu.facteur_isNormal, 'is_default', pu.is_default
+              'prix_vente', pu.prix_vente, 'prix_vente_2', pu.prix_vente_2, 'facteur_isNormal', pu.facteur_isNormal, 'is_default', pu.is_default
             )) FROM product_units pu WHERE pu.product_id = p.id) AS units
          FROM depot_stock_snapshots dss
          JOIN products p ON p.id = dss.product_id
@@ -325,7 +325,7 @@ router.get('/depot-2/transfer-products', async (req, res, next) => {
              pv.variant_name,
              (SELECT JSON_ARRAYAGG(JSON_OBJECT(
                 'id', pu.id, 'unit_name', pu.unit_name, 'conversion_factor', pu.conversion_factor,
-                'prix_vente', pu.prix_vente, 'facteur_isNormal', pu.facteur_isNormal, 'is_default', pu.is_default
+                'prix_vente', pu.prix_vente, 'prix_vente_2', pu.prix_vente_2, 'facteur_isNormal', pu.facteur_isNormal, 'is_default', pu.is_default
               )) FROM product_units pu WHERE pu.product_id = p.id) AS units
            FROM product_snapshot ps
            JOIN products p ON p.id = ps.product_id
@@ -354,7 +354,7 @@ router.get('/depot-2/transfer-products', async (req, res, next) => {
              NULL AS variant_name,
              (SELECT JSON_ARRAYAGG(JSON_OBJECT(
                 'id', pu.id, 'unit_name', pu.unit_name, 'conversion_factor', pu.conversion_factor,
-                'prix_vente', pu.prix_vente, 'facteur_isNormal', pu.facteur_isNormal, 'is_default', pu.is_default
+                'prix_vente', pu.prix_vente, 'prix_vente_2', pu.prix_vente_2, 'facteur_isNormal', pu.facteur_isNormal, 'is_default', pu.is_default
               )) FROM product_units pu WHERE pu.product_id = p.id) AS units
            FROM products p
            WHERE COALESCE(p.is_deleted, 0) = 0
@@ -384,7 +384,7 @@ router.get('/depot-2/transfer-products', async (req, res, next) => {
              pv.variant_name,
              (SELECT JSON_ARRAYAGG(JSON_OBJECT(
                 'id', pu.id, 'unit_name', pu.unit_name, 'conversion_factor', pu.conversion_factor,
-                'prix_vente', pu.prix_vente, 'facteur_isNormal', pu.facteur_isNormal, 'is_default', pu.is_default
+                'prix_vente', pu.prix_vente, 'prix_vente_2', pu.prix_vente_2, 'facteur_isNormal', pu.facteur_isNormal, 'is_default', pu.is_default
               )) FROM product_units pu WHERE pu.product_id = p.id) AS units
            FROM product_variants pv
            JOIN products p ON p.id = pv.product_id

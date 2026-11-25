@@ -631,14 +631,15 @@ export const bonsApi = api.injectEndpoints({
 
     getBonPriceHistory: builder.query<
       BonPriceHistoryResponse,
-      { type: AnyBonType; contactId?: number; partyKind?: 'client' | 'supplier' }
+      { type: AnyBonType; contactId?: number; partyKind?: 'client' | 'supplier'; validatedOnly?: boolean }
     >({
-      query: ({ type, contactId, partyKind }) => ({
+      query: ({ type, contactId, partyKind, validatedOnly }) => ({
         url: '/bons/price-history',
         params: {
           type,
           ...(contactId ? { contactId } : {}),
           ...(partyKind ? { partyKind } : {}),
+          ...(validatedOnly ? { validatedOnly: true } : {}),
         },
       }),
       providesTags: (_result, _error, { type }) => [

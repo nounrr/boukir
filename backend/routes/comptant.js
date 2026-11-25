@@ -51,6 +51,7 @@ async function ensureComptantPaymentsTable() {
       bon_comptant_id INT NOT NULL,
       montant DECIMAL(12,2) NOT NULL,
       date_paiement DATETIME NOT NULL,
+      mode_paiement VARCHAR(30) NULL,
       note TEXT NULL,
       statut VARCHAR(50) NOT NULL DEFAULT 'Validé',
       created_by INT NULL,
@@ -64,6 +65,14 @@ async function ensureComptantPaymentsTable() {
         ON DELETE CASCADE
     )
   `);
+  const [modeCols] = await pool.query("SHOW COLUMNS FROM paiement_boncomptant_nonpaye LIKE 'mode_paiement'");
+  if (!modeCols.length) {
+    try {
+      await pool.query("ALTER TABLE paiement_boncomptant_nonpaye ADD COLUMN mode_paiement VARCHAR(30) NULL AFTER date_paiement");
+    } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
+  }
   const [statutCols] = await pool.query("SHOW COLUMNS FROM paiement_boncomptant_nonpaye LIKE 'statut'");
   if (!Array.isArray(statutCols) || statutCols.length === 0) {
     await pool.query("ALTER TABLE paiement_boncomptant_nonpaye ADD COLUMN statut VARCHAR(50) NOT NULL DEFAULT 'Validé' AFTER note");
@@ -552,7 +561,7 @@ router.get('/:id/paiements', verifyToken, async (req, res) => {
     }
 
     const [rows] = await pool.execute(
-      `SELECT id, bon_comptant_id, montant, date_paiement, note, statut, created_by, updated_by, created_at, updated_at
+      `SELECT id, bon_comptant_id, montant, date_paiement, mode_paiement, note, statut, created_by, updated_by, created_at, updated_at
          FROM paiement_boncomptant_nonpaye
         WHERE bon_comptant_id = ?
         ORDER BY date_paiement ASC, id ASC`,
@@ -577,6 +586,7 @@ router.post('/:id/paiements', verifyToken, async (req, res) => {
     const bonId = Number(req.params.id);
     const montant = Number(req.body?.montant || 0);
     const datePaiement = normalizeSqlDateTime(req.body?.date_paiement);
+    const modePaiement = normalizeComptantModePaiement(req.body?.mode_paiement);
     const note = req.body?.note ? String(req.body.note) : null;
     const createdBy = req.user?.id ?? null;
 
@@ -617,16 +627,16 @@ router.post('/:id/paiements', verifyToken, async (req, res) => {
 
     const [result] = await connection.execute(
       `INSERT INTO paiement_boncomptant_nonpaye
-        (bon_comptant_id, montant, date_paiement, note, statut, created_by)
-       VALUES (?, ?, ?, ?, 'Validé', ?)`,
-      [bonId, montant, datePaiement, note, createdBy]
+        (bon_comptant_id, montant, date_paiement, note, statut, created_by, mode_paiement)
+       VALUES (?, ?, ?, ?, 'Validé', ?, ?)`,
+      [bonId, montant, datePaiement, note, createdBy, modePaiement]
     );
 
     const { reste, non_paye } = await syncComptantBonReste(connection, bonId, bon.montant_total, req.user?.role !== 'PDG', req.user?.id);
     const montantPaye = Math.max(0, Number((Number(bon.montant_total || 0) - reste).toFixed(2)));
 
     const [rows] = await connection.execute(
-      `SELECT id, bon_comptant_id, montant, date_paiement, note, statut, created_by, updated_by, created_at, updated_at
+      `SELECT id, bon_comptant_id, montant, date_paiement, mode_paiement, note, statut, created_by, updated_by, created_at, updated_at
          FROM paiement_boncomptant_nonpaye
         WHERE id = ? LIMIT 1`,
       [result.insertId]
@@ -645,6 +655,7 @@ router.post('/:id/paiements', verifyToken, async (req, res) => {
     });
   } catch (error) {
     await connection.rollback();
+    if (error?.statusCode === 400) return res.status(400).json({ message: error.message });
     console.error('Erreur POST /comptant/:id/paiements:', error);
     res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message || String(error) });
   } finally {
@@ -665,6 +676,7 @@ router.put('/:id/paiements/:paymentId', verifyToken, async (req, res) => {
     const paymentId = Number(req.params.paymentId);
     const montant = Number(req.body?.montant || 0);
     const datePaiement = normalizeSqlDateTime(req.body?.date_paiement);
+    const modePaiement = normalizeComptantModePaiement(req.body?.mode_paiement);
     const note = req.body?.note ? String(req.body.note) : null;
     const updatedBy = req.user?.id ?? null;
 
@@ -730,16 +742,16 @@ router.put('/:id/paiements/:paymentId', verifyToken, async (req, res) => {
 
     await connection.execute(
       `UPDATE paiement_boncomptant_nonpaye
-          SET montant = ?, date_paiement = ?, note = ?, updated_by = ?, updated_at = NOW()
+          SET montant = ?, date_paiement = ?, note = ?, mode_paiement = ?, updated_by = ?, updated_at = NOW()
         WHERE id = ? AND bon_comptant_id = ?`,
-      [montant, datePaiement, note, updatedBy, paymentId, bonId]
+      [montant, datePaiement, note, modePaiement, updatedBy, paymentId, bonId]
     );
 
     const { reste, non_paye } = await syncComptantBonReste(connection, bonId, bon.montant_total, req.user?.role !== 'PDG', Number(bon.reste) > 0 ? req.user?.id : null);
     const montantTotal = Number(bon.montant_total || 0);
     const montantPaye = Math.max(0, Number((montantTotal - reste).toFixed(2)));
     const [updatedRows] = await connection.execute(
-      `SELECT id, bon_comptant_id, montant, date_paiement, note, statut, created_by, updated_by, created_at, updated_at
+      `SELECT id, bon_comptant_id, montant, date_paiement, mode_paiement, note, statut, created_by, updated_by, created_at, updated_at
          FROM paiement_boncomptant_nonpaye
         WHERE id = ? LIMIT 1`,
       [paymentId]
@@ -758,6 +770,7 @@ router.put('/:id/paiements/:paymentId', verifyToken, async (req, res) => {
     });
   } catch (error) {
     await connection.rollback();
+    if (error?.statusCode === 400) return res.status(400).json({ message: error.message });
     console.error('Erreur PUT /comptant/:id/paiements/:paymentId:', error);
     return res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message || String(error) });
   } finally {
@@ -865,6 +878,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       return res.status(400).json({ message: 'Champs requis manquants', missing });
     }
 
+    const modePaiement = normalizeComptantModePaiement(mode_paiement);
     let cId  = client_id ?? null;
     let effectiveClientNom = String(client_nom || '').trim() || null;
     const comptantRemiseTotal = computeComptantRemiseTotal(items);
@@ -881,7 +895,6 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     const lieu = lieu_chargement ?? null;
     const st   = statut ?? 'Brouillon';
     const montantIgnorer = Number.isFinite(Number(montant_ignorer)) ? Number(montant_ignorer) : 0;
-    const modePaiement = normalizeComptantModePaiement(mode_paiement);
 
     const usesAutomaticComptantRemiseClient = wantsDirectComptantRemise && !cId;
     let automaticRemiseClient = null;
@@ -1041,15 +1054,16 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
         const montantPaiement = Number(paiement?.montant || 0);
         const datePaiement = normalizeSqlDateTime(paiement?.date_paiement || normalizedDateCreation);
         const notePaiement = paiement?.note ? String(paiement.note) : null;
+        const paymentMode = normalizeComptantModePaiement(paiement?.mode_paiement);
         if (!(montantPaiement > 0) || !datePaiement) {
           await connection.rollback();
           return res.status(400).json({ message: 'Paiement initial invalide' });
         }
-        paymentValues.push([comptantId, montantPaiement, datePaiement, notePaiement, 'Validé', req.user?.id ?? null]);
+        paymentValues.push([comptantId, montantPaiement, datePaiement, notePaiement, 'Validé', req.user?.id ?? null, paymentMode]);
       }
       await connection.query(
         `INSERT INTO paiement_boncomptant_nonpaye
-          (bon_comptant_id, montant, date_paiement, note, statut, created_by)
+          (bon_comptant_id, montant, date_paiement, note, statut, created_by, mode_paiement)
          VALUES ?`,
         [paymentValues]
       );
@@ -1332,6 +1346,7 @@ router.put('/:id', async (req, res) => {
         const montantPaiement = Number(paiement?.montant || 0);
         const datePaiement = normalizeSqlDateTime(paiement?.date_paiement || normalizedDateCreation);
         const notePaiement = paiement?.note ? String(paiement.note) : null;
+        const paymentMode = normalizeComptantModePaiement(paiement?.mode_paiement);
         const createdBy = req.user?.id ?? null;
 
         if (!(montantPaiement > 0) || !datePaiement) {
@@ -1341,9 +1356,9 @@ router.put('/:id', async (req, res) => {
 
         await connection.execute(
           `INSERT INTO paiement_boncomptant_nonpaye
-            (bon_comptant_id, montant, date_paiement, note, statut, created_by)
-           VALUES (?, ?, ?, ?, 'Validé', ?)`,
-          [id, montantPaiement, datePaiement, notePaiement, createdBy]
+            (bon_comptant_id, montant, date_paiement, note, statut, created_by, mode_paiement)
+           VALUES (?, ?, ?, ?, 'Validé', ?, ?)`,
+          [id, montantPaiement, datePaiement, notePaiement, createdBy, paymentMode]
         );
       }
     }

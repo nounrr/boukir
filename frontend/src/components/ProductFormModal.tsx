@@ -178,6 +178,7 @@ const validationSchema = Yup.object({
         .transform(numberTransform(null))
         .min(0, 'Prix vente >= 0')
         .optional(),
+      prix_vente_2: Yup.number().nullable().transform(numberTransform(null)).min(0, 'Prix vente 2 >= 0').optional(),
       facteur_isNormal: Yup.number().transform(numberTransform()).oneOf([0, 1]).optional(),
       is_default: Yup.boolean().optional(),
     })
@@ -707,6 +708,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           unit_name: unit?.unit_name ?? '',
           conversion_factor: toNum(unit?.conversion_factor) || 1,
           prix_vente: hasManualPrice ? toNum(unit?.prix_vente) : '',
+          prix_vente_2: unit?.prix_vente_2 == null || unit.prix_vente_2 === '' ? '' : toNonNegativeNum(unit.prix_vente_2),
           facteur_isNormal: Number(unit?.facteur_isNormal ?? (hasManualPrice ? 0 : 1)) === 0 ? 0 : 1,
           is_default: Boolean(unit?.is_default),
         };
@@ -2745,6 +2747,56 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                 );
                               })()}
                             </div>
+                            <div>
+                              <label className="block text-xs font-medium text-gray-500 mb-1">Prix vente 2 ({unit.unit_name || 'unité'})</label>
+                              {(() => {
+                                const isAuto = (unit as any).prix_vente_2 === '' || (unit as any).prix_vente_2 === null || (unit as any).prix_vente_2 === undefined;
+                                const factor = toNum((unit as any).conversion_factor) || 1;
+                                const basePv = Number((formik.values as any).prix_vente_2 || 0) || 0;
+                                const computed = Number((basePv * factor).toFixed(2));
+                                return (
+                                  <div className="flex flex-col gap-1">
+                                    <label className="inline-flex items-center gap-2 text-xs text-gray-600 select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={isAuto}
+                                        onChange={(e) => {
+                                          if (e.target.checked) {
+                                            formik.setFieldValue(`units.${index}.prix_vente_2`, '');
+                                          } else {
+                                            formik.setFieldValue(`units.${index}.prix_vente_2`, String(computed));
+                                          }
+                                        }}
+                                      />
+                                      Auto (prix = base × facteur)
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                      <input
+                                        type="number"
+                                        name={`units.${index}.prix_vente_2`}
+                                        value={isAuto ? computed : ((unit as any).prix_vente_2 ?? '')}
+                                        onChange={(e) => {
+                                          if (!setNonNegativeFieldValue(`units.${index}.prix_vente_2`, e.target.value, '')) return;
+                                        }}
+                                        onBlur={() => {
+                                          const current = (formik.values.units?.[index] as any)?.prix_vente_2;
+                                          void commitNonNegativeFieldValue(`units.${index}.prix_vente_2`, current, '');
+                                        }}
+                                        disabled={isAuto}
+                                        className={`w-full px-2.5 py-1.5 text-sm border-2 border-gray-200 rounded-lg transition-all ${isAuto ? 'bg-gray-100/80 text-gray-600' : 'bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'}`}
+                                        placeholder="Auto"
+                                        step="0.01"
+                                        min={0}
+                                      />
+                                      <span className="text-xs text-gray-500">DH</span>
+                                    </div>
+                                    {asStringError((formik.errors.units?.[index] as any)?.prix_vente_2) && (
+                                      <p className="mt-1 text-xs text-red-600">{asStringError((formik.errors.units?.[index] as any)?.prix_vente_2)}</p>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </div>
                             
                           </div>
                           <button
@@ -2767,6 +2819,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                           unit_name: '',
                           conversion_factor: 1,
                           prix_vente: '',
+                          prix_vente_2: '',
                           facteur_isNormal: 1,
                           is_default: false
                         });

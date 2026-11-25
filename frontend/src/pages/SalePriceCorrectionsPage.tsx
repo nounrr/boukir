@@ -294,7 +294,9 @@ const CorrectionRow = React.memo<CorrectionRowProps>(({ row, published, publicat
 
       <td className="border-l border-stone-200 px-3 py-3">
         <p className="text-sm font-bold tabular-nums text-stone-900">{row.cost_price == null ? '—' : `${money.format(row.cost_price)} DH`}</p>
-        <p className="mt-1 text-[10px] text-stone-500">Achat catalogue : {row.purchase_price == null ? '—' : `${money.format(row.purchase_price)} DH`}</p>
+      </td>
+      <td className="border-l border-stone-200 px-3 py-3">
+        <p className="text-sm font-bold tabular-nums text-stone-900">{row.purchase_price == null ? '—' : `${money.format(row.purchase_price)} DH`}</p>
         <div className="mt-2"><LastPurchase price={row.last_purchase_price} at={row.last_purchase_at} /></div>
       </td>
       <td className="border-l border-stone-200 px-3 py-3"><CurrentPrice value={row.current_prix_vente} source={row.current_prix_vente_source} /></td>
@@ -488,6 +490,7 @@ const ValidationPanel: React.FC<{ canValidate: boolean }> = ({ canValidate }) =>
                     Produit / variante
                   </span>
                 </th>
+                <th className="px-3 py-3">Prix achat</th>
                 <th className="px-3 py-3">Prix vente</th>
                 <th className="px-3 py-3">Prix vente 2</th>
                 <th className="px-3 py-3">Demandé par</th>
@@ -518,6 +521,7 @@ const ValidationPanel: React.FC<{ canValidate: boolean }> = ({ canValidate }) =>
                       </div>
                     </div>
                   </td>
+                  <td className="px-3 py-3 text-sm font-bold tabular-nums text-stone-900">{request.purchase_price == null ? '—' : `${money.format(request.purchase_price)} DH`}</td>
                   <td className="px-3 py-3"><PriceChange label="PV1" tone="indigo" from={request.expected_prix_vente} to={request.prix_vente} /></td>
                   <td className="px-3 py-3"><PriceChange label="PV2" tone="amber" from={request.expected_prix_vente_2} to={request.prix_vente_2} /></td>
                   <td className="px-3 py-3 text-sm">
@@ -1217,7 +1221,7 @@ const SalePriceCorrectionsContent: React.FC<{ canValidate: boolean }> = ({ canVa
           <>
             <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-stone-500 2xl:hidden"><ChevronRight className="h-3.5 w-3.5" /> Faites glisser le tableau horizontalement pour voir toutes les décisions.</p>
             <div className={`overflow-x-auto rounded-xl border border-stone-200 bg-white shadow-sm transition-opacity ${isFetching ? 'opacity-70' : ''}`}>
-              <table className="w-full min-w-[1800px] table-fixed border-collapse">
+              <table className="w-full min-w-[1950px] table-fixed border-collapse">
                 <thead className="bg-stone-100/80 text-left text-[11px] font-bold uppercase tracking-wide text-stone-500">
                   <tr>
                     <th className="sticky left-0 z-20 w-[300px] border-b border-r border-stone-200 bg-stone-100 px-4 py-3 shadow-[3px_0_6px_-5px_rgba(0,0,0,0.45)]">
@@ -1228,7 +1232,8 @@ const SalePriceCorrectionsContent: React.FC<{ canValidate: boolean }> = ({ canVa
                         </span>
                       )}
                     </th>
-                    <th className="w-[145px] border-b border-l border-stone-200 px-3 py-3">Coût / prix achat</th>
+                    <th className="w-[145px] border-b border-l border-stone-200 px-3 py-3">Coût de revient</th>
+                    <th className="w-[145px] border-b border-l border-stone-200 px-3 py-3">Prix achat</th>
                     <th className="w-[125px] border-b border-l border-stone-200 px-3 py-3">Prix vente actuel</th>
                     <th className="w-[215px] border-b border-l border-indigo-100 bg-indigo-50/60 px-3 py-3 text-indigo-800">Choix prix vente <span className="font-medium normal-case text-indigo-500">· valeurs hautes</span></th>
                     <th className="w-[125px] border-b border-l border-stone-200 px-3 py-3">Prix vente 2 actuel</th>

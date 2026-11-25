@@ -288,6 +288,7 @@ const BonsPage = () => {
   const [newComptantPaymentAmount, setNewComptantPaymentAmount] = useState('');
   const [newComptantPaymentDate, setNewComptantPaymentDate] = useState('');
   const [newComptantPaymentNote, setNewComptantPaymentNote] = useState('');
+  const [newComptantPaymentMode, setNewComptantPaymentMode] = useState('');
   // État pour la modal de duplication
   const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
   const [selectedBonForDuplicate, setSelectedBonForDuplicate] = useState<any>(null);
@@ -2271,6 +2272,7 @@ const BonsPage = () => {
     setNewComptantPaymentAmount('');
     setNewComptantPaymentDate(getCurrentDateTimeInput());
     setNewComptantPaymentNote('');
+    setNewComptantPaymentMode('');
     setIsComptantPaymentsModalOpen(true);
   };
 
@@ -2280,6 +2282,7 @@ const BonsPage = () => {
     setNewComptantPaymentAmount('');
     setNewComptantPaymentDate('');
     setNewComptantPaymentNote('');
+    setNewComptantPaymentMode('');
   };
 
   const applyUpdatedComptantBonPaymentState = useCallback((bonPatch: any) => {
@@ -2355,6 +2358,10 @@ const BonsPage = () => {
         showError(`Le paiement doit etre egal au reste (${formatNumber4(resteDisponible)} DH).`);
         return;
       }
+      if (!newComptantPaymentMode) {
+        showError('Veuillez choisir un mode de paiement.');
+        return;
+      }
       if (!newComptantPaymentDate) {
         showError('Date de paiement requise.');
         return;
@@ -2365,6 +2372,7 @@ const BonsPage = () => {
         montant,
         date_paiement: formatDateInputToMySQL(newComptantPaymentDate),
         note: newComptantPaymentNote || null,
+        mode_paiement: newComptantPaymentMode,
         created_by: currentUser?.id,
       }).unwrap();
       applyUpdatedComptantBonPaymentState((result as any)?.bon);
@@ -2372,6 +2380,7 @@ const BonsPage = () => {
 
       setNewComptantPaymentAmount('');
       setNewComptantPaymentNote('');
+      setNewComptantPaymentMode('');
       setNewComptantPaymentDate(getCurrentDateTimeInput());
       const updatedBon = (result as any)?.bon;
       if (updatedBon && Number(updatedBon.non_paye) === 0 && Number(updatedBon.reste) === 0) {
@@ -3405,7 +3414,7 @@ const BonsPage = () => {
                   paginatedBons.map((bon) => (
                     <tr
                       key={bon.id}
-                      className={`hover:bg-gray-50 transition-colors ${bon.statut === 'Validé' ? 'bg-green-100 border-l-4 border-green-500/70 shadow-[inset_0_0_0_9999px_rgba(34,197,94,0.08)]' : ''}`}
+                      className={`transition-colors ${String(bon.statut || '').trim().toLowerCase().startsWith('annul') ? 'bg-red-100 hover:bg-red-200 border-l-4 border-red-500/70' : bon.statut === 'Validé' ? 'hover:bg-gray-50 bg-green-100 border-l-4 border-green-500/70 shadow-[inset_0_0_0_9999px_rgba(34,197,94,0.08)]' : 'hover:bg-gray-50'}`}
                     >
                       {isUnpaidComptantTab && <>
                         <td className="px-3 py-2 text-center"><input type="checkbox"
@@ -4565,6 +4574,18 @@ const BonsPage = () => {
                     onChange={(e) => setNewComptantPaymentDate(e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md"
                   />
+                  <select
+                    value={newComptantPaymentMode}
+                    onChange={event => setNewComptantPaymentMode(event.target.value)}
+                    required
+                    aria-label="Mode de paiement"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                  >
+                    <option value="" disabled>Choisir un mode de paiement</option>
+                    <option value="Espèces">Espèces</option>
+                    <option value="Virement">Virement</option>
+                    <option value="TPE">TPE</option>
+                  </select>
                   <input
                     type="text"
                     value={newComptantPaymentNote}
@@ -4590,6 +4611,7 @@ const BonsPage = () => {
                     <tr>
                       <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
                       <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Montant</th>
+                      <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Mode de paiement</th>
                       <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Note</th>
                       <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">Action</th>
                     </tr>
@@ -4597,13 +4619,14 @@ const BonsPage = () => {
                   <tbody className="divide-y divide-gray-200 bg-white">
                     {(comptantPayments as any[]).length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="px-4 py-4 text-sm text-gray-500">Aucun paiement enregistré pour ce bon.</td>
+                        <td colSpan={5} className="px-4 py-4 text-sm text-gray-500">Aucun paiement enregistré pour ce bon.</td>
                       </tr>
                     ) : (
                       (comptantPayments as any[]).map((payment: any) => (
                         <tr key={payment.id}>
                           <td className="px-4 py-3 text-sm text-gray-700">{formatDateTimeWithHour(payment.date_paiement)}</td>
                           <td className="px-4 py-3 text-sm font-semibold text-emerald-700">{formatNumber4(Number(payment.montant || 0))} DH</td>
+                          <td className="px-4 py-3 text-sm text-gray-700">{payment.mode_paiement || 'Mode non renseigné'}</td>
                           <td className="px-4 py-3 text-sm text-gray-700">{payment.note || '-'}</td>
                           <td className="px-4 py-3 text-right">
                             {currentUser?.role === 'PDG' && (

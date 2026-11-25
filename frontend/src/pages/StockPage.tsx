@@ -405,7 +405,7 @@ const StockPage: React.FC = () => {
 
   const unitOptionsForProduct = (prod: any) => {
     const base = prod.base_unit || 'u';
-    const opts: Array<{ key: string; label: string; factor: number; prix_vente?: number | null; facteur_isNormal?: number }> = [
+    const opts: Array<{ key: string; label: string; factor: number; prix_vente?: number | null; prix_vente_2?: number | null; facteur_isNormal?: number }> = [
       { key: 'base', label: base, factor: 1, prix_vente: null }
     ];
     if (Array.isArray(prod.units)) {
@@ -414,7 +414,8 @@ const StockPage: React.FC = () => {
         const f = Number(u.conversion_factor) || 1;
         const name = String(u.unit_name || `${f} ${base}`);
         const pv = u.prix_vente === null || u.prix_vente === undefined || u.prix_vente === '' ? null : Number(u.prix_vente);
-        opts.push({ key: `id:${u.id ?? name}`, label: name, factor: f, facteur_isNormal: Number(u.facteur_isNormal ?? 1), prix_vente: Number.isFinite(pv as any) ? (pv as any) : null });
+        const pv2 = u.prix_vente_2 == null || u.prix_vente_2 === '' ? null : Number(u.prix_vente_2);
+        opts.push({ prix_vente_2: pv2 != null && Number.isFinite(pv2) ? pv2 : null, key: `id:${u.id ?? name}`, label: name, factor: f, facteur_isNormal: Number(u.facteur_isNormal ?? 1), prix_vente: Number.isFinite(pv as any) ? (pv as any) : null });
       });
     }
     return opts;
@@ -443,8 +444,13 @@ const StockPage: React.FC = () => {
       : numericPrice;
   };
 
+  const getSelectedUnitPrixVente2Override = (prod: any) => {
+    if (prod.isVariantRow) return null;
+    return unitOptionsForProduct(prod).find(option => option.key === getSelectedUnitKey(prod))?.prix_vente_2 ?? null;
+  };
+
   const getUnitDisplayPrices = (prod: any) => convertStockUnitPrices(
-    getSnapshotDisplayPrices(prod), getSelectedUnitFactor(prod), getSelectedUnitPrixVenteOverride(prod)
+    getSnapshotDisplayPrices(prod), getSelectedUnitFactor(prod), getSelectedUnitPrixVenteOverride(prod), getSelectedUnitPrixVente2Override(prod)
   );
 
   const getSelectedUnitLabel = (prod: any) => {

@@ -241,6 +241,8 @@ export interface ProductUnit {
   conversion_factor: number;
   // Optional override for selling price for this unit. When null/undefined => auto compute from product.prix_vente * conversion_factor
   prix_vente?: number | null;
+  // Independent override for PV2; null means base PV2 multiplied by conversion_factor.
+  prix_vente_2?: number | null;
   // 1 => default/auto price, 0 => manual override
   facteur_isNormal?: 0 | 1;
   is_default: boolean;
