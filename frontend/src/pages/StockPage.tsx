@@ -7,7 +7,7 @@ import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useMemo, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import type { Product, Category, ProductImageTarget } from '../types';
-import { Plus, Edit, Trash2, Search, Package, Settings, Eye, Download, GitMerge, Images, LoaderCircle, ImagePlus, Link2, BadgeCheck } from 'lucide-react';
+import { Plus, Edit, Trash2, Search, Package, Settings, Eye, Download, FileSpreadsheet, GitMerge, Images, LoaderCircle, ImagePlus, Link2, BadgeCheck } from 'lucide-react';
 import { selectProducts } from '../store/slices/productsSlice';
 import { selectCategories } from '../store/slices/categoriesSlice';
 import { useGetCategoriesQuery } from '../store/api/categoriesApi';
@@ -640,7 +640,7 @@ const StockPage: React.FC = () => {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-      showSuccess('Export Excel stock genere');
+      showSuccess('Fichier Excel du stock téléchargé');
       return;
     } catch (e) {
       console.error(e);
@@ -1333,10 +1333,12 @@ const StockPage: React.FC = () => {
           </button>
           <button
             onClick={handleExportExcel}
+            title="Télécharger le fichier Excel du stock"
             disabled={isExportingStockExcel}
             className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-md transition-colors disabled:opacity-50"
           >
-            {isExportingStockExcel ? 'Excel...' : 'Exporter Excel'}
+            <FileSpreadsheet size={20} />
+            {isExportingStockExcel ? 'Excel...' : 'Télécharger Excel'}
           </button>
           <button
             onClick={handlePrintStockPdf}
