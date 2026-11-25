@@ -65,6 +65,7 @@ export function initializeSocketServer(httpServer) {
             id: employees[0].id,
             nom_complet: employees[0].nom_complet,
             role: employees[0].role,
+            ecommerce_notifications: Boolean(decoded.role && decoded.cin && decoded.type_compte == null) && ['PDG', 'ChefChauffeur'].includes(employees[0].role),
             type: 'employee'
           };
           next();
@@ -125,6 +126,10 @@ export function initializeSocketServer(httpServer) {
       socket.join('service-request-notifications');
     }
     console.log(`  → Joined room: user:${socket.user.id}`);
+
+    if (socket.user.type === 'employee' && socket.user.ecommerce_notifications) {
+      socket.join('ecommerce-order-notifications');
+    }
 
     // Join PDG users to PDG room for notifications
     if (socket.user.type === 'employee' && socket.user.role === 'PDG') {

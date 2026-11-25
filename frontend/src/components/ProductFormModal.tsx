@@ -2797,6 +2797,12 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                 );
                               })()}
                             </div>
+                            <div>
+                              <label className="block text-xs font-medium text-violet-700 mb-1">Prix vente 3 ({unit.unit_name || 'unité'})</label>
+                              <input type="text" readOnly aria-label={`Prix vente 3 de ${unit.unit_name || 'unité'}`}
+                                value={calculateSalePrice3(unit.prix_vente_2 == null || unit.prix_vente_2 === '' ? toNonNegativeNum((formik.values as any).prix_vente_2) * (toNum(unit.conversion_factor) || 1) : unit.prix_vente_2)}
+                                title="PV3 = PV2 − 3 %" className="w-full px-2.5 py-1.5 text-sm border-2 border-violet-100 rounded-lg bg-violet-50 text-violet-900" />
+                            </div>
                             
                           </div>
                           <button

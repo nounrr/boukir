@@ -1,3 +1,4 @@
+import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useMemo, useState } from 'react';
 import { ArrowLeftRight, Eye, Package, Plus, RotateCcw, Search, X } from 'lucide-react';
@@ -67,6 +68,7 @@ const DepotDetailsModal: React.FC<{ row: DepotStockRow | null; onClose: () => vo
               {showInternalPrices && (<div className="flex justify-between"><span>Prix gros</span><strong>{money(row.prix_gros)}</strong></div>)}
               <div className="flex justify-between"><span>Prix vente</span><strong>{money(row.prix_vente)}</strong></div>
               <div className="flex justify-between"><span>Prix vente 2</span><strong>{money(row.prix_vente_2)}</strong></div>
+<div className="flex justify-between"><span>Prix vente 3</span><strong>{money(calculateSalePrice3(row.prix_vente_2))}</strong></div>
             </div>
           </div>
 
@@ -354,6 +356,7 @@ const StockDepot2Page: React.FC = () => {
                   {showInternalPrices && (<th className="text-right px-4 py-3">Prix gros</th>)}
                   <th className="text-right px-4 py-3">Prix vente</th>
                   <th className="text-right px-4 py-3">Prix vente 2</th>
+                  <th className="text-right px-4 py-3">Prix vente 3</th>
                   <th className="text-left px-4 py-3">Type</th>
                   <th className="px-4 py-3 w-16"></th>
                 </tr>
@@ -389,6 +392,7 @@ const StockDepot2Page: React.FC = () => {
                     {showInternalPrices && (<td className="px-4 py-3 text-right">{money(row.prix_gros)}</td>)}
                     <td className="px-4 py-3 text-right">{money(row.prix_vente)}</td>
                     <td className="px-4 py-3 text-right">{money(row.prix_vente_2)}</td>
+<td className="px-4 py-3 text-right">{money(calculateSalePrice3(row.prix_vente_2))}</td>
                     <td className="px-4 py-3">{productTypeLabel(row)}</td>
                     <td className="px-4 py-3 text-right">
                       <button className="p-2 rounded-md hover:bg-gray-100" title="Voir details" onClick={() => setDetails(row)}>

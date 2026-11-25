@@ -1,3 +1,4 @@
+import { ensureEcommerceOrderNotificationSchema, recordEcommerceOrderNotification, emitEcommerceOrderCreated } from '../../utils/ecommerceOrderNotifications.js';
 import { validateOrderTransition, ORDER_STATUS_LABELS } from '../../utils/ecommerceOrderWorkflow.js';
 import { createEcommerceOrderEditHandler, ecommerceOrderEditVersion } from '../../utils/ecommerceOrderEdit.js';
 import { Router } from 'express';
@@ -845,6 +846,8 @@ function generateOrderNumber() {
 // ==================== CREATE ORDER (CHECKOUT) ====================
 // POST /api/ecommerce/orders - Create order from cart or direct items
 router.post('/', checkoutRateLimit, async (req, res, next) => {
+  try { await ensureEcommerceOrderNotificationSchema(); }
+  catch (error) { return next(error); }
   const connection = await pool.getConnection();
   
   try {
@@ -1900,7 +1903,9 @@ router.post('/', checkoutRateLimit, async (req, res, next) => {
       `, [userId]);
     }
 
+    await recordEcommerceOrderNotification(connection, orderId);
     await connection.commit();
+    emitEcommerceOrderCreated(orderId);
 
     // Card payment: return the signed form the browser must POST to the CMI payment page.
     let cmiPayment = null;

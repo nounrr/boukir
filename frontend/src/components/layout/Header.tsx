@@ -1,3 +1,4 @@
+import EcommerceOrderNotificationBell from '../EcommerceOrderNotificationBell';
 import React from 'react';
 import { useAppDispatch, useAuth } from '../../hooks/redux';
 import { logout } from '../../store/slices/authSlice';
@@ -65,6 +66,7 @@ const Header: React.FC<HeaderProps> = ({ onToggleSidebar, sidebarOpen, manualAcc
           <PwaInstallButton />
           <ThemeToggle />
           <ServiceRequestNotificationBell />
+          <EcommerceOrderNotificationBell />
           {/* Version mobile compacte */}
           <div className="sm:hidden flex items-center space-x-1">
             <CashRegisterBell />

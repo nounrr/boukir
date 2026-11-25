@@ -12,9 +12,10 @@ const MAX_RECONNECT_ATTEMPTS = 5;
 type CashRegisterChangeListener = (data: unknown) => void;
 const cashRegisterChangeListeners = new Set<CashRegisterChangeListener>();
 const serviceRequestChangeListeners = new Set<() => void>();
+const ecommerceOrderListeners = new Set<(orderId: number) => void>();
 
 // Notification sound
-const notificationSound = new Audio('../../../public/notification01.mp3');
+const notificationSound = new Audio('/notification01.mp3');
 notificationSound.volume = 0.5; // 50% volume
 
 /**
@@ -36,8 +37,8 @@ function playNotificationSound() {
  */
 export function initializeSocket(token: string, dispatch: AppDispatch, userRole?: string | null) {
   // Disconnect existing socket if any
-  if (socket?.connected) {
-    console.log('🔌 Disconnecting existing socket...');
+  if (socket) {
+    socket.removeAllListeners();
     socket.disconnect();
   }
 
@@ -129,6 +130,11 @@ export function initializeSocket(token: string, dispatch: AppDispatch, userRole?
     serviceRequestChangeListeners.forEach((listener) => listener());
   });
 
+  socket.on('ecommerce-order:created', (data: { order_id?: number }) => {
+    const orderId = Number(data?.order_id);
+    if (Number.isSafeInteger(orderId) && orderId > 0) ecommerceOrderListeners.forEach(listener => listener(orderId));
+  });
+
   // Ping/pong for testing
   socket.on('pong', (data) => {
     console.log('🏓 Pong received:', data);
@@ -141,8 +147,8 @@ export function initializeSocket(token: string, dispatch: AppDispatch, userRole?
  * Disconnect socket
  */
 export function disconnectSocket() {
-  if (socket?.connected) {
-    console.log('🔌 Disconnecting socket...');
+  if (socket) {
+    socket.removeAllListeners();
     socket.disconnect();
     socket = null;
   }
@@ -232,4 +238,9 @@ async function fetchNotificationRequests(token: string, dispatch: AppDispatch) {
 export async function refreshNotifications(token: string, dispatch: AppDispatch) {
   await fetchNotificationCount(token, dispatch);
   await fetchNotificationRequests(token, dispatch);
+}
+
+export function subscribeEcommerceOrders(listener: (orderId: number) => void) {
+  ecommerceOrderListeners.add(listener);
+  return () => { ecommerceOrderListeners.delete(listener); };
 }

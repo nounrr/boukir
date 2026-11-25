@@ -1,3 +1,4 @@
+import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
@@ -69,7 +70,7 @@ interface SearchableSelectProps {
 
 const renderSearchableOptionLabel = (label: string) => {
   const parts = String(label || '').split(
-    /(\|\s*(?:PA|PV|PV2):\s*[-+]?\d+(?:[.,]\d+)?\s*DH|\(\s*[-+]?\d+(?:[.,]\d+)?\s*\)|\|\s*(?:Bon|Snap)\s*#\d+|\|\s*Ref produit:\s*[^|]+|\[Lots fusionn[^\]]+\])/g
+    /(\|\s*(?:PA|PV|PV2|PV3):\s*[-+]?\d+(?:[.,]\d+)?\s*DH|\(\s*[-+]?\d+(?:[.,]\d+)?\s*\)|\|\s*(?:Bon|Snap)\s*#\d+|\|\s*Ref produit:\s*[^|]+|\[Lots fusionn[^\]]+\])/g
   ).filter(Boolean);
 
   return parts.map((part, index) => {
@@ -80,6 +81,9 @@ const renderSearchableOptionLabel = (label: string) => {
     }
     if (/^\|\s*PV:/i.test(clean)) {
       return <span key={key} className="mx-1 inline-flex rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700">{clean.replace(/^\|\s*/, '')}</span>;
+    }
+    if (/^\|\s*PV3:/i.test(clean)) {
+      return <span key={key} className="mx-1 inline-flex rounded bg-violet-50 px-1.5 py-0.5 font-semibold text-violet-700">{clean.replace(/^\|\s*/, '')}</span>;
     }
     if (/^\|\s*PV2:/i.test(clean)) {
       return <span key={key} className="mx-1 inline-flex rounded bg-cyan-50 px-1.5 py-0.5 font-semibold text-cyan-700">{clean.replace(/^\|\s*/, '')}</span>;
@@ -667,7 +671,7 @@ const formatPrixVente2Option = (value: any) => {
   const formatted = Number.isInteger(price)
     ? String(price)
     : price.toFixed(2).replace(/\.?0+$/, '');
-  return price > 0 ? `PV2: ${formatted} DH` : '';
+  return price > 0 ? `PV2: ${formatted} DH | PV3: ${formatSeriesPrice(calculateSalePrice3(price))} DH` : '';
 };
 
 const formatSeriesPrice = (value: any) => {
@@ -5918,7 +5922,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                   const allPv2Applied = pv2EligibleEntries.length > 0
                     && pv2EligibleEntries.every(({ row, index }: any) => isRowPv2Applied(row, index));
                   const detailedChargeEntries = values.items.map((row: any, index: number) => ({ row, index })).filter(({row}:any)=>row?.line_mode==='detail');
-                  const emptyColSpan = (showBonPrices ? 9 : 7) + (showRemiseColumn ? 1 : 0) + (showProfitColumn ? 1 : 0) + (showCommandeSpecialColumns ? 3 : 0) + (showSnapshotBarreColumn ? 1 : 0) + (isPDG ? 2 : 0);
+                  const emptyColSpan = (showBonPrices ? 9 : 7) + (showRemiseColumn ? 1 : 0) + (showProfitColumn ? 1 : 0) + (showCommandeSpecialColumns ? 3 : 0) + (showSnapshotBarreColumn ? 1 : 0) + (isPDG ? 3 : 0);
 
                   return (
                     <>
@@ -6012,6 +6016,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                 <th className="w-[110px] bg-amber-50 px-2 py-2 text-left text-xs font-medium uppercase tracking-wider text-amber-700" title="Prix catalogue indépendant du prix du bon">
                                   Prix vente 2 produit
                                 </th>
+                                <th className="w-[110px] bg-violet-50 px-2 py-2 text-left text-xs font-medium uppercase tracking-wider text-violet-700">Prix vente 3 produit</th>
                               </>
                             )}
                             <th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[76px]">
@@ -7345,12 +7350,14 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                       ? hasUnitPvOverride ? Number(unitPv) : scaleDecimal(basePV, factor)
                                       : Number(item.prix_unitaire) || 0;
                                     const fallbackPV2 = Number(item.catalog_prix_vente_2) || 0;
-                                    const salePriceFactor = basePV > 0 ? displayPV / basePV : factor;
-                                    const displayPV2 = scaleDecimal(basePV2 || fallbackPV2, salePriceFactor);
+                                    const unitPv2 = unitObj?.prix_vente_2;
+                                    const displayPV2 = !variant && Number(unitObj?.is_default) !== 1 && unitPv2 != null && unitPv2 !== ''
+                                      ? Number(unitPv2)
+                                      : scaleDecimal(basePV2 || fallbackPV2, factor);
 
                                     return (
                                       <div>
-                                        {`${showInternalPrices ? `PA ${formatSeriesPrice(displayPA)} DH | CR ${formatSeriesPrice(displayCR)} DH | ` : ''}PV ${formatSeriesPrice(displayPV)} DH | PV2 ${formatSeriesPrice(displayPV2)} DH`}
+                                        {`${showInternalPrices ? `PA ${formatSeriesPrice(displayPA)} DH | CR ${formatSeriesPrice(displayCR)} DH | ` : ''}PV ${formatSeriesPrice(displayPV)} DH | PV2 ${formatSeriesPrice(displayPV2)} DH | PV3 ${formatSeriesPrice(calculateSalePrice3(displayPV2))} DH`}
                                       </div>
                                     );
                                   })()}
@@ -7676,6 +7683,9 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         readOnly={isProjectMode}
                                         title={isProjectMode ? 'Prix vente 2 du catalogue (lecture seule dans un projet)' : 'Corrige le prix vente 2 du produit, de la variante et des snapshots liés. Ne modifie pas le prix du bon.'}
                                       />
+                                    </td>
+                                    <td className="px-2 py-2 text-sm tabular-nums text-violet-700" title="PV3 = PV2 − 3 %">
+                                      {values.items[index].product_id ? `${formatFull(calculateSalePrice3(values.items[index].catalog_prix_vente_2))} DH` : '—'}
                                     </td>
                                   </>
                                 )}

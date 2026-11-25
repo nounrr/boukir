@@ -366,7 +366,7 @@ const StockQuickSearch: React.FC = () => {
                     <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" /> Actualisation des prix…
                   </div>
                 ) : (
-                  <dl className={`mt-4 grid overflow-hidden rounded-xl border border-slate-200 bg-slate-50 ${isPDG ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
+                  <dl className={`mt-4 grid overflow-hidden rounded-xl border border-slate-200 bg-slate-50 ${isPDG ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-3'}`}>
                     {isPDG && (
                       <>
                         <div className="border-b border-r border-slate-200 p-3 sm:border-b-0">
@@ -386,6 +386,10 @@ const StockQuickSearch: React.FC = () => {
                     <div className="p-3">
                       <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-500">PV2</dt>
                       <dd className="mt-1 text-sm font-bold tabular-nums text-slate-900">{formatStockPrice(prices.prixVente2)}</dd>
+                    </div>
+                    <div className="border-l border-slate-200 p-3">
+                      <dt className="text-[10px] font-bold uppercase tracking-wider text-violet-600">PV3</dt>
+                      <dd className="mt-1 text-sm font-bold tabular-nums text-violet-800">{formatStockPrice(prices.prixVente3)}</dd>
                     </div>
                   </dl>
                 )}

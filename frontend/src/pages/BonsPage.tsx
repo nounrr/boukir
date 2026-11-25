@@ -254,8 +254,8 @@ const BonsPage = () => {
   const [isEcommerceRemiseModalOpen, setIsEcommerceRemiseModalOpen] = useState(false);
   const [selectedEcommerceForRemise, setSelectedEcommerceForRemise] = useState<any>(null);
   const [ecommerceRemiseDraftItems, setEcommerceRemiseDraftItems] = useState<Array<any>>([]);
-  const [searchInput, setSearchInput] = useState(() => String(restoredListState?.searchInput ?? restoredListState?.searchTerm ?? ''));
-  const [searchTerm, setSearchTerm] = useState(() => String(restoredListState?.searchTerm ?? ''));
+  const [searchInput, setSearchInput] = useState(() => String(restoredListState?.searchInput ?? restoredListState?.searchTerm ?? searchParams.get('q') ?? ''));
+  const [searchTerm, setSearchTerm] = useState(() => String(restoredListState?.searchTerm ?? searchParams.get('q') ?? ''));
   const [statusFilter, setStatusFilter] = useState<string[]>(() => Array.isArray(restoredListState?.statusFilter) ? restoredListState.statusFilter : []);
   // Filtres avancés (période, montant) appliqués par le serveur.
   const [advancedFilters, setAdvancedFilters] = useState<AdvancedFilters>(() => ({ ...EMPTY_ADVANCED, ...(restoredListState?.advancedFilters || {}) }));

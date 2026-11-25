@@ -1,3 +1,6 @@
+import { startVisualSearchIndexWorker } from './workers/visualSearchIndexWorker.js';
+import { ensureVisualSearchSchema } from './utils/visualSearch.js';
+import ecommerceOrderNotificationsRouter from './routes/ecommerce/orderNotifications.js';
 import {ensureBonFreeLinesSchema,prepareBonFreeLines,bonFreeLineResponses} from './utils/bonFreeLines.js';
 import employeeBonsRouter from './routes/employeeBons.js';
 import {ensureEmployeeBonsSchema} from './utils/employeeBons.js';
@@ -168,6 +171,7 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 getJwtSecret();
 
 async function ensureSchemas() {
+  await ensureVisualSearchSchema(pool);
   await ensureBonFreeLinesSchema();
   await ensureEmployeeBonsSchema();
   await ensureCategoryColumns();
@@ -468,6 +472,7 @@ app.use('/api/ecommerce/pickup-locations', optionalAuth, ecommercePickupLocation
 app.use('/api/nominatim', nominatimRouter); // Address search / reverse geocoding for the website's and the app's map pickers (public)
 app.use('/api/ecommerce/cart', ecommerceCartRouter); // E-commerce cart (requires auth)
 app.use('/api/ecommerce/wishlist', ecommerceWishlistRouter); // E-commerce wishlist (requires auth)
+app.use('/api/ecommerce/order-notifications', ecommerceOrderNotificationsRouter);
 app.use('/api/ecommerce/orders', optionalAuth, ecommerceOrdersRouter); // E-commerce orders (supports guest checkout)
 app.use('/api/ecommerce/payments/cmi', optionalAuth, ecommerceCmiPaymentsRouter); // Paiement carte CMI (propriétaire ou jeton)
 
@@ -611,6 +616,7 @@ ensureDb()
       console.log(`✅ Socket.IO ready on ws://localhost:${PORT}\n`);
       startReviewInvitationWorker();
       startContactArchiveWorker();
+      startVisualSearchIndexWorker();
     });
   })
   .catch((err) => {

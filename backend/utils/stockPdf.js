@@ -1,3 +1,4 @@
+import { calculateSalePrice3 } from '../../shared/salePrice3.js';
 import { getStockVariantCostFields } from '../../shared/stockVariantCosts.js';
 // Server-side stock PDF generation (pdfmake), with snapshot-aware values and
 // Arabic text support. Mirrors the display logic of the frontend StockPage so the
@@ -154,7 +155,7 @@ export function buildDocDefinition(products, opts = {}) {
 
   const header = [
     'Ref', 'Designation', 'Cat.', 'Qte', 'Unite',
-    'PA', 'CR', 'Gros', 'PV', 'PV2', 'Type', 'Snapshot',
+    'PA', 'CR', 'Gros', 'PV', 'PV2', 'PV3', 'Type', 'Snapshot',
   ].filter(visibleColumn).map((h) => ({ text: h, style: 'th' }));
 
   const body = [header];
@@ -183,6 +184,7 @@ export function buildDocDefinition(products, opts = {}) {
       { text: formatNum(dp.prix_gros), style: 'tdNum' },
       { text: formatNum(dp.prix_vente), style: 'tdNum' },
       { text: formatNum(Number(product.prix_vente_2 || 0)), style: 'tdNum' },
+      { text: formatNum(calculateSalePrice3(product.prix_vente_2)), style: 'tdNum' },
       { text: type, style: 'tdNormal' },
       { text: getSnapshotPdfLabel(product), style: 'tdNormal' },
     ].filter(visibleColumn));
@@ -211,7 +213,7 @@ export function buildDocDefinition(products, opts = {}) {
       {
         table: {
           headerRows: 1,
-          widths: [42, 178, 70, 34, 32, 40, 40, 40, 40, 36, 50, 70].filter(visibleColumn),
+          widths: [42, 165, 65, 32, 30, 38, 38, 38, 38, 36, 36, 45, 65].filter(visibleColumn),
           body,
         },
         layout: {

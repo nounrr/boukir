@@ -1,3 +1,4 @@
+import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 export interface StockSearchOption {
   key: string;
   product: any;
@@ -18,6 +19,7 @@ export interface StockDisplayPrices {
   prixGros: number | null;
   prixVente: number | null;
   prixVente2: number | null;
+  prixVente3: number | null;
 }
 
 const finiteNumber = (value: unknown): number | null => {
@@ -140,6 +142,15 @@ export const resolveStockDisplayPrices = (
     || Number(a?.id || 0) - Number(b?.id || 0)
   ))[0] ?? display?.data ?? null;
 
+  const pv2 = positiveNumber(
+      oldestPv2?.prix_vente_2,
+      displayOldest?.prix_vente_2,
+      entity?.snapshot_prix_vente_2_old,
+      entity?.prix_vente_2,
+      product?.snapshot_prix_vente_2_old,
+      product?.prix_vente_2,
+    );
+
   return {
     prixAchat: positiveNumber(latest?.prix_achat, display?.latest?.prix_achat, entity?.prix_achat, product?.prix_achat),
     coutRevient: positiveNumber(
@@ -160,14 +171,8 @@ export const resolveStockDisplayPrices = (
       product?.snapshot_prix_vente_old,
       product?.prix_vente,
     ),
-    prixVente2: positiveNumber(
-      oldestPv2?.prix_vente_2,
-      displayOldest?.prix_vente_2,
-      entity?.snapshot_prix_vente_2_old,
-      entity?.prix_vente_2,
-      product?.snapshot_prix_vente_2_old,
-      product?.prix_vente_2,
-    ),
+    prixVente2: pv2,
+    prixVente3: pv2 == null ? null : calculateSalePrice3(pv2),
   };
 };
 
