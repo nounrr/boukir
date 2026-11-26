@@ -138,6 +138,7 @@ const CaissePage = () => {
   const [selectedPayment, setSelectedPayment] = useState<Payment | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [searchInput, setSearchInput] = useState('');
+  const [chequeReference, setChequeReference] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<string[]>([]);
   const [modeFilter, setModeFilter] = useState<'all' | 'Espèces' | 'Chèque' | 'Virement' | 'TPE' | 'Traite' | 'Remise'>('all');
@@ -174,12 +175,13 @@ const CaissePage = () => {
     page: currentPage,
     limit: itemsPerPage,
     search: searchTerm || undefined,
+    cheque_reference: chequeReference || undefined,
     date: dateFilter || undefined,
     mode: modeFilter !== 'all' ? modeFilter : undefined,
     status: statusFilter.length ? statusFilter.join(',') : undefined,
     sortBy: paymentSortBy,
     sortDir: sortDirection,
-  }), [currentPage, itemsPerPage, searchTerm, dateFilter, modeFilter, statusFilter, paymentSortBy, sortDirection]);
+  }), [currentPage, itemsPerPage, searchTerm, chequeReference, dateFilter, modeFilter, statusFilter, paymentSortBy, sortDirection]);
   const {
     data: paymentsPagedResponse,
     isFetching: isFetchingPayments,
@@ -203,6 +205,7 @@ const CaissePage = () => {
     if (showNewest) {
       setSearchTerm('');
       setSearchInput('');
+      setChequeReference('');
       setDateFilter('');
       setStatusFilter([]);
       setModeFilter('all');
@@ -766,10 +769,31 @@ const CaissePage = () => {
     setGroupPrintId(gid);
   };
 
+  const showChequePayments = async (reference: string) => {
+    const normalized = reference.trim();
+    if (!normalized) return;
+    setChequeReference(normalized);
+    setSearchInput(normalized);
+    setSearchTerm('');
+    setDateFilter('');
+    setStatusFilter([]);
+    setModeFilter('all');
+    setSortField('numero');
+    setSortDirection('desc');
+    setItemsPerPage(100);
+    setCurrentPage(1);
+    try {
+      await refreshPaymentsPage(dispatch, { page: 1, limit: 100, cheque_reference: normalized, sortBy: 'numero', sortDir: 'desc' });
+      setPaymentRefreshError(false);
+    } catch {
+      setPaymentRefreshError(true);
+    }
+  };
+
   const handleMultiClientChequeSave = async (data: MultiClientChequeData) => {
     await createMultiClientCheque(data).unwrap();
     setIsMultiClientChequeOpen(false);
-    await synchronizePayments(true);
+    await showChequePayments(data.code_reglement);
     showSuccess('Chèque réparti et enregistré pour chaque client.');
   };
 
@@ -781,7 +805,7 @@ const CaissePage = () => {
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, dateFilter, statusFilter, modeFilter, sortField, sortDirection]);
+  }, [searchTerm, chequeReference, dateFilter, statusFilter, modeFilter, sortField, sortDirection]);
 
   // Calculs statistiques
   const amountOf = (p: Payment) => getPaymentPaidAmount(p);
@@ -1690,9 +1714,11 @@ const paymentValidationSchema = Yup.object({
         </div>
       </td>
       <td className="px-6 py-4 whitespace-nowrap">
-        <div className="text-xs text-gray-700 max-w-[140px] truncate" title={payment.code_reglement || ''}>
-          {payment.code_reglement || '-'}
-        </div>
+        {payment.mode_paiement === 'Chèque' && payment.code_reglement ? (
+          <button type="button" onClick={() => void showChequePayments(payment.code_reglement!)} className="max-w-[140px] truncate text-xs text-blue-700 hover:underline" title="Afficher tous les paiements de ce chèque">
+            {payment.code_reglement}
+          </button>
+        ) : <span className="text-xs text-gray-700">{payment.code_reglement || '-'}</span>}
       </td>
       <td className="px-6 py-4 whitespace-nowrap">
         <div className="text-sm font-semibold text-gray-900">{getPaymentPaidAmount(payment)} DH</div>
@@ -1961,11 +1987,13 @@ const paymentValidationSchema = Yup.object({
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
             <input
               type="text"
-              placeholder="Rechercher (N° paiement, Ref client, Nom, Société, Notes, Montant)..."
+              placeholder="Rechercher (réf. chèque, N° paiement, client, montant)…"
+              aria-label="Recherche des paiements ou référence du chèque"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
+                  setChequeReference('');
                   setCurrentPage(1);
                   setSearchTerm(searchInput.trim());
                 }
@@ -1976,12 +2004,16 @@ const paymentValidationSchema = Yup.object({
           <button
             type="button"
             onClick={() => {
+              setChequeReference('');
               setCurrentPage(1);
               setSearchTerm(searchInput.trim());
             }}
             className="px-3 py-1 bg-blue-600 text-white rounded-md hover:bg-blue-700 text-sm"
           >
             Rechercher
+          </button>
+          <button type="button" disabled={!searchInput.trim()} onClick={() => void showChequePayments(searchInput)} className="px-3 py-1 border border-blue-600 text-blue-700 rounded-md hover:bg-blue-50 text-sm disabled:opacity-50">
+            Rechercher le chèque
           </button>
           
           <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -2035,6 +2067,7 @@ const paymentValidationSchema = Yup.object({
           onClick={() => {
             setSearchTerm('');
             setSearchInput('');
+            setChequeReference('');
             setDateFilter('');
             setModeFilter('all');
             setStatusFilter([]);
@@ -2045,6 +2078,14 @@ const paymentValidationSchema = Yup.object({
           Réinitialiser
         </button>
       </div>
+
+      {chequeReference && (
+        <p role="status" className="mb-3 rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">
+          {isFetchingPayments ? 'Chargement des paiements du chèque…' : <>
+            Chèque <strong>{chequeReference}</strong> — {totalPayments} paiements — Total : <strong>{totalCheques.toFixed(2)} DH</strong>
+          </>}
+        </p>
+      )}
 
       {/* Table des paiements (desktop) */}
       <div className="hidden md:block bg-white rounded-lg shadow overflow-hidden">

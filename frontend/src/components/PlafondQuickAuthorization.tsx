@@ -7,6 +7,7 @@ import { useGetEmployeesQueryServer, useGrantClientPlafondAuthorizationsMutation
 import type { Contact } from '../types';
 import { showSuccess } from '../utils/notifications';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog';
+import SearchableSelect from './SearchableSelect';
 
 const inputClass = 'min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500';
 
@@ -112,21 +113,19 @@ function AuthorizationForm({ onGranted }: { onGranted: () => void }) {
       </div>
       <div>
         <label htmlFor={`${id}-employee`} className="mb-1 block text-sm font-semibold text-slate-700">Employé</label>
-        <select
+        <SearchableSelect
           id={`${id}-employee`}
-          className={inputClass}
           value={employeeId}
-          onChange={event => setEmployeeId(event.target.value)}
+          onChange={setEmployeeId}
+          options={recipients.map(employee => ({
+            value: String(employee.id),
+            label: [employee.nom_complet || employee.cin, employee.role, employee.cin].filter(Boolean).join(' · '),
+          }))}
+          placeholder={employees.isLoading ? 'Chargement…' : 'Choisir un employé'}
           disabled={!client || employees.isLoading || isGranting}
-          required
-        >
-          <option value="">{employees.isLoading ? 'Chargement…' : 'Choisir un employé'}</option>
-          {recipients.map(employee => (
-            <option key={employee.id} value={employee.id}>
-              {employee.nom_complet || employee.cin} · {employee.role} · {employee.cin}
-            </option>
-          ))}
-        </select>
+          minSearchLength={0}
+        />
+        <p className="mt-1 text-xs text-slate-500">Rechercher un employé par nom, CIN ou rôle.</p>
         {employees.isError && <p role="alert" className="mt-2 text-xs text-red-700">Impossible de charger les employés.</p>}
       </div>
       <div>

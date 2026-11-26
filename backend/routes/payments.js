@@ -449,6 +449,7 @@ router.get('/paged', verifyToken, async (req, res) => {
     const limit = clampInt(req.query.limit, 20, 1, 200);
     const offset = (page - 1) * limit;
     const search = String(req.query.search || '').trim();
+    const chequeReference = String(req.query.cheque_reference || '').trim();
     const date = String(req.query.date || '').trim();
     const mode = String(req.query.mode || '').trim();
     const statuses = String(req.query.status || '')
@@ -458,6 +459,11 @@ router.get('/paged', verifyToken, async (req, res) => {
 
     const where = [];
     const params = [];
+
+    if (chequeReference) {
+      where.push("p.mode_paiement = 'Chèque' AND p.code_reglement = ?");
+      params.push(chequeReference);
+    }
 
     if (date) {
       where.push('DATE(p.created_at) = ?');
