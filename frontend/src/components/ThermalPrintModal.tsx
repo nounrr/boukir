@@ -479,7 +479,7 @@ const ThermalPrintModal: React.FC<ThermalPrintModalProps> = ({
                 src={logoBase64 || logoCurrent}
                 alt={`Logo ${companyType}`} 
                 className="object-contain mb-4"
-                width="25%"
+                width={companyType === 'MPC' ? '25%' : '40%'}
               />
               <div className='text-center'>
                 <div className="thermal-info">{getTypeLabel(type, bon)}</div>
@@ -533,7 +533,7 @@ const ThermalPrintModal: React.FC<ThermalPrintModalProps> = ({
               <br />
               <span>Vente de Matériaux de Construction céramique, et de Marbre</span>
               <br />
-              <span>GSM: 0650812894 - Tél: 0666216657</span>
+              <span>GSM / WhatsApp : 06 50 02 22 42</span>
               <br />
               <span>
                 {bon ? `#${getBonNumeroDisplay(bon as any)}` : ''}
