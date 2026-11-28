@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import PagePasswordSettings from '../components/auth/PagePasswordSettings';
 import { useAuth } from '../hooks/redux';
 import { useGetEmployeeQueryServer, useUpdateEmployeeMutationServer } from '../store/api/employeesApi.server';
 import { useFormik } from 'formik';
@@ -113,6 +114,7 @@ const ProfilePage: React.FC = () => {
           </button>
         </div>
       </form>
+      <PagePasswordSettings key={userId} />
     </div>
   );
 };

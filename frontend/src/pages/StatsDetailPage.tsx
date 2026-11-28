@@ -1,12 +1,12 @@
+import { verifyPagePassword } from '../utils/pagePassword';
+import PagePasswordHelp from '../components/auth/PagePasswordHelp';
 import React, { useEffect, useState } from 'react';
-import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { Activity, ArrowLeft, Filter, Loader2, ShieldAlert, Users } from 'lucide-react';
 import SearchableSelect from '../components/SearchableSelect';
 import { StatsProductClientsTable } from '../components/stats/StatsProductClientsTable';
 import StatsDetailsAccessPanel from '../components/stats/StatsDetailsAccessPanel';
 import { useGetMyStatsDetailsPermissionsQuery, useGetStatsDetailsQuery } from '../store/api/statsApi';
-import type { RootState } from '../store';
 
 const toNumber = (value: any): number => {
   const n = Number(value || 0);
@@ -18,7 +18,6 @@ const money = (value: any) => `${toNumber(value).toFixed(2)} DH`;
 const stickyHeaderClass = 'sticky top-0 z-10 bg-white shadow-sm';
 
 const StatsDetailPage: React.FC = () => {
-  const { user } = useSelector((state: RootState) => state.auth);
   const navigate = useNavigate();
   const {
     data: myPermissions,
@@ -29,6 +28,7 @@ const StatsDetailPage: React.FC = () => {
   const [isPasswordVerified, setIsPasswordVerified] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [showPasswordError, setShowPasswordError] = useState(false);
+  const [pagePasswordError, setPagePasswordError] = useState('');
   const [isVerifyingPassword, setIsVerifyingPassword] = useState(false);
 
   const [dateFrom, setDateFrom] = useState('');
@@ -75,15 +75,12 @@ const StatsDetailPage: React.FC = () => {
 
   const handlePasswordVerification = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPagePasswordError('');
     if (isVerifyingPassword) return;
 
     try {
       setIsVerifyingPassword(true);
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cin: user?.cin, password: passwordInput }),
-      });
+      const response = await verifyPagePassword(passwordInput);
 
       if (response.ok) {
         setIsPasswordVerified(true);
@@ -93,6 +90,7 @@ const StatsDetailPage: React.FC = () => {
         setShowPasswordError(true);
       }
     } catch (err) {
+      setPagePasswordError(err instanceof Error ? err.message : 'Vérification impossible.');
       console.error('Erreur de vérification:', err);
       setShowPasswordError(true);
     } finally {
@@ -146,6 +144,7 @@ const StatsDetailPage: React.FC = () => {
           </div>
           <h2 className="text-2xl font-bold text-center mb-2">Page Stats Détaillées</h2>
           <p className="text-gray-600 text-center mb-6">Veuillez entrer le mot de passe pour accéder à cette page</p>
+          <PagePasswordHelp />
           <form onSubmit={handlePasswordVerification}>
             <label htmlFor="password-verify" className="block text-sm font-medium text-gray-700 mb-2">Mot de passe</label>
             <input
@@ -160,7 +159,7 @@ const StatsDetailPage: React.FC = () => {
               placeholder="Entrez le mot de passe"
               autoFocus
             />
-            {showPasswordError && <p className="mt-2 text-sm text-red-600">Mot de passe incorrect. Veuillez réessayer.</p>}
+            {showPasswordError && <p className="mt-2 text-sm text-red-600">{pagePasswordError || 'Mot de passe d’accès incorrect. Veuillez réessayer.'}</p>}
             <div className="flex gap-3 mt-4">
               <button type="button" onClick={() => navigate('/dashboard')} className="flex-1 bg-gray-100 text-gray-700 py-2 px-4 rounded-md hover:bg-gray-200 font-medium flex items-center justify-center gap-2">
                 <ArrowLeft size={18} />

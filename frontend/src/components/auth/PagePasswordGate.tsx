@@ -1,15 +1,18 @@
+import { verifyPagePassword } from '../../utils/pagePassword';
+import PagePasswordHelp from './PagePasswordHelp';
 import { useState, type ComponentType } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Wallet } from 'lucide-react';
 
-import { useAuth } from '../../hooks/redux';
+import { PAGE_PASSWORD_STORAGE_PREFIX } from '../../utils/pagePassword';
 
-const STORAGE_PREFIX = 'page-password-gate:';
+const STORAGE_PREFIX = PAGE_PASSWORD_STORAGE_PREFIX;
 
 /** Lit le déverrouillage mémorisé pour l'onglet courant (sessionStorage). */
 export const isPageUnlocked = (gateKey: string): boolean => {
   try {
-    return sessionStorage.getItem(STORAGE_PREFIX + gateKey) === '1';
+    const token = localStorage.getItem('token');
+    return Boolean(token && sessionStorage.getItem(STORAGE_PREFIX + gateKey) === token);
   } catch {
     return false;
   }
@@ -17,7 +20,8 @@ export const isPageUnlocked = (gateKey: string): boolean => {
 
 const rememberUnlock = (gateKey: string) => {
   try {
-    sessionStorage.setItem(STORAGE_PREFIX + gateKey, '1');
+    const token = localStorage.getItem('token');
+    if (token) sessionStorage.setItem(STORAGE_PREFIX + gateKey, token);
   } catch {
     /* stockage indisponible : on reste déverrouillé pour ce rendu seulement */
   }
@@ -35,8 +39,7 @@ type Props = {
 
 /**
  * Popup de re-saisie du mot de passe avant d'entrer sur une page sensible
- * (même mécanisme que la page Employés : vérification via /api/auth/login
- * avec le CIN de l'utilisateur connecté).
+ * avec un mot de passe personnel distinct de celui du compte.
  */
 const PagePasswordGate = ({
   gateKey,
@@ -46,22 +49,19 @@ const PagePasswordGate = ({
   backTo = '/',
   onUnlock,
 }: Props) => {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const [passwordInput, setPasswordInput] = useState('');
   const [showError, setShowError] = useState(false);
+  const [pagePasswordError, setPagePasswordError] = useState('');
   const [isChecking, setIsChecking] = useState(false);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!passwordInput || isChecking) return;
     setIsChecking(true);
+    setPagePasswordError('');
     try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cin: user?.cin, password: passwordInput }),
-      });
+      const response = await verifyPagePassword(passwordInput);
       if (response.ok) {
         rememberUnlock(gateKey);
         setPasswordInput('');
@@ -71,7 +71,7 @@ const PagePasswordGate = ({
         setShowError(true);
       }
     } catch (error) {
-      console.error('Erreur de vérification:', error);
+      setPagePasswordError(error instanceof Error ? error.message : 'Vérification impossible.');
       setShowError(true);
     } finally {
       setIsChecking(false);
@@ -86,6 +86,7 @@ const PagePasswordGate = ({
         </div>
         <h2 className="mb-2 text-center text-2xl font-bold">{title}</h2>
         <p className="mb-6 text-center text-gray-600">{description}</p>
+        <PagePasswordHelp />
         <form onSubmit={handleSubmit}>
           <div className="mb-4">
             <label htmlFor="page-password-verify" className="mb-2 block text-sm font-medium text-gray-700">
@@ -107,7 +108,7 @@ const PagePasswordGate = ({
               autoFocus
             />
             {showError && (
-              <p className="mt-2 text-sm text-red-600">Mot de passe incorrect. Veuillez réessayer.</p>
+              <p className="mt-2 text-sm text-red-600">{pagePasswordError || 'Mot de passe d’accès incorrect. Veuillez réessayer.'}</p>
             )}
           </div>
           <div className="flex gap-3">

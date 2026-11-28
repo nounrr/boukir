@@ -1,3 +1,5 @@
+import { verifyPagePassword } from '../utils/pagePassword';
+import PagePasswordHelp from '../components/auth/PagePasswordHelp';
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/redux';
@@ -29,6 +31,7 @@ const DashboardPage: React.FC = () => {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [showPasswordError, setShowPasswordError] = useState(false);
+  const [pagePasswordError, setPagePasswordError] = useState('');
   const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
 
   // Dashboard counters come from one lightweight backend summary request.
@@ -98,18 +101,10 @@ const DashboardPage: React.FC = () => {
   // Vérification du mot de passe
   const handlePasswordVerification = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPagePasswordError('');
     
     try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          cin: user?.cin,
-          password: passwordInput,
-        }),
-      });
+      const response = await verifyPagePassword(passwordInput);
 
       if (response.ok) {
         setShowPasswordModal(false);
@@ -123,6 +118,7 @@ const DashboardPage: React.FC = () => {
         setShowPasswordError(true);
       }
     } catch (error) {
+      setPagePasswordError(error instanceof Error ? error.message : 'Vérification impossible.');
       console.error('Erreur de vérification:', error);
       setShowPasswordError(true);
     }
@@ -523,7 +519,8 @@ const DashboardPage: React.FC = () => {
             <p className="text-gray-600 text-center mb-6">
               Veuillez entrer votre mot de passe pour accéder à cette section
             </p>
-            <form onSubmit={handlePasswordVerification}>
+            <PagePasswordHelp />
+          <form onSubmit={handlePasswordVerification}>
               <div className="mb-4">
                 <label htmlFor="password-verify" className="block text-sm font-medium text-gray-700 mb-2">
                   Mot de passe
@@ -542,7 +539,7 @@ const DashboardPage: React.FC = () => {
                 />
                 {showPasswordError && (
                   <p className="mt-2 text-sm text-red-600">
-                    Mot de passe incorrect. Veuillez réessayer.
+                    {pagePasswordError || 'Mot de passe d’accès incorrect. Veuillez réessayer.'}
                   </p>
                 )}
               </div>

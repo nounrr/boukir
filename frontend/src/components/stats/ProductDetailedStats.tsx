@@ -1,7 +1,7 @@
-import React, { useId, useState } from 'react';
-import { useSelector } from 'react-redux';
+import { verifyPagePassword } from '../../utils/pagePassword';
+import PagePasswordHelp from '../auth/PagePasswordHelp';
+import { useId, useState } from 'react';
 import { Activity, ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
-import type { RootState } from '../../store';
 import { useGetMyStatsDetailsPermissionsQuery, useGetStatsDetailsQuery } from '../../store/api/statsApi';
 import { StatsProductClientsTable } from './StatsProductClientsTable';
 
@@ -14,7 +14,6 @@ const typeLabels: Record<keyof typeof initialTypes, string> = {
 
 export default function ProductDetailedStats({ productId }: { productId: number }) {
   const id = useId();
-  const user = useSelector((state: RootState) => state.auth.user);
   const [open, setOpen] = useState(false);
   const [verified, setVerified] = useState(false);
   const [password, setPassword] = useState('');
@@ -39,13 +38,10 @@ export default function ProductDetailedStats({ productId }: { productId: number 
     setVerifying(true);
     setPasswordError('');
     try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cin: user?.cin, password }),
-      });
+      const response = await verifyPagePassword(password);
       if (response.ok) { setVerified(true); setPassword(''); }
       else setPasswordError('Mot de passe incorrect. Veuillez réessayer.');
-    } catch { setPasswordError('Vérification impossible. Veuillez réessayer.'); }
+    } catch (cause) { setPasswordError(cause instanceof Error ? cause.message : 'Vérification impossible. Veuillez réessayer.'); }
     finally { setVerifying(false); }
   };
 
@@ -67,7 +63,8 @@ export default function ProductDetailedStats({ productId }: { productId: number 
           : permissionError ? <div role="alert" className="text-sm text-red-600">Impossible de vérifier les accès. <button type="button" onClick={() => void retryPermissions()} className="underline">Réessayer</button></div>
           : !allowed ? <p className="text-sm text-gray-600">Ces statistiques sont réservées au PDG et aux employés autorisés à consulter les statistiques détaillées.</p>
           : !verified ? <div className="max-w-md space-y-2">
-            <label htmlFor={`${id}-password`} className="block text-sm font-medium text-gray-700">Confirmez votre mot de passe pour consulter les statistiques.</label>
+            <PagePasswordHelp />
+            <label htmlFor={`${id}-password`} className="block text-sm font-medium text-gray-700">Mot de passe d’accès aux pages protégées</label>
             <div className="flex flex-wrap gap-2">
               <input id={`${id}-password`} type="password" autoComplete="current-password" value={password}
                 onChange={(event) => { setPassword(event.target.value); setPasswordError(''); }}

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import pagePasswordsRouter from './pagePasswords.js';
 import pool from '../db/pool.js';
 import { signToken, verifyToken } from '../middleware/auth.js';
 import { employeePasswordVersion, enforceWeeklyPasswordChange, getEmployeeWeeklyPasswordState, isEmployeePasswordSession } from '../middleware/passwordPolicy.js';
@@ -10,6 +11,7 @@ import { EMPLOYEE_PAGE_COLUMNS, ensureEmployeePagePermissionSchema, normalizeEmp
 import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema, normalizeChargePermissions } from '../utils/chargePermissions.js';
 
 const router = Router();
+router.use('/page-password', pagePasswordsRouter);
 
 const LOGIN_MAX_ATTEMPTS = 5;
 let loginAttemptsTablePromise = null;

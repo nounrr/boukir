@@ -1,6 +1,8 @@
+import { verifyPagePassword } from '../utils/pagePassword';
+import PagePasswordHelp from '../components/auth/PagePasswordHelp';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@radix-ui/react-tabs';
 import { useAuth } from '../hooks/redux';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@radix-ui/react-tabs';
 import { humanizeTable, REF_PREFIX } from '../config/auditTables';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Users, ArrowLeft } from 'lucide-react';
@@ -1448,12 +1450,13 @@ const SeriesForRid: React.FC<{ table: string; rid: string; showDetails?: boolean
 const AuditPage: React.FC = () => {
   // Auto-discovered tables from backend to avoid hard-coded keys; each table becomes a top-level tab
   const [autoTables, setAutoTables] = useState<string[]>([]);
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [isPasswordVerified, setIsPasswordVerified] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [showPasswordError, setShowPasswordError] = useState(false);
+  const [pagePasswordError, setPagePasswordError] = useState('');
   const initialModeParam = (searchParams.get('mode') || '').toLowerCase();
   const [viewMode, setViewMode] = useState<'logs'|'group'>(initialModeParam === 'group' ? 'group' : 'logs');
   const focusRid = useMemo(() => searchParams.get('id'), [searchParams]);
@@ -1485,18 +1488,10 @@ const AuditPage: React.FC = () => {
   // Vérification du mot de passe pour accéder à la page
   const handlePasswordVerification = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPagePasswordError('');
     
     try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          cin: user?.cin,
-          password: passwordInput,
-        }),
-      });
+      const response = await verifyPagePassword(passwordInput);
 
       if (response.ok) {
         setIsPasswordVerified(true);
@@ -1506,6 +1501,7 @@ const AuditPage: React.FC = () => {
         setShowPasswordError(true);
       }
     } catch (error) {
+      setPagePasswordError(error instanceof Error ? error.message : 'Vérification impossible.');
       console.error('Erreur de vérification:', error);
       setShowPasswordError(true);
     }
@@ -1523,6 +1519,7 @@ const AuditPage: React.FC = () => {
           <p className="text-gray-600 text-center mb-6">
             Veuillez entrer le mot de passe pour accéder à cette page
           </p>
+          <PagePasswordHelp />
           <form onSubmit={handlePasswordVerification}>
             <div className="mb-4">
               <label htmlFor="password-verify" className="block text-sm font-medium text-gray-700 mb-2">
@@ -1542,7 +1539,7 @@ const AuditPage: React.FC = () => {
               />
               {showPasswordError && (
                 <p className="mt-2 text-sm text-red-600">
-                  Mot de passe incorrect. Veuillez réessayer.
+                  {pagePasswordError || 'Mot de passe d’accès incorrect. Veuillez réessayer.'}
                 </p>
               )}
             </div>
