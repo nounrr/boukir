@@ -859,7 +859,7 @@ async function getCaisseMovementsByDay(dateFrom, dateTo) {
            AND LOWER(COALESCE(p.statut, '')) NOT LIKE 'annul%'
            AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
            AND LOWER(COALESCE(bc.statut, '')) <> 'avoir'
-           AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') NOT IN ('Virement', 'TPE')
+           AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') COLLATE utf8mb4_unicode_ci NOT IN ('Virement', 'TPE')
            ${afterLatestCaisseStartSql(bonComptantPaymentCaisseDateSql('p'))}
            AND ${bonComptantPaymentNetSql('p', 'bc')} > 0
          GROUP BY DATE(${bonComptantPaymentCaisseDateSql('p')})
@@ -1227,7 +1227,7 @@ router.get('/days/:date', async (req, res) => {
             AND LOWER(COALESCE(p.statut, '')) NOT LIKE 'annul%'
             AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
             AND LOWER(COALESCE(bc.statut, '')) <> 'avoir'
-            AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') NOT IN ('Virement', 'TPE')
+            AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') COLLATE utf8mb4_unicode_ci NOT IN ('Virement', 'TPE')
             ${afterLatestCaisseStartSql(bonComptantPaymentCaisseDateSql('p'))}
             AND ${bonComptantPaymentNetSql('p', 'bc')} > 0
         `,
@@ -1565,7 +1565,7 @@ router.get('/mouvements', async (req, res) => {
              AND LOWER(COALESCE(p.statut, '')) NOT LIKE 'annul%'
              AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
              AND LOWER(COALESCE(bc.statut, '')) <> 'avoir'
-             AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') NOT IN ('Virement', 'TPE')
+             AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') COLLATE utf8mb4_unicode_ci NOT IN ('Virement', 'TPE')
              ${afterLatestCaisseStartSql(bonComptantPaymentCaisseDateSql('p'))}
              AND ${bonComptantPaymentNetSql('p', 'bc')} > 0
            GROUP BY DATE(${bonComptantPaymentCaisseDateSql('p')})
