@@ -1,3 +1,4 @@
+import ProductDetailedStats from './stats/ProductDetailedStats';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { isInternalPriceField } from '../utils/internalPrices';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
@@ -3665,6 +3666,10 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
               />
             </FormikProvider>
           </div>
+
+          {isOpen && editingProduct?.id && (
+            <ProductDetailedStats key={editingProduct.id} productId={editingProduct.id} />
+          )}
 
           {/* Boutons */}
           <div className="flex justify-end gap-3 mt-8 pt-6 border-t border-gray-200">
