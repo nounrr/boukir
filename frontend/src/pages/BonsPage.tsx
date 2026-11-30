@@ -1,4 +1,5 @@
 import DocumentSaisieCheckbox from '../components/DocumentSaisieCheckbox';
+import { GoogleMapPreview } from '../components/GoogleMapPreview';
 import BonModificationNote from '../components/BonModificationNote';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
@@ -295,7 +296,7 @@ const BonsPage = () => {
   const [selectedArticlesForDuplicate, setSelectedArticlesForDuplicate] = useState<number[]>([]);
   // Clé pour forcer le remontage du formulaire (assure un état 100% vierge entre créations)
 
-  const [bonFormKey, setBonFormKey] = useState(0);
+  const [bonFormKey] = useState(0);
 
   // Menu actions state
   const [openMenuBonId, setOpenMenuBonId] = useState<string | null>(null);
@@ -4848,6 +4849,16 @@ const BonsPage = () => {
                               <span className="text-gray-500">pickup_location_id</span>
                               <p className="font-semibold text-gray-900">{raw?.pickup_location_id ?? '-'}</p>
                             </div>
+                            {raw?.delivery_method !== 'pickup' && (
+                              <div className="col-span-2 md:col-span-4">
+                                <GoogleMapPreview
+                                  lat={raw?.shipping_lat != null ? Number(raw.shipping_lat) : null}
+                                  lng={raw?.shipping_lng != null ? Number(raw.shipping_lng) : null}
+                                  address={[raw?.shipping_address_line1, raw?.shipping_city].filter(Boolean).join(', ')}
+                                  label={raw?.shipping_lat != null && raw?.shipping_lng != null ? 'Localisation (point placé sur la carte)' : 'Rechercher l’adresse sur Maps'}
+                                />
+                              </div>
+                            )}
                           </div>
                         </div>
 

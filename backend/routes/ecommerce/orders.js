@@ -11,7 +11,7 @@ import {
 import { phone9Sql } from '../../utils/soldeCumule.js';
 import { getEcommerceCredit, projectEcommerceCredit } from '../../utils/ecommerceCredit.js';
 import { calculateEcommerceShipping } from '../../utils/ecommerceShipping.js';
-import { getStoreLocation, haversineDistanceKm, normalizeLatLng } from '../../utils/geo.js';
+import { getStoreLocation, haversineDistanceKm, readShippingLocation } from '../../utils/geo.js';
 import { isCmiConfigured } from '../../utils/cmiPayment.js';
 import { cmiOrderToken, createCmiPaymentForOrder } from './cmiPayments.js';
 import { unitFromRow, unitSellingPrice } from '../../utils/unitPrice.js';
@@ -19,6 +19,7 @@ import { contactLocale, notifyCustomer, orderStatusMessage, remiseCreditedMessag
 import { loadStatementLines } from '../../utils/statementLines.js';
 import { sanitizeReturnUrl } from '../../utils/paymentReturn.js';
 import { STATEMENT_UNION_SQL } from '../../utils/statementBalance.js';
+import { orderTracking } from '../../utils/orderTracking.js';
 
 async function ensureRemiseSchema() {
   try {
@@ -336,10 +337,7 @@ router.post('/quote', quoteRateLimit, async (req, res, next) => {
       promo_code,
       use_cart = true,
       items = [],
-      shipping_location,
-      customer_location,
-      shipping_lat,
-      shipping_lng,
+      // The delivery point (shipping_location, shipping_lat/lng, shipping_latitude/longitude) is read by readShippingLocation.
     } = req.body || {};
 
     const rawUserId = req.user?.id || null;
@@ -365,10 +363,8 @@ router.post('/quote', quoteRateLimit, async (req, res, next) => {
     // - customer_location: { lat, lng }
     // - shipping_lat + shipping_lng
     const storeLocation = getStoreLocation();
-    const customerLocation =
-      normalizeLatLng(shipping_location) ||
-      normalizeLatLng(customer_location) ||
-      normalizeLatLng({ lat: shipping_lat, lng: shipping_lng });
+    // (the website's checkout also sends shipping_latitude + shipping_longitude)
+    const customerLocation = readShippingLocation(req.body);
     const distanceKmRaw = normalizedDeliveryMethod === 'delivery'
       ? haversineDistanceKm(storeLocation, customerLocation)
       : null;
@@ -917,10 +913,7 @@ router.post('/', checkoutRateLimit, async (req, res, next) => {
       use_cart = true, // If true, use user's cart; if false, use items array
       items = [], // For guest checkout or direct order: [{product_id, variant_id?, unit_id?, quantity}]
 
-      // Coordinates
-      shipping_location,
-      shipping_lat,
-      shipping_lng,
+      // Coordinates: read by readShippingLocation (shipping_location, shipping_lat/lng, shipping_latitude/longitude)
     } = req.body;
 
     const rawUserId = req.user?.id || null; // NULL for guest orders
@@ -929,8 +922,10 @@ router.post('/', checkoutRateLimit, async (req, res, next) => {
     const userId = isEmployeeToken ? null : rawUserId;
 
     // Normalize coordinates
-    const finalLat = normalizeLatLng(shipping_location)?.lat || shipping_lat || null;
-    const finalLng = normalizeLatLng(shipping_location)?.lng || shipping_lng || null;
+    // The website sends shipping_latitude + shipping_longitude, the app shipping_location: read them all.
+    const deliveryPoint = readShippingLocation(req.body);
+    const finalLat = deliveryPoint?.lat ?? null;
+    const finalLng = deliveryPoint?.lng ?? null;
 
     // Validate delivery method early.
     const normalizedDeliveryMethod = String(delivery_method || 'delivery').trim();
@@ -949,9 +944,7 @@ router.post('/', checkoutRateLimit, async (req, res, next) => {
     // - shipping_location: { lat, lng }
     // - shipping_lat + shipping_lng
     const storeLocation = getStoreLocation();
-    const customerLocation =
-      normalizeLatLng(shipping_location) ||
-      normalizeLatLng({ lat: finalLat, lng: finalLng });
+    const customerLocation = deliveryPoint;
     const distanceKmRaw = normalizedDeliveryMethod === 'delivery'
       ? haversineDistanceKm(storeLocation, customerLocation)
       : null;
@@ -2694,6 +2687,30 @@ ${STATEMENT_UNION_SQL}
 
 // ==================== GET SINGLE ORDER ====================
 // GET /api/ecommerce/orders/:id - Get order details
+// Suivi de la livraison : où est le véhicule qui apporte la commande (seulement pendant la livraison).
+router.get('/:id/tracking', async (req, res, next) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) return res.status(400).json({ message: 'Commande invalide' });
+    // SELECT *: the delivery point's columns (shipping_lat / shipping_lng) are not on every database.
+    const [[order]] = await pool.query('SELECT * FROM ecommerce_orders WHERE id = ? LIMIT 1', [orderId]);
+    if (!order) return res.status(404).json({ message: 'Commande introuvable' });
+    const isBackoffice = req.user?.role != null && String(req.user.role).trim().length > 0;
+    const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const owner = req.user?.id
+      ? Number(order.user_id) === Number(req.user.id)
+      : !!email && String(order.customer_email || '').trim().toLowerCase() === email;
+    if (!isBackoffice && !owner) return res.status(403).json({ message: 'Accès non autorisé' });
+    res.set('Cache-Control', 'no-store');
+    const lat = Number(order.shipping_lat ?? order.shipping_latitude);
+    const lng = Number(order.shipping_lng ?? order.shipping_longitude);
+    const destination = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0) && order.shipping_lat != null ? { lat, lng } : null;
+    res.json(await orderTracking(pool, orderId, order.delivery_method === 'pickup' ? null : destination));
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/:id', async (req, res, next) => {
   try {
     const orderId = Number(req.params.id);
@@ -2840,7 +2857,10 @@ router.get('/:id', async (req, res, next) => {
           city: order.shipping_city,
           state: order.shipping_state,
           postal_code: order.shipping_postal_code,
-          country: order.shipping_country
+          country: order.shipping_country,
+          // Delivery point chosen on the map (website / app), for the maps links.
+          latitude: order.shipping_lat != null ? Number(order.shipping_lat) : null,
+          longitude: order.shipping_lng != null ? Number(order.shipping_lng) : null,
         },
 
         // Delivery / pickup

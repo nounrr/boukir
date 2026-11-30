@@ -1,6 +1,6 @@
 
 import React from 'react';
-import logo from "./logo.png";
+import logo from "./logo-gold.png";
 import logo1 from "./logo1.png";
 import logoPlaceholder from "./logo-placeholder.svg";
 interface CompanyHeaderProps {
@@ -21,14 +21,14 @@ const CompanyHeader: React.FC<CompanyHeaderProps> = ({
       subtitle: 'CONSTRUCTION STORE',
       description: 'Vente de Matériaux de Construction céramique, et de Marbre',
       adresse: 'IKAMAT REDOUAN 1 AZIB HAJ KADDOUR LOCAL 1 ET N2 - TANGER',
-      phones: "GSM: 0650812894 - Tél: 0666216657",
+      phones: "GSM / WhatsApp : 06 50 02 22 42",
       email: "EMAIL: boukir.diamond23@gmail.com",
     },
     MPC: {
       name: 'MPC BOUKIR',
       subtitle: '',
       description: 'Vente de Matériaux de Construction céramique, et de Marbre',
-      phones: "GSM: 0650812894 - Tél: 0666216657",
+      phones: "GSM / WhatsApp : 06 50 02 22 42",
       adresse: 'ALot Awatif N°179 - TANGER',
       email: "EMAIL: boukir.diamond23@gmail.com",
     }
@@ -47,13 +47,13 @@ const CompanyHeader: React.FC<CompanyHeaderProps> = ({
   return (
     <div className="flex justify-center items-center mb-6 border-b-2 border-orange-500 pb-4">
       <div className="flex items-center justify-center mb-4">
-        <div className="w-24 h-16 mr-4 flex items-center justify-center rounded">
-            
+        <div className={`${companyType === 'MPC' ? 'w-24 h-16' : 'h-24'} mr-4 flex items-center justify-center rounded`}>
+            {/* Boukir Diamond : le logo doré (B et nom en dessous), à sa taille ; MPC garde le sien. */}
             <img 
             src={logoCurrent}
             onError={(e) => { e.currentTarget.src = logoPlaceholder; }}
               alt={`Logo ${currentCompany.name}`} 
-              className="logo-large object-contain"
+              className={companyType === 'MPC' ? 'logo-large object-contain' : 'logo-gold h-24 w-auto max-w-none object-contain'}
             />
           
         </div>

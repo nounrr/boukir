@@ -41,6 +41,8 @@ const ChargeDetailPage = React.lazy(() => import('./pages/ChargePage').then(m =>
 const GarantiesPage = React.lazy(() => import('./pages/GarantiesPage'));
 const BonCreatePage = React.lazy(() => import('./pages/BonCreatePage'));
 const VehiculesPage = React.lazy(() => import('./pages/VehiculesPage'));
+const GpsPage = React.lazy(() => import('./pages/GpsPage'));
+const VehicleGpsPage = React.lazy(() => import('./pages/VehicleGpsPage'));
 const FondCaissePage = React.lazy(() => import('./pages/FondCaissePage'));
 const FondCaisseDetailPage = React.lazy(() => import('./pages/FondCaisseDetailPage'));
 const CategoriesPage = React.lazy(() => import('./pages/CategoriesPage'));
@@ -53,6 +55,7 @@ const ServicesPage = React.lazy(() => import('./pages/ServicesPage'));
 const ServiceRequestsPage = React.lazy(() => import('./pages/ServiceRequestsPage'));
 const ServiceRequestDetailPage = React.lazy(() => import('./pages/ServiceRequestsPage').then((module) => ({ default: module.ServiceRequestDetailPage })));
 const MaalemReviewsPage = React.lazy(() => import('./pages/MaalemReviewsPage'));
+const MaalemEarningsPage = React.lazy(() => import('./pages/MaalemEarningsPage'));
 const StatsDetailPage = React.lazy(() => import('./pages/StatsDetailPage'));
 const ExcelUploadPage = React.lazy(() => import('./pages/ImportExcelTabs'));
 const ExportProducts = React.lazy(() => import('./pages/ExportProducts'));
@@ -635,6 +638,15 @@ const AppContent: React.FC = () => {
         />
 
         <Route
+          path="/maalem-earnings"
+          element={
+            <ProtectedRoute requiredRoles={['PDG', 'Manager', 'ManagerPlus']}>
+              <LayoutWithAccessCheck><MaalemEarningsPage /></LayoutWithAccessCheck>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
           path="/maalem-reviews"
           element={
             <ProtectedRoute requiredRoles={['PDG', 'Manager', 'ManagerPlus']}>
@@ -649,6 +661,28 @@ const AppContent: React.FC = () => {
             <ProtectedRoute requiredRoles={['PDG','Manager','ManagerPlus','ChefChauffeur']}>
               <LayoutWithAccessCheck>
                 <VehiculesPage />
+              </LayoutWithAccessCheck>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/gps"
+          element={
+            <ProtectedRoute requiredRoles={['PDG','Manager','ManagerPlus','ChefChauffeur']}>
+              <LayoutWithAccessCheck>
+                <GpsPage />
+              </LayoutWithAccessCheck>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/gps/vehicule/:id"
+          element={
+            <ProtectedRoute requiredRoles={['PDG','Manager','ManagerPlus','ChefChauffeur']}>
+              <LayoutWithAccessCheck>
+                <VehicleGpsPage />
               </LayoutWithAccessCheck>
             </ProtectedRoute>
           }

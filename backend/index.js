@@ -18,11 +18,14 @@ import { hideInternalPricesInApiResponses } from './middleware/internalPriceVisi
 import { canViewInternalPrices } from './utils/internalPricePermissions.js';
 import { enforceWeeklyPasswordChange } from './middleware/passwordPolicy.js';
 import { notifyCashRegisterChanges } from './middleware/cashRegisterRealtime.js';
+import { notifyStaffChanges } from './middleware/staffRealtime.js';
+import staffPushTokensRouter from './routes/staffPushTokens.js';
 import jwt from 'jsonwebtoken';
 
 import employeesRouter from './routes/employees.js';
 import authRouter from './routes/auth.js';
 import usersRouter from './routes/users.js';
+import userVerificationRouter from './routes/userVerification.js';
 import pushTokensRouter from './routes/pushTokens.js';
 
 import categoriesRouter from './routes/categories.js';
@@ -37,11 +40,16 @@ import reviewInvitationsRouter from './routes/reviewInvitations.js';
 import adminServiceRequestsRouter from './routes/adminServiceRequests.js';
 import adminMaalemReviewsRouter from './routes/adminMaalemReviews.js';
 import maalemMissionsRouter, { adminServiceInterventionsRouter } from './routes/serviceInterventions.js';
+import { adminMaalemEarningsRouter, clientServicePaymentRouter, maalemEarningsRouter } from './routes/servicePayments.js';
+import { ensureServicePaymentSchema } from './utils/servicePayments.js';
 import publicMaalemsRouter from './routes/publicMaalems.js';
 import { startReviewInvitationWorker } from './workers/reviewInvitationWorker.js';
+import { startVisualSearchIndexWorker } from './workers/visualSearchIndexWorker.js';
+import { ensureVisualSearchSchema } from './utils/visualSearch.js';
 import productsRouter from './routes/products.js';
 import ecommerceProductsRouter from './routes/ecommerce/products.js';
 import ecommerceSearchRouter from './routes/ecommerce/search.js';
+import ecommerceChatRouter from './routes/ecommerce/chat.js';
 import ecommerceCartRouter from './routes/ecommerce/cart.js';
 import ecommerceWishlistRouter from './routes/ecommerce/wishlist.js';
 import ecommerceOrdersRouter, {
@@ -49,6 +57,7 @@ import ecommerceOrdersRouter, {
 } from './routes/ecommerce/orders.js';
 import ecommercePromoRouter from './routes/ecommerce/promo.js';
 import ecommercePickupLocationsRouter from './routes/ecommerce/pickupLocations.js';
+import nominatimRouter from './routes/nominatim.js';
 import ecommerceCmiPaymentsRouter, { cmiGatewayRouter } from './routes/ecommerce/cmiPayments.js';
 import promoCodesRouter from './routes/promoCodes.js';
 import heroSlidesRouter from './routes/heroSlides.js';
@@ -105,6 +114,9 @@ import accessSchedulesDetailedRouter from './routes/accessSchedulesDetailed.js';
 import livraisonsRouter from './routes/livraisons.js';
 import deliveryRunsRouter from './routes/deliveryRuns.js';
 import notificationsRouter from './routes/notifications.js';
+import gestionAssistantRouter from './routes/gestionAssistant.js';
+import vehiculePositionsRouter from './routes/vehiculePositions.js';
+import { startGpsSync } from './utils/gpsSync.js';
 import aiRouter from './routes/ai.js';
 import inventoryRouter from './routes/inventory.js';
 import statsRouter from './routes/stats.js';
@@ -175,9 +187,11 @@ async function ensureSchemas() {
   await ensurePaymentModesAndSaisieSchema();
   await ensureClientEcheancierSchema();
   await ensureContactArchiveSchema();
+  await ensureVisualSearchSchema(pool);
   await ensureBonContactNumberSchema();
   await ensureEcommerceSnapshotAllocationsTable(pool);
   await ensureMaalemServiceTranslationColumns(pool);
+  await ensureServicePaymentSchema(pool);
 }
 
 const app = express();
@@ -267,6 +281,12 @@ const PUBLIC_PATHS = new Set([
   '/api/users/auth/activate',
   '/api/users/auth/google',
   '/api/users/auth/facebook',
+  '/api/users/auth/register/start',
+  '/api/users/auth/register/confirm',
+  '/api/users/auth/code/resend',
+  '/api/users/auth/password/forgot',
+  '/api/users/auth/password/forgot/send',
+  '/api/users/auth/password/reset',
 
   // Route de test WhatsApp sans token (peut être retirée en production)
 ]);
@@ -275,6 +295,7 @@ const PUBLIC_PATHS = new Set([
 const ECOMMERCE_PUBLIC_PREFIXES = [
   '/api/ecommerce/products',
   '/api/ecommerce/search',
+  '/api/ecommerce/chat',
   '/api/ecommerce/promo',
   '/api/ecommerce/pickup-locations',
   '/api/ecommerce/payments/cmi',
@@ -352,6 +373,8 @@ app.use(morgan('dev', {
 // Broadcast a lightweight signal after successful mutations that may affect
 // the fond de caisse. Connected PDG clients then reload the canonical day view.
 app.use(notifyCashRegisterChanges);
+// Les applications de l'équipe se rechargent seules après chaque changement, et les actions importantes sont notifiées.
+app.use(notifyStaffChanges);
 
 // Personnel documents and payment proofs are private. Catalogue assets and
 // bon PDFs remain publicly served by the generic static mount below.
@@ -403,7 +426,9 @@ app.get('/api/db/info', requireRole('PDG'), (_req, res) => {
 // Routes
 app.use('/api/employees', employeesRouter);
 app.use('/api/auth', authRouter);
+app.use('/api/staff', staffPushTokensRouter); // team phones' push tokens
 app.use('/api/users/auth', pushTokensRouter); // customer phones' push tokens
+app.use('/api/users/auth', userVerificationRouter); // codes by e-mail / SMS: sign-up, forgotten password
 app.use('/api/users/auth', usersRouter); // E-commerce users authentication
 
 app.use('/api/categories', categoriesRouter);
@@ -416,18 +441,23 @@ app.use('/api/maalem-profiles', maalemProfilesRouter);
 app.use('/api/admin/maalem-profiles', adminMaalemProfilesRouter);
 app.use('/api/maalem-access', maalemAccessRouter);
 app.use('/api/service-requests', serviceRequestsRouter);
+app.use('/api/service-requests', clientServicePaymentRouter);
 app.use('/api/service-requests', serviceRequestReviewsRouter);
 app.use('/api/review-invitations', reviewInvitationsRouter);
 app.use('/api/admin/service-requests', adminServiceRequestsRouter);
 app.use('/api/admin/maalem-reviews', adminMaalemReviewsRouter);
+app.use('/api/maalem-missions', maalemEarningsRouter);
 app.use('/api/maalem-missions', maalemMissionsRouter);
+app.use('/api/admin/maalem-earnings', adminMaalemEarningsRouter);
 app.use('/api/admin/service-interventions', adminServiceInterventionsRouter);
 app.use('/api/maalems', publicMaalemsRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/ecommerce/products', optionalAuth, ecommerceProductsRouter); // E-commerce public products (with optional auth)
 app.use('/api/ecommerce/search', optionalAuth, ecommerceSearchRouter); // E-commerce public search (with optional auth)
+app.use('/api/ecommerce/chat', optionalAuth, ecommerceChatRouter); // Assistant de la boutique (OpenAI, public, limité par IP)
 app.use('/api/ecommerce/promo', optionalAuth, ecommercePromoRouter); // E-commerce promo validation (public)
 app.use('/api/ecommerce/pickup-locations', optionalAuth, ecommercePickupLocationsRouter); // E-commerce pickup locations (public)
+app.use('/api/nominatim', nominatimRouter); // Address search / reverse geocoding for the website's and the app's map pickers (public)
 app.use('/api/ecommerce/cart', ecommerceCartRouter); // E-commerce cart (requires auth)
 app.use('/api/ecommerce/wishlist', ecommerceWishlistRouter); // E-commerce wishlist (requires auth)
 app.use('/api/ecommerce/orders', optionalAuth, ecommerceOrdersRouter); // E-commerce orders (supports guest checkout)
@@ -490,6 +520,8 @@ app.use('/api/access-schedules', accessSchedulesDetailedRouter);
 app.use('/api/livraisons', livraisonsRouter);
 app.use('/api/delivery-runs', deliveryRunsRouter);
 app.use('/api/notifications', notificationsRouter);
+app.use('/api/gestion-assistant', gestionAssistantRouter); // Assistant de gestion de la direction (PDG, ManagerPlus)
+app.use('/api/vehicule-positions', vehiculePositionsRouter); // Suivi GPS des véhicules (boîtiers AlloGPS et téléphones des chauffeurs)
 app.use('/api/inventory', inventoryRouter);
 app.use('/api/inventory-count', inventoryCountingRouter);
 app.use('/api/stats', statsRouter);
@@ -568,7 +600,9 @@ ensureDb()
       console.log(`\n✅ API listening on http://localhost:${PORT}`);
       console.log(`✅ Socket.IO ready on ws://localhost:${PORT}\n`);
       startReviewInvitationWorker();
+      startVisualSearchIndexWorker();
       startContactArchiveWorker();
+      startGpsSync(); // Boîtiers AlloGPS → positions des véhicules (si ALLOGPS_* est configuré)
     });
   })
   .catch((err) => {

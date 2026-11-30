@@ -65,6 +65,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
         { name: 'Livraisons', to: '/livraisons', show: deliveryAccess?.allowed === true },
         { name: 'Stats livraisons', to: '/livraisons/statistiques', show: deliveryAccess?.allowed === true },
         { name: 'Véhicules', to: '/vehicules', show: true },
+        { name: 'GPS', to: '/gps', show: true },
         { name: 'Employés', to: '/employees', show: canManageEmployees(user) },
         { name: 'Employés archivés', to: '/employees/archive', show: canAccessEmployeePage(user, 'archives') },
         { name: 'Salaires', to: '/salaires', show: canAccessEmployeePage(user, 'salary_details') },
@@ -104,6 +105,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
         { name: 'Livraisons', to: '/livraisons', show: deliveryAccess?.allowed === true },
         { name: 'Stats livraisons', to: '/livraisons/statistiques', show: deliveryAccess?.allowed === true },
         { name: 'Véhicules', to: '/vehicules', show: true },
+        { name: 'GPS', to: '/gps', show: true },
         { name: 'Remises', to: '/remises', show: true },
       ],
     },
@@ -144,6 +146,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
       key: 'maalems', label: 'Maalems', icon: HardHat,
       items: [
         { name: 'Demandes de service', to: '/service-requests', show: user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus' },
+        { name: 'Paiements Maalems', to: '/maalem-earnings', show: user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus' },
         { name: 'Avis Maalem', to: '/maalem-reviews', show: canViewMaalemReviews },
         { name: 'Maalems', to: '/maalems', show: user?.role === 'PDG' },
         { name: 'Catégories Maalem', to: '/maalem-categories', show: user?.role === 'PDG' },

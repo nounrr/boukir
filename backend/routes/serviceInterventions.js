@@ -10,6 +10,7 @@ import { canReceiveServiceAssignments } from '../utils/maalemAccess.js';
 import { detectBufferKind } from '../utils/uploadValidation.js';
 import {
   canTransitionIntervention,
+  reportFromRow,
   validateCompletionReport,
   validateProgress,
   validateSchedule,
@@ -20,9 +21,9 @@ import {
   enqueueOperationalNotifications,
   notifiableInterventionStatuses,
   scheduleHasMeaningfulChange,
-  shouldNotifyOperationalPolicy,
 } from '../utils/operationalNotification.js';
 import { suspendReviewInvitationsForRequest } from '../utils/reviewInvitation.js';
+import { publishPendingReviewsOnClosure } from '../utils/clientReview.js';
 import { queueReviewInvitationScheduling } from '../workers/reviewInvitationWorker.js';
 
 const maalemRouter = Router();
@@ -128,7 +129,8 @@ async function loadAdminIntervention(connection, id, forUpdate = false) {
   return rows[0] || null;
 }
 
-async function loadMaalemIntervention(connection, id, maalem, forUpdate = false) {
+// readOnly: a mission whose request the team closed can still be opened (and its photos seen), never changed.
+async function loadMaalemIntervention(connection, id, maalem, forUpdate = false, readOnly = false) {
   const [rows] = await connection.query(
     `SELECT si.id, si.service_request_id, si.status, si.planned_date, si.planned_time_slot,
             si.mission_address, si.mission_city, si.latitude, si.longitude,
@@ -150,7 +152,7 @@ async function loadMaalemIntervention(connection, id, maalem, forUpdate = false)
      LEFT JOIN services s ON s.id = si.planned_service_id
      LEFT JOIN maalem_categories mc ON mc.id = si.planned_category_id
      INNER JOIN contacts requester ON requester.id = sr.requester_contact_id
-     WHERE si.id = ? AND sr.status NOT IN ('cancelled', 'closed')
+     WHERE si.id = ? AND sr.status NOT IN (${readOnly ? "'cancelled'" : "'cancelled', 'closed'"})
      LIMIT 1${forUpdate ? ' FOR UPDATE' : ''}`, [maalem.id, id]
   );
   return rows[0] || null;
@@ -326,12 +328,31 @@ adminServiceInterventionsRouter.post('/:id(\\d+)/transition', async (req, res, n
           String(req.body.closure_internal_note || '').trim() || null, id]
       );
       if (closureResult.affectedRows !== 1) fail(409, 'Cette intervention est déjà clôturée');
+      // The stars the customer gave with their verdict go public now.
+      await publishPendingReviewsOnClosure(connection, {
+        requestId: intervention.service_request_id,
+        assignmentId: intervention.current_assignment_id,
+      });
+    } else if (nextStatus === 'completed') {
+      // Finished on the team's word: the work is done (100 %), done by the assigned Maalem, with the report fields the
+      // database requires for a finished mission (and the customer's review needs) filled in when the Maalem left them empty.
+      await connection.query(
+        `UPDATE service_interventions
+         SET status = 'completed', completed_at = ?, progress_percent = 100,
+             completed_by_contact_id = COALESCE(completed_by_contact_id, ?),
+             work_summary = COALESCE(NULLIF(TRIM(work_summary), ''), 'Travaux terminés (confirmé par l’équipe)'),
+             work_finished = COALESCE(work_finished, 1),
+             additional_intervention_required = COALESCE(additional_intervention_required, 0)
+         WHERE id = ?`,
+        [new Date(), intervention.current_maalem_contact_id, id]
+      );
     } else {
       await connection.query("UPDATE service_interventions SET status = 'to_do' WHERE id = ?", [id]);
     }
     await connection.query('UPDATE service_requests SET status = ? WHERE id = ?', [nextStatus, intervention.service_request_id]);
-    await history(connection, id, actor, nextStatus === 'closed' ? 'InterventionClosed' : 'MissionReleased', intervention.status, nextStatus);
-    if (nextStatus !== 'closed') {
+    const event = { closed: 'InterventionClosed', completed: 'WorkCompletedByTeam' }[nextStatus] || 'MissionReleased';
+    await history(connection, id, actor, event, intervention.status, nextStatus);
+    if (nextStatus === 'to_do') {
       await suspendReviewInvitationsForRequest(connection, intervention.service_request_id, 'REQUEST_REOPENED');
     }
     if (nextStatus === 'closed') deliveries = await enqueueOperationalNotifications(connection, {
@@ -343,10 +364,23 @@ adminServiceInterventionsRouter.post('/:id(\\d+)/transition', async (req, res, n
       versionKey: `status:closed`,
       createdByEmployeeId: actor.id,
     });
+    // Same as when the Maalem finishes: the customer is told, to validate the work or file a complaint.
+    if (nextStatus === 'completed' && String(process.env.SERVICE_NOTIFY_CLIENT_COMPLETED || '').toLowerCase() !== 'false') {
+      deliveries = await enqueueOperationalNotifications(connection, {
+        serviceRequestId: intervention.service_request_id,
+        interventionId: id,
+        event: OPERATIONAL_NOTIFICATION_EVENTS.COMPLETED,
+        sourceEvent: event,
+        audiences: ['CLIENT'],
+        context: notificationContext(intervention),
+        versionKey: 'status:completed',
+        createdByEmployeeId: actor.id,
+      });
+    }
     await connection.commit();
     if (nextStatus === 'closed') queueReviewInvitationScheduling(intervention.service_request_id);
     await dispatchOperationalNotificationsSafely(deliveries);
-    res.json({ intervention_id: id, status: nextStatus, event: nextStatus === 'closed' ? 'InterventionClosed' : 'MissionReleased' });
+    res.json({ intervention_id: id, status: nextStatus, event });
   } catch (error) { await connection.rollback().catch(() => {}); next(error); }
   finally { connection.release(); }
 });
@@ -365,8 +399,8 @@ maalemRouter.get('/', async (req, res, next) => {
          AND sra.unassigned_at IS NULL AND sra.maalem_profile_id = ?
        LEFT JOIN services s ON s.id = si.planned_service_id
        LEFT JOIN maalem_categories mc ON mc.id = si.planned_category_id
-       WHERE si.status IN ('assigned', 'scheduled', 'to_do', 'en_route', 'arrived', 'work_in_progress', 'completed')
-         AND sr.status NOT IN ('cancelled', 'closed')
+       WHERE si.status IN ('assigned', 'scheduled', 'to_do', 'en_route', 'arrived', 'work_in_progress', 'completed', 'closed')
+         AND sr.status <> 'cancelled'
        ORDER BY si.planned_date, si.created_at`, [maalem.id]
     );
     res.json({ missions: rows });
@@ -377,7 +411,7 @@ maalemRouter.get('/:id(\\d+)', async (req, res, next) => {
   try {
     const id = positiveId(req.params.id);
     const maalem = await loadMaalem(pool, req.user?.id);
-    const intervention = id ? await loadMaalemIntervention(pool, id, maalem) : null;
+    const intervention = id ? await loadMaalemIntervention(pool, id, maalem, false, true) : null;
     if (!intervention) return res.status(404).json({ message: 'Mission introuvable ou non affectée à ce Maalem' });
     const photos = await listPhotos(pool, id);
     res.json({ mission: intervention, photos });
@@ -414,8 +448,13 @@ maalemRouter.patch('/:id(\\d+)/report', async (req, res, next) => {
     const actor = { ...(await loadMaalem(connection, req.user?.id)), type: 'MAALEM' };
     const mission = await loadMaalemIntervention(connection, id, actor, true);
     if (!mission) fail(404, 'Mission introuvable ou réaffectée');
-    if (mission.status !== 'work_in_progress') fail(409, 'Le compte-rendu est modifiable pendant les travaux');
+    // While the work goes on, and after the Maalem finished until the team closes it (corrections, a late comment).
+    if (!['work_in_progress', 'completed'].includes(mission.status)) fail(409, 'Le compte-rendu est modifiable pendant les travaux et jusqu’à la clôture');
     const value = validation.value;
+    // A finished mission stays finished: a correction cannot turn it back into unfinished work.
+    if (mission.status === 'completed' && (!value.work_finished || value.progress_percent !== 100)) {
+      fail(409, 'Une mission terminée reste terminée : le travail doit rester « terminé » à 100 %');
+    }
     await connection.query(
       `UPDATE service_interventions SET work_summary = ?, maalem_observations = ?, progress_percent = ?,
         work_finished = ?, additional_intervention_required = ?, incomplete_reason = ? WHERE id = ?`,
@@ -442,7 +481,8 @@ maalemRouter.post('/:id(\\d+)/transition', async (req, res, next) => {
     if (!mission) fail(404, 'Mission introuvable ou réaffectée');
     if (!canTransitionIntervention('MAALEM', mission.status, nextStatus)) fail(409, 'Transition Maalem interdite');
     if (nextStatus === 'completed') {
-      const report = validateCompletionReport(mission);
+      // Read back from the database, the yes/no answers are 1 / 0: turn them into true / false before the check.
+      const report = validateCompletionReport(reportFromRow(mission));
       if (!report.valid) fail(422, 'Le compte-rendu complet est obligatoire avant de terminer', report.errors);
     }
     const timestampColumns = {
@@ -459,7 +499,9 @@ maalemRouter.post('/:id(\\d+)/transition', async (req, res, next) => {
     await history(connection, id, actor, event, mission.status, nextStatus);
     if (nextStatus === 'completed') {
       const audiences = ['BACKOFFICE_TEAM'];
-      if (shouldNotifyOperationalPolicy('SERVICE_NOTIFY_CLIENT_COMPLETED')) audiences.push('CLIENT');
+      // The customer is told the work is finished so they can validate it or file a complaint from their request.
+      // SERVICE_NOTIFY_CLIENT_COMPLETED=false turns it off.
+      if (String(process.env.SERVICE_NOTIFY_CLIENT_COMPLETED || '').toLowerCase() !== 'false') audiences.push('CLIENT');
       deliveries = await enqueueOperationalNotifications(connection, {
         serviceRequestId: mission.service_request_id,
         interventionId: id,
@@ -538,7 +580,7 @@ async function sendPhoto(req, res, next, admin) {
     if (!interventionId || !photoId) return res.status(400).json({ message: 'Photo invalide' });
     if (!admin) {
       const maalem = await loadMaalem(pool, req.user?.id);
-      if (!await loadMaalemIntervention(pool, interventionId, maalem)) return res.status(404).json({ message: 'Photo introuvable' });
+      if (!await loadMaalemIntervention(pool, interventionId, maalem, false, true)) return res.status(404).json({ message: 'Photo introuvable' });
     }
     const [rows] = await pool.query(
       `SELECT storage_key, original_name, mime_type FROM service_intervention_photos
