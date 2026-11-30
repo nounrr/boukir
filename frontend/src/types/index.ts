@@ -7,6 +7,7 @@ export interface User {
   date_embauche?: string | null;
   role?: Role | null;
   acces_prix_internes?: boolean | number | null;
+  acces_modif_prix_historique_achat?: boolean | number | null;
   employee_page_permissions?: Record<'view' | 'documents' | 'salaries' | 'salary_details' | 'archives' | 'edit', boolean>;
   charge_permissions?: Record<'view' | 'fixed', boolean>;
   created_at?: string;
@@ -238,6 +239,8 @@ export interface ProductUnit {
   conversion_factor: number;
   // Optional override for selling price for this unit. When null/undefined => auto compute from product.prix_vente * conversion_factor
   prix_vente?: number | null;
+  // Independent override for PV2; null means base PV2 multiplied by conversion_factor.
+  prix_vente_2?: number | null;
   // 1 => default/auto price, 0 => manual override
   facteur_isNormal?: 0 | 1;
   is_default: boolean;
@@ -501,6 +504,7 @@ export interface Contact {
   is_remise_pour_maalem?: boolean | number;
   bloque?: boolean | number;
   ne_repond_pas?: boolean | number;
+  client_taoufik?: boolean | number;
   rappel_date?: string | null;
   rappel_jours_initial?: number | null;
   rappel_defini_le?: string | null;

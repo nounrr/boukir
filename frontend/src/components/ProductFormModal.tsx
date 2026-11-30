@@ -1,3 +1,5 @@
+import ProductDetailedStats from './stats/ProductDetailedStats';
+import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { isInternalPriceField } from '../utils/internalPrices';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -16,6 +18,8 @@ import { toBackendUrl } from '../utils/url';
 import { CategoryTreeSelect } from './CategoryTreeSelect';
 import { getVariantColor } from '../utils/variant-color';
 
+
+const HISTORY_COST_WHOLESALE_FIELDS = new Set(['cout_revient', 'cout_revient_pourcentage', 'prix_gros', 'prix_gros_pourcentage']);
 const VARIANT_SUGGESTIONS: Record<string, string[]> = {
   Couleur: ['Rouge', 'Bleu', 'Vert', 'Jaune', 'Noir', 'Blanc', 'Gris', 'Orange', 'Violet', 'Rose', 'Marron', 'Beige', 'Argent', 'Or'],
   Taille: ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '36', '38', '40', '42', '44', '46', '48'],
@@ -171,12 +175,13 @@ const validationSchema = Yup.object({
   units: Yup.array().of(
     Yup.object({
       unit_name: Yup.string().required('Nom requis'),
-      conversion_factor: Yup.number().transform(numberTransform()).typeError('Facteur requis').min(0.0001, 'Facteur > 0').required('Facteur requis'),
+      conversion_factor: Yup.number().transform(numberTransform()).typeError('Facteur requis').min(1e-12, 'Facteur > 0').required('Facteur requis'),
       prix_vente: Yup.number()
         .nullable()
         .transform(numberTransform(null))
         .min(0, 'Prix vente >= 0')
         .optional(),
+      prix_vente_2: Yup.number().nullable().transform(numberTransform(null)).min(0, 'Prix vente 2 >= 0').optional(),
       facteur_isNormal: Yup.number().transform(numberTransform()).oneOf([0, 1]).optional(),
       is_default: Yup.boolean().optional(),
     })
@@ -208,8 +213,14 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   });
   const authToken = useSelector((s: RootState) => (s as any)?.auth?.token);
   const currentUserRole = useSelector((s: RootState) => (s as any)?.auth?.user?.role);
+  const currentUserHistoryPriceFlag = useSelector((s: RootState) => (s as any)?.auth?.user?.acces_modif_prix_historique_achat);
   const canEditCoutRevient = currentUserRole === 'PDG';
   const showInternalPrices = useCanViewInternalPrices();
+  // Historique d'achat : coût de revient et prix gros modifiables par le PDG
+  // ou par un employé autorisé (autorisations par page).
+  const canEditHistoryCostWholesale = currentUserRole === 'PDG'
+    || (showInternalPrices && (currentUserHistoryPriceFlag === true || currentUserHistoryPriceFlag === 1));
+  const isHistoryCostWholesaleField = (field: string) => HISTORY_COST_WHOLESALE_FIELDS.has(field);
 
   const [createProduct] = useCreateProductMutation();
   const [enrichProductDraft, { isLoading: isEnrichingDraft }] = useEnrichProductDraftMutation();
@@ -242,6 +253,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   const getSnapshotEditValue = (snap: any, field: string) => {
     const edit = snapshotEdits[snap.id];
+    if (field === 'prix_vente_3') return calculateSalePrice3(edit?.prix_vente_2 ?? snap.prix_vente_2);
     if (edit && edit[field] !== undefined) return edit[field];
     return snap[field] ?? '';
   };
@@ -264,7 +276,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   };
 
   const handleSnapshotFieldChange = (snap: any, field: string, rawValue: string) => {
-    if (!canEditCoutRevient && (field === 'cout_revient' || field === 'cout_revient_pourcentage')) return;
+    if (!canEditHistoryCostWholesale && isHistoryCostWholesaleField(field)) return;
     const normalizedRaw = String(rawValue ?? '').trim();
     if (normalizedRaw !== '' && !(field === 'quantite' ? isSignedDecimalLike(normalizedRaw) : isDecimalLike(normalizedRaw))) return;
     const val = parseFloat(String(rawValue).replace(',', '.')) || 0;
@@ -287,7 +299,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
         ).replace(',', '.')) || 0;
         updates.prix_vente_pourcentage = String(parseFloat(((fixedSellingPrice / newPa - 1) * 100).toFixed(2)));
 
-        (canEditCoutRevient ? ['cout_revient', 'prix_gros'] : ['prix_gros']).forEach((priceKey) => {
+        (canEditHistoryCostWholesale ? ['cout_revient', 'prix_gros'] : []).forEach((priceKey) => {
           const pctKey = priceKey + '_pourcentage';
           const curPct = parseFloat(String(
             snapshotEdits[snap.id]?.[pctKey] !== undefined ? snapshotEdits[snap.id][pctKey] : snap[pctKey]
@@ -705,6 +717,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           unit_name: unit?.unit_name ?? '',
           conversion_factor: toNum(unit?.conversion_factor) || 1,
           prix_vente: hasManualPrice ? toNum(unit?.prix_vente) : '',
+          prix_vente_2: unit?.prix_vente_2 == null || unit.prix_vente_2 === '' ? '' : toNonNegativeNum(unit.prix_vente_2),
           facteur_isNormal: Number(unit?.facteur_isNormal ?? (hasManualPrice ? 0 : 1)) === 0 ? 0 : 1,
           is_default: Boolean(unit?.is_default),
         };
@@ -2307,6 +2320,11 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   <div className="text-xs text-gray-500">DH</div>
                 </div>
               </div>
+              <div className="space-y-2">
+                <label htmlFor="prix_vente_3" className="block text-xs font-semibold text-violet-700 uppercase tracking-wide">Prix vente 3</label>
+                <div className="flex min-h-[34px] items-center text-xs text-gray-500">PV2 − 3 % · automatique</div>
+                <input id="prix_vente_3" type="text" readOnly value={calculateSalePrice3((formik.values as any).prix_vente_2)} className="w-full rounded-xl border-2 border-violet-100 bg-violet-50 px-3 py-2 text-right text-lg font-semibold text-violet-900" />
+              </div>
             </div>
           </div>
 
@@ -2440,6 +2458,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                   { key: 'prix_vente', label: 'Prix Vente' },
                                   { key: 'prix_vente_pourcentage', label: '% Vente' },
                                   { key: 'prix_vente_2', label: 'Prix Vente 2' },
+                                  { key: 'prix_vente_3', label: 'Prix Vente 3 · PV2 − 3 %' },
                                 ].filter(({ key }) => showInternalPrices || !isInternalPriceField(key)).map(({ key, label }) => (
                                   <div key={key}>
                                     <label className="block text-xs font-semibold text-gray-600 mb-1">{label}</label>
@@ -2447,14 +2466,15 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                       type="text"
                                       inputMode="decimal"
                                       value={getSnapshotEditValue(s, key)}
-                                      disabled={!canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage')}
-                                      onChange={(e) => handleSnapshotFieldChange(s, key, e.target.value)}
+                                      readOnly={key === 'prix_vente_3'}
+                                      disabled={!canEditHistoryCostWholesale && isHistoryCostWholesaleField(key)}
+                                      onChange={(e) => { if (key !== 'prix_vente_3') handleSnapshotFieldChange(s, key, e.target.value); }}
                                       onBlur={() => {
                                         if (key !== 'quantite') return;
                                         setSnapshotEditField(s.id, key, String(Math.max(0, toNum(getSnapshotEditValue(s, key)))));
                                       }}
                                       className={`w-full px-3 py-2 text-sm font-medium border-2 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition-colors ${
-                                        !canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage')
+                                        !canEditHistoryCostWholesale && isHistoryCostWholesaleField(key)
                                           ? 'border-gray-200 bg-gray-100 text-gray-500 cursor-not-allowed'
                                           :
                                         snapshotEdits[s.id]?.[key] !== undefined ? 'border-orange-400 bg-orange-50' : 'border-gray-200 bg-white'
@@ -2666,13 +2686,13 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                 }}
                                 onBlur={() => {
                                   const current = (formik.values.units?.[index] as any)?.conversion_factor;
-                                  const nextValue = current === '' || current == null ? 1 : Math.max(0.0001, toNonNegativeNum(current));
+                                  const nextValue = current === '' || current == null ? 1 : Math.max(1e-12, toNonNegativeNum(current));
                                   formik.setFieldValue(`units.${index}.conversion_factor`, nextValue);
                                 }}
                                 className="w-full px-2.5 py-1.5 text-sm border-2 border-gray-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
                                 placeholder="1.0"
-                                step="0.0001"
-                                min={0.0001}
+                                step="any"
+                                min={1e-12}
                               />
                               {asStringError((formik.errors.units?.[index] as any)?.conversion_factor) && (
                                 <p className="mt-1 text-xs text-red-600">{asStringError((formik.errors.units?.[index] as any)?.conversion_factor)}</p>
@@ -2733,6 +2753,62 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                 );
                               })()}
                             </div>
+                            <div>
+                              <label className="block text-xs font-medium text-gray-500 mb-1">Prix vente 2 ({unit.unit_name || 'unité'})</label>
+                              {(() => {
+                                const isAuto = (unit as any).prix_vente_2 === '' || (unit as any).prix_vente_2 === null || (unit as any).prix_vente_2 === undefined;
+                                const factor = toNum((unit as any).conversion_factor) || 1;
+                                const basePv = Number((formik.values as any).prix_vente_2 || 0) || 0;
+                                const computed = Number((basePv * factor).toFixed(2));
+                                return (
+                                  <div className="flex flex-col gap-1">
+                                    <label className="inline-flex items-center gap-2 text-xs text-gray-600 select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={isAuto}
+                                        onChange={(e) => {
+                                          if (e.target.checked) {
+                                            formik.setFieldValue(`units.${index}.prix_vente_2`, '');
+                                          } else {
+                                            formik.setFieldValue(`units.${index}.prix_vente_2`, String(computed));
+                                          }
+                                        }}
+                                      />
+                                      Auto (prix = base × facteur)
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                      <input
+                                        type="number"
+                                        name={`units.${index}.prix_vente_2`}
+                                        value={isAuto ? computed : ((unit as any).prix_vente_2 ?? '')}
+                                        onChange={(e) => {
+                                          if (!setNonNegativeFieldValue(`units.${index}.prix_vente_2`, e.target.value, '')) return;
+                                        }}
+                                        onBlur={() => {
+                                          const current = (formik.values.units?.[index] as any)?.prix_vente_2;
+                                          void commitNonNegativeFieldValue(`units.${index}.prix_vente_2`, current, '');
+                                        }}
+                                        disabled={isAuto}
+                                        className={`w-full px-2.5 py-1.5 text-sm border-2 border-gray-200 rounded-lg transition-all ${isAuto ? 'bg-gray-100/80 text-gray-600' : 'bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'}`}
+                                        placeholder="Auto"
+                                        step="0.01"
+                                        min={0}
+                                      />
+                                      <span className="text-xs text-gray-500">DH</span>
+                                    </div>
+                                    {asStringError((formik.errors.units?.[index] as any)?.prix_vente_2) && (
+                                      <p className="mt-1 text-xs text-red-600">{asStringError((formik.errors.units?.[index] as any)?.prix_vente_2)}</p>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-violet-700 mb-1">Prix vente 3 ({unit.unit_name || 'unité'})</label>
+                              <input type="text" readOnly aria-label={`Prix vente 3 de ${unit.unit_name || 'unité'}`}
+                                value={calculateSalePrice3(unit.prix_vente_2 == null || unit.prix_vente_2 === '' ? toNonNegativeNum((formik.values as any).prix_vente_2) * (toNum(unit.conversion_factor) || 1) : unit.prix_vente_2)}
+                                title="PV3 = PV2 − 3 %" className="w-full px-2.5 py-1.5 text-sm border-2 border-violet-100 rounded-lg bg-violet-50 text-violet-900" />
+                            </div>
                             
                           </div>
                           <button
@@ -2755,6 +2831,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                           unit_name: '',
                           conversion_factor: 1,
                           prix_vente: '',
+                          prix_vente_2: '',
                           facteur_isNormal: 1,
                           is_default: false
                         });
@@ -3061,6 +3138,10 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                 <p className="mt-1 text-xs text-red-600">{asStringError((formik.errors.variants?.[index] as any)?.prix_vente_2)}</p>
                               )}
                             </div>
+                            <div>
+                              <label className="block text-xs font-medium text-violet-700 mb-1">Prix Vente 3</label>
+                              <input type="text" readOnly aria-label={`Prix vente 3 de la variante ${index + 1}`} value={calculateSalePrice3((variant as any).prix_vente_2)} title="PV3 = PV2 − 3 %" className="w-full rounded-lg border-2 border-violet-100 bg-violet-50 px-2.5 py-1.5 text-sm text-violet-900" />
+                            </div>
                           </div>
                           </VariantSection>
 
@@ -3113,6 +3194,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                               { key: 'prix_vente', label: 'Prix Vente' },
                                               { key: 'prix_vente_pourcentage', label: '% Vente' },
                                               { key: 'prix_vente_2', label: 'Prix Vente 2' },
+                                  { key: 'prix_vente_3', label: 'Prix Vente 3 · PV2 − 3 %' },
                                             ].filter(({ key }) => showInternalPrices || !isInternalPriceField(key)).map(({ key, label }) => (
                                               <div key={key}>
                                                 <label className="block text-xs font-semibold text-gray-600 mb-1">{label}</label>
@@ -3120,14 +3202,15 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                                   type="text"
                                                   inputMode="decimal"
                                                   value={getSnapshotEditValue(s, key)}
-                                                  disabled={!canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage')}
-                                                  onChange={(e) => handleSnapshotFieldChange(s, key, e.target.value)}
+                                      readOnly={key === 'prix_vente_3'}
+                                                  disabled={!canEditHistoryCostWholesale && isHistoryCostWholesaleField(key)}
+                                                  onChange={(e) => { if (key !== 'prix_vente_3') handleSnapshotFieldChange(s, key, e.target.value); }}
                                                   onBlur={() => {
                                                     if (key !== 'quantite') return;
                                                     setSnapshotEditField(s.id, key, String(Math.max(0, toNum(getSnapshotEditValue(s, key)))));
                                                   }}
                                                   className={`w-full px-3 py-2 text-sm font-medium border-2 rounded-lg focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition-colors ${
-                                                    !canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage')
+                                                    !canEditHistoryCostWholesale && isHistoryCostWholesaleField(key)
                                                       ? 'border-gray-200 bg-gray-100 text-gray-500 cursor-not-allowed'
                                                       :
                                                     snapshotEdits[s.id]?.[key] !== undefined ? 'border-orange-400 bg-orange-50' : 'border-gray-200 bg-white'
@@ -3588,6 +3671,10 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
               />
             </FormikProvider>
           </div>
+
+          {isOpen && editingProduct?.id && (
+            <ProductDetailedStats key={editingProduct.id} productId={editingProduct.id} />
+          )}
 
           {/* Boutons */}
           <div className="flex justify-end gap-3 mt-8 pt-6 border-t border-gray-200">

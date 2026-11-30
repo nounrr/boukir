@@ -28,11 +28,19 @@ const columnExists = async (connection, tableName, columnName) => {
   return Array.isArray(rows) && rows.length > 0;
 };
 
+// Facteur de l'unité choisie sur la ligne du bon (1 = unité de base).
+// Même règle que la création des snapshots : prix de base = prix du bon / facteur,
+// quantité de base = quantité du bon * facteur.
+const unitFactorSql = (alias = 'ci') => `COALESCE((SELECT NULLIF(pu_f.conversion_factor, 0) FROM product_units pu_f WHERE pu_f.id = ${alias}.unit_id AND pu_f.product_id = ${alias}.product_id), 1)`;
+const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+
 router.get('/anomalies', async (req, res) => {
   const threshold = clampNumber(req.query.threshold, 50, 0, 1000000);
   const limit = Math.floor(clampNumber(req.query.limit, 200, 1, 1000));
 
   try {
+    const hasBaseUnit = await columnExists(pool, 'products', 'base_unit');
+    const baseUnitExpr = hasBaseUnit ? "COALESCE(NULLIF(p.base_unit, ''), 'u')" : "'u'";
     const [groups] = await pool.query(
       `
       WITH price_points AS (
@@ -40,7 +48,7 @@ router.get('/anomalies', async (req, res) => {
           ci.bon_commande_id,
           ci.product_id,
           COALESCE(ci.variant_id, ps.variant_id, 0) AS variant_key,
-          ci.prix_unitaire AS prix
+          ci.prix_unitaire / ${unitFactorSql('ci')} AS prix
         FROM commande_items ci
         JOIN bons_commande bc ON bc.id = ci.bon_commande_id
         JOIN products p ON p.id = ci.product_id
@@ -93,6 +101,14 @@ router.get('/anomalies', async (req, res) => {
         NULLIF(s.variant_key, 0) AS variant_id,
         p.designation,
         pv.variant_name,
+        ${baseUnitExpr} AS base_unit,
+        (SELECT ps_last.prix_achat
+           FROM product_snapshot ps_last
+          WHERE ps_last.product_id = s.product_id
+            AND COALESCE(ps_last.variant_id, 0) = s.variant_key
+          ORDER BY ps_last.created_at DESC, ps_last.id DESC
+          LIMIT 1) AS prix_achat_stock,
+        COALESCE(pv.prix_achat, p.prix_achat) AS prix_achat_catalogue,
         s.min_prix_achat,
         s.max_prix_achat,
         s.difference_prix,
@@ -119,6 +135,9 @@ router.get('/anomalies', async (req, res) => {
         s.variant_key,
         p.designation,
         pv.variant_name,
+        ${hasBaseUnit ? 'p.base_unit,' : ''}
+        pv.prix_achat,
+        p.prix_achat,
         s.min_prix_achat,
         s.max_prix_achat,
         s.difference_prix,
@@ -172,14 +191,22 @@ router.get('/anomalies', async (req, res) => {
         ci.product_snapshot_id,
         ci.quantite,
         ps.quantite AS quantite_snapshot,
+        ci.unit_id,
+        pu.unit_name,
+        ${unitFactorSql('ci')} AS unit_factor,
+        ci.quantite * ${unitFactorSql('ci')} AS quantite_base,
         ci.prix_unitaire AS prix_achat_bon,
+        ci.prix_unitaire / ${unitFactorSql('ci')} AS prix_achat_bon_base,
         ci.remise_pourcentage,
         ci.remise_montant,
         ci.total,
         ps.prix_achat AS prix_achat_snapshot,
         ps.cout_revient AS cout_revient_snapshot,
         ps.cout_revient_pourcentage AS snapshot_cout_revient_pourcentage,
-        COALESCE(ps.prix_achat, ci.prix_unitaire) AS prix_achat_affiche,
+        ps.prix_gros AS prix_gros_snapshot,
+        ps.prix_gros_pourcentage AS snapshot_prix_gros_pourcentage,
+        ps.prix_vente AS prix_vente_snapshot,
+        COALESCE(ps.prix_achat, ci.prix_unitaire / ${unitFactorSql('ci')}) AS prix_achat_affiche,
         CASE
           WHEN ci.product_snapshot_id IS NULL THEN CONCAT(${bonNumeroExpr}, ' direct')
           ELSE CONCAT(${bonNumeroExpr}, ' - snapshot #', ci.product_snapshot_id)
@@ -189,6 +216,7 @@ router.get('/anomalies', async (req, res) => {
       JOIN products p ON p.id = ci.product_id
       LEFT JOIN product_snapshot ps ON ps.id = ci.product_snapshot_id
       LEFT JOIN product_variants pv ON pv.id = COALESCE(ci.variant_id, ps.variant_id)
+      LEFT JOIN product_units pu ON pu.id = ci.unit_id AND pu.product_id = ci.product_id
       WHERE (ci.product_id, COALESCE(ci.variant_id, ps.variant_id, 0)) IN (${placeholders})
         AND COALESCE(p.est_service, 0) = 0
         AND COALESCE(p.non_stockable, 0) = 0
@@ -253,13 +281,17 @@ router.patch('/commande-items/:id/prix-achat', async (req, res) => {
       `
       SELECT
         ci.*,
+        COALESCE(ci.variant_id, ps.variant_id) AS effective_variant_id,
+        ${unitFactorSql('ci')} AS unit_factor,
         p.est_service,
         p.non_stockable,
         p.cout_revient_pourcentage AS product_cout_revient_pourcentage,
+        pv.cout_revient_pourcentage AS variant_cout_revient_pourcentage,
         ps.cout_revient_pourcentage AS snapshot_cout_revient_pourcentage
       FROM commande_items ci
       JOIN products p ON p.id = ci.product_id
       LEFT JOIN product_snapshot ps ON ps.id = ci.product_snapshot_id
+      LEFT JOIN product_variants pv ON pv.id = COALESCE(ci.variant_id, ps.variant_id)
       WHERE ci.id = ?
       FOR UPDATE
       `,
@@ -282,43 +314,49 @@ router.patch('/commande-items/:id/prix-achat', async (req, res) => {
       return res.status(400).json({ message: 'Les produits non stockables ne sont pas traites par le solver' });
     }
 
+    // Le prix saisi est le prix d'achat de l'unité de base (celui affiché en page Stock).
+    // La ligne du bon reste dans son unité : prix du bon = prix de base * facteur.
+    const unitFactor = Number(item.unit_factor) > 0 ? Number(item.unit_factor) : 1;
+    const prixUnitaireBon = round2(prixAchat * unitFactor);
     const quantite = nextQuantite === null ? Number(item.quantite || 0) : nextQuantite;
     const remisePourcentage = Number(item.remise_pourcentage || 0);
     const remiseMontant = Number(item.remise_montant || 0);
-    const brut = quantite * prixAchat;
+    const brut = quantite * prixUnitaireBon;
     const total = Math.max(0, brut - (brut * remisePourcentage / 100) - remiseMontant);
-    const pct = 2;
-    const coutRevient = prixAchat * (1 + pct / 100);
+    const coutRevientPct = [
+      item.snapshot_cout_revient_pourcentage,
+      item.variant_cout_revient_pourcentage,
+      item.product_cout_revient_pourcentage,
+    ].map((v) => (v === null || v === undefined ? null : Number(v))).find((v) => Number.isFinite(v)) ?? 0;
 
     if (await columnExists(connection, 'commande_items', 'cout_revient')) {
       await connection.execute(
         'UPDATE commande_items SET quantite = ?, prix_unitaire = ?, cout_revient = ?, total = ? WHERE id = ?',
-        [quantite, prixAchat, coutRevient, total, id]
+        [quantite, prixUnitaireBon, round2(prixUnitaireBon * (1 + coutRevientPct / 100)), total, id]
       );
     } else {
       await connection.execute(
         'UPDATE commande_items SET quantite = ?, prix_unitaire = ?, total = ? WHERE id = ?',
-        [quantite, prixAchat, total, id]
+        [quantite, prixUnitaireBon, total, id]
       );
     }
 
-    await connection.execute(
-      'UPDATE products SET prix_achat = ?, cout_revient = ?, cout_revient_pourcentage = ? WHERE id = ?',
-      [prixAchat, coutRevient, pct, item.product_id]
-    );
-
-    if (item.variant_id && await columnExists(connection, 'product_variants', 'prix_achat')) {
-      await connection.execute(
-        'UPDATE product_variants SET prix_achat = ?, cout_revient = ?, cout_revient_pourcentage = ? WHERE id = ?',
-        [prixAchat, coutRevient, pct, item.variant_id]
-      );
-    }
-
+    // Snapshot (unité de base) : coût de revient et prix gros gardent leur
+    // pourcentage, le prix de vente reste fixe et seul son pourcentage change.
     const snapshotId = item.product_snapshot_id || null;
     if (updateSnapshot && snapshotId) {
       await connection.execute(
-        'UPDATE product_snapshot SET prix_achat = ?, cout_revient = ?, cout_revient_pourcentage = ? WHERE id = ?',
-        [prixAchat, coutRevient, pct, snapshotId]
+        `UPDATE product_snapshot SET
+           prix_achat = ?,
+           cout_revient = ROUND(? * (1 + COALESCE(cout_revient_pourcentage, 0) / 100), 2),
+           prix_gros = ROUND(? * (1 + COALESCE(prix_gros_pourcentage, 0) / 100), 2),
+           prix_vente_pourcentage = CASE
+             WHEN ? > 0 AND COALESCE(prix_vente, 0) > 0
+               THEN LEAST(GREATEST(ROUND(((prix_vente / ?) - 1) * 100, 2), -999.99), 999.99)
+             ELSE prix_vente_pourcentage
+           END
+         WHERE id = ?`,
+        [prixAchat, prixAchat, prixAchat, prixAchat, prixAchat, snapshotId]
       );
     }
 
@@ -326,6 +364,33 @@ router.patch('/commande-items/:id/prix-achat', async (req, res) => {
       await connection.execute(
         'UPDATE product_snapshot SET quantite = ? WHERE id = ?',
         [nextSnapshotQuantite, snapshotId]
+      );
+    }
+
+    // Catalogue : aligné sur le prix affiché en page Stock, c'est-à-dire le
+    // dernier snapshot du produit / de la variante (à défaut, le prix saisi).
+    const variantId = item.effective_variant_id ? Number(item.effective_variant_id) : null;
+    const [latestRows] = await connection.execute(
+      `SELECT prix_achat FROM product_snapshot
+        WHERE product_id = ? AND COALESCE(variant_id, 0) = ?
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1`,
+      [item.product_id, variantId || 0]
+    );
+    const latestPrice = Number(latestRows[0]?.prix_achat);
+    const catalogPrice = Number.isFinite(latestPrice) && latestPrice > 0 ? latestPrice : prixAchat;
+    const catalogUpdate = `SET prix_achat = ?,
+           cout_revient = ROUND(? * (1 + COALESCE(cout_revient_pourcentage, 0) / 100), 2),
+           prix_gros = ROUND(? * (1 + COALESCE(prix_gros_pourcentage, 0) / 100), 2)`;
+    if (variantId && await columnExists(connection, 'product_variants', 'prix_achat')) {
+      await connection.execute(
+        `UPDATE product_variants ${catalogUpdate} WHERE id = ? AND product_id = ?`,
+        [catalogPrice, catalogPrice, catalogPrice, variantId, item.product_id]
+      );
+    } else if (!variantId) {
+      await connection.execute(
+        `UPDATE products ${catalogUpdate} WHERE id = ?`,
+        [catalogPrice, catalogPrice, catalogPrice, item.product_id]
       );
     }
 
@@ -351,8 +416,9 @@ router.patch('/commande-items/:id/prix-achat', async (req, res) => {
       quantite,
       snapshot_quantite: nextSnapshotQuantite,
       prix_achat: prixAchat,
-      cout_revient: coutRevient,
-      cout_revient_pourcentage: pct,
+      prix_unitaire_bon: prixUnitaireBon,
+      unit_factor: unitFactor,
+      prix_achat_catalogue: catalogPrice,
       total,
     });
   } catch (error) {
