@@ -7,6 +7,7 @@ import { normalizeAbsencePermissions } from '../utils/absencePermissions.js';
 import { normalizeFondCaissePermissions } from '../utils/fondCaissePermissions.js';
 import { normalizeStatsDetailsPermissions } from '../utils/statsDetailsPermissions.js';
 import { ensureInternalPricePermissionSchema } from '../utils/internalPricePermissions.js';
+import { PURCHASE_HISTORY_PRICE_COLUMN, ensurePurchaseHistoryPricePermissionSchema } from '../utils/purchaseHistoryPricePermissions.js';
 import { EMPLOYEE_PAGE_COLUMNS, ensureEmployeePagePermissionSchema, normalizeEmployeePagePermissions } from '../utils/employeePagePermissions.js';
 import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema, normalizeChargePermissions } from '../utils/chargePermissions.js';
 
@@ -58,6 +59,7 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
 
       if (isEmployeePayload(req.user)) {
         await ensureInternalPricePermissionSchema();
+        await ensurePurchaseHistoryPricePermissionSchema();
         await ensureEmployeePagePermissionSchema();
         await ensureChargePermissionSchema();
         const [rows] = await pool.query(
@@ -66,7 +68,7 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
                   restauration_avis_maalem, details_prives_avis_maalem,
                   acces_gestion_absences, acces_statistiques_absences,
                   acces_ouverture_fond_caisse, acces_statistiques_details,
-                  acces_correction_prix_vente, acces_prix_internes, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}
+                  acces_correction_prix_vente, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}
            FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
           [userId]
         );
@@ -98,6 +100,7 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
           acces_statistiques_details: employee.acces_statistiques_details,
           acces_correction_prix_vente: employee.acces_correction_prix_vente,
           acces_prix_internes: employee.acces_prix_internes,
+          [PURCHASE_HISTORY_PRICE_COLUMN]: employee[PURCHASE_HISTORY_PRICE_COLUMN],
           stats_details_permissions: normalizeStatsDetailsPermissions(employee),
           _currentUserValidated: true,
         };

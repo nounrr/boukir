@@ -7,6 +7,12 @@ import { ensureProductCategoriesSchema, parseCategoryIds, validateProductCategor
 import { Router } from 'express';
 import { createCategoryProductOrderRouter } from './categoryProductOrder.js';
 import pool from '../db/pool.js';
+import {
+  PURCHASE_HISTORY_PRICE_COLUMN,
+  PURCHASE_HISTORY_PRICE_FIELDS,
+  canEditPurchaseHistoryPrices,
+  ensurePurchaseHistoryPricePermissionSchema,
+} from '../utils/purchaseHistoryPricePermissions.js';
 import { initializeOnce } from '../utils/initializeOnce.js';
 import multer from 'multer';
 import path from 'path';
@@ -29,6 +35,7 @@ import {
   salePriceEntityKey,
   salePricesMatch,
 } from '../utils/salePriceCorrections.js';
+import { loadLastValidatedPurchasePrices, resolvePurchasePrice } from '../utils/salePricePurchasePrice.js';
 import { revalidateEcommerceProduct } from '../utils/ecommerceProductRevalidation.js';
 import {
   canAccessSalePriceCorrections,
@@ -4701,10 +4708,18 @@ router.patch('/snapshots', async (req, res, next) => {
     if (!Array.isArray(snapshots) || snapshots.length === 0) {
       return res.status(400).json({ message: 'snapshots array requis' });
     }
-    if (req.user?.role !== 'PDG' && snapshots.some((snapshot) => (
-      snapshot?.cout_revient !== undefined || snapshot?.cout_revient_pourcentage !== undefined
+    await ensurePurchaseHistoryPricePermissionSchema();
+    const [permissionRows] = await pool.query(
+      `SELECT role, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN} FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+      [req.user?.id]
+    );
+    const canEditCostWholesale = canEditPurchaseHistoryPrices(
+      permissionRows[0] ? { ...permissionRows[0], type_compte: req.user?.type_compte } : null
+    );
+    if (!canEditCostWholesale && snapshots.some((snapshot) => (
+      PURCHASE_HISTORY_PRICE_FIELDS.some((field) => snapshot?.[field] !== undefined)
     ))) {
-      return res.status(403).json({ message: 'Seul le rôle PDG peut modifier le coût de revient' });
+      return res.status(403).json({ message: 'Autorisation requise pour modifier le coût de revient et le prix gros' });
     }
 
     const hasTable = await hasProductSnapshotTable();
@@ -4740,6 +4755,22 @@ router.patch('/snapshots', async (req, res, next) => {
           const isCostField = f.includes('prix_achat') || f.includes('cout_revient');
           sets.push(`ps.${f} = ${isCostField ? 'CASE WHEN COALESCE(p.est_service, 0) = 1 THEN 0 ELSE ? END' : '?'}`);
           params.push(Number(s[f]));
+        }
+      }
+
+      // Prix d'achat modifié sans coût de revient / prix gros explicites :
+      // ils gardent leur pourcentage et suivent le nouveau prix d'achat.
+      if (s.prix_achat !== undefined && s.prix_achat !== null) {
+        const newPurchasePrice = Number(s.prix_achat);
+        if ((s.cout_revient === undefined || s.cout_revient === null)
+          && (s.cout_revient_pourcentage === undefined || s.cout_revient_pourcentage === null)) {
+          sets.push('ps.cout_revient = CASE WHEN COALESCE(p.est_service, 0) = 1 THEN 0 ELSE ROUND(? * (1 + COALESCE(ps.cout_revient_pourcentage, 0) / 100), 2) END');
+          params.push(newPurchasePrice);
+        }
+        if ((s.prix_gros === undefined || s.prix_gros === null)
+          && (s.prix_gros_pourcentage === undefined || s.prix_gros_pourcentage === null)) {
+          sets.push('ps.prix_gros = ROUND(? * (1 + COALESCE(ps.prix_gros_pourcentage, 0) / 100), 2)');
+          params.push(newPurchasePrice);
         }
       }
 
@@ -5035,27 +5066,7 @@ router.get('/sale-price-corrections', requireSalePriceCorrectionAccess, async (r
       historyByEntity.set(key, list);
     }
 
-    // Dernier prix d'achat connu par entite. Le prix du snapshot prime sur celui de la
-    // ligne de commande : c'est lui qui a ete fige au moment de l'entree en stock.
-    const [purchaseRows] = await pool.query(
-      `SELECT ci.product_id, COALESCE(ci.variant_id, ps.variant_id) AS variant_id,
-              COALESCE(ps.prix_achat, ci.prix_unitaire) AS prix_achat,
-              bc.date_creation, ci.id AS commande_item_id
-       FROM commande_items ci
-       JOIN bons_commande bc ON bc.id = ci.bon_commande_id
-       LEFT JOIN product_snapshot ps ON ps.id = ci.product_snapshot_id
-       WHERE ci.product_id IN (${placeholders})
-         AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
-         AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'refus%'
-         AND COALESCE(ps.prix_achat, ci.prix_unitaire) > 0
-       ORDER BY bc.date_creation ASC, ci.id ASC`,
-      productIds
-    );
-    // Parcours ascendant : la derniere ecriture gagne, donc le plus recent reste.
-    const lastPurchaseByEntity = new Map();
-    for (const line of purchaseRows) {
-      lastPurchaseByEntity.set(salePriceEntityKey(line.product_id, line.variant_id), line);
-    }
+    const lastPurchaseByEntity = await loadLastValidatedPurchasePrices(pool, productIds);
 
     const data = entities.map((entity) => {
       const key = salePriceEntityKey(entity.product_id, entity.variant_id);
@@ -5076,7 +5087,7 @@ router.get('/sale-price-corrections', requireSalePriceCorrectionAccess, async (r
         high_prices: rankHistoricalPrices(history, 'desc', 3), low_prices: rankHistoricalPrices(history, 'asc', 3),
         last_purchase_price: lastPurchase ? Number(lastPurchase.prix_achat) : null,
         cost_price: (entity.variant_id == null ? entity.product_cout_revient : entity.variant_cout_revient) == null ? null : Number(entity.variant_id == null ? entity.product_cout_revient : entity.variant_cout_revient),
-        purchase_price: (entity.variant_id == null ? entity.product_prix_achat : entity.variant_prix_achat) == null ? null : Number(entity.variant_id == null ? entity.product_prix_achat : entity.variant_prix_achat),
+        purchase_price: resolvePurchasePrice(entity.variant_id == null ? entity.product_prix_achat : entity.variant_prix_achat, lastPurchase),
         last_purchase_at: lastPurchase?.date_creation ?? null,
         web_research: researchByEntity.get(key) ?? null,
         is_corrected: Boolean(entity.corrected_at), corrected_at: entity.corrected_at ?? null,
@@ -5324,6 +5335,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
         LIMIT 300`,
       params
     );
+    const lastPurchaseByEntity = await loadLastValidatedPurchasePrices(pool, rows.map(row => row.product_id));
     res.json({
       can_validate: isValidator,
       data: rows.map((row) => ({
@@ -5335,7 +5347,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
         reference: row.reference ?? null,
         variant_name: row.variant_name ?? null,
         image_url: row.image_url ?? null,
-        purchase_price: row.purchase_price == null ? null : Number(row.purchase_price),
+        purchase_price: resolvePurchasePrice(row.purchase_price, lastPurchaseByEntity.get(salePriceEntityKey(row.product_id, row.variant_id))),
         action: row.action,
         apply_to_all_variants: Number(row.apply_to_all_variants) === 1,
         prix_vente: Number(row.prix_vente),

@@ -7,6 +7,7 @@ import { checkUserAccess } from '../middleware/accessSchedule.js';
 import bcrypt from 'bcryptjs';
 import { createHash } from 'crypto';
 import { ensureInternalPricePermissionSchema } from '../utils/internalPricePermissions.js';
+import { PURCHASE_HISTORY_PRICE_COLUMN, ensurePurchaseHistoryPricePermissionSchema } from '../utils/purchaseHistoryPricePermissions.js';
 import { EMPLOYEE_PAGE_COLUMNS, ensureEmployeePagePermissionSchema, normalizeEmployeePagePermissions } from '../utils/employeePagePermissions.js';
 import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema, normalizeChargePermissions } from '../utils/chargePermissions.js';
 
@@ -66,6 +67,7 @@ async function registerLoginFailure(key) {
 router.post('/login', async (req, res, next) => {
   try {
     await ensureInternalPricePermissionSchema();
+    await ensurePurchaseHistoryPricePermissionSchema();
     await ensureEmployeePagePermissionSchema();
     await ensureChargePermissionSchema();
     const { cin, password } = req.body;
@@ -79,7 +81,7 @@ router.post('/login', async (req, res, next) => {
     }
     
     const [rows] = await pool.query(
-      `SELECT id, nom_complet, cin, date_embauche, role, acces_prix_internes, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, password, password_changed_at, password_change_required_week_start FROM employees WHERE cin = ? AND deleted_at IS NULL`,
+      `SELECT id, nom_complet, cin, date_embauche, role, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, password, password_changed_at, password_change_required_week_start FROM employees WHERE cin = ? AND deleted_at IS NULL`,
       [cin]
     );
     const row = rows[0];
@@ -123,7 +125,7 @@ router.post('/login', async (req, res, next) => {
       );
     }
     
-    const user = { id: row.id, nom_complet: row.nom_complet, cin: row.cin, date_embauche: row.date_embauche, role: row.role, acces_prix_internes: row.acces_prix_internes };
+    const user = { id: row.id, nom_complet: row.nom_complet, cin: row.cin, date_embauche: row.date_embauche, role: row.role, acces_prix_internes: row.acces_prix_internes, [PURCHASE_HISTORY_PRICE_COLUMN]: row[PURCHASE_HISTORY_PRICE_COLUMN] };
     const identity = { id: user.id, role: user.role, cin: user.cin, employee_password_version: passwordState.passwordVersion };
     const token = passwordChangeRequired
       ? signToken({ ...identity, weekly_password_change_week: passwordState.weekStart }, '15m')
@@ -145,17 +147,18 @@ router.post('/login', async (req, res, next) => {
 router.get('/me', verifyToken, enforceWeeklyPasswordChange, async (req, res, next) => {
   try {
     await ensureInternalPricePermissionSchema();
+    await ensurePurchaseHistoryPricePermissionSchema();
     await ensureEmployeePagePermissionSchema();
     await ensureChargePermissionSchema();
     const { id } = req.user || {};
     if (!isEmployeePasswordSession(req.user)) return res.status(401).json({ message: 'Non autorisé' });
     const [rows] = await pool.query(
-      `SELECT id, nom_complet, cin, date_embauche, role, acces_prix_internes, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, password_changed_at, password_change_required_week_start FROM employees WHERE id = ? AND deleted_at IS NULL`,
+      `SELECT id, nom_complet, cin, date_embauche, role, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, password_changed_at, password_change_required_week_start FROM employees WHERE id = ? AND deleted_at IS NULL`,
       [id]
     );
     const row = rows[0];
     const user = row
-      ? { id: row.id, nom_complet: row.nom_complet, cin: row.cin, date_embauche: row.date_embauche, role: row.role, acces_prix_internes: row.acces_prix_internes }
+      ? { id: row.id, nom_complet: row.nom_complet, cin: row.cin, date_embauche: row.date_embauche, role: row.role, acces_prix_internes: row.acces_prix_internes, [PURCHASE_HISTORY_PRICE_COLUMN]: row[PURCHASE_HISTORY_PRICE_COLUMN] }
       : null;
     if (!user) return res.status(404).json({ message: 'Utilisateur introuvable' });
 

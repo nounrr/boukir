@@ -18,6 +18,8 @@ import { toBackendUrl } from '../utils/url';
 import { CategoryTreeSelect } from './CategoryTreeSelect';
 import { getVariantColor } from '../utils/variant-color';
 
+
+const HISTORY_COST_WHOLESALE_FIELDS = new Set(['cout_revient', 'cout_revient_pourcentage', 'prix_gros', 'prix_gros_pourcentage']);
 const VARIANT_SUGGESTIONS: Record<string, string[]> = {
   Couleur: ['Rouge', 'Bleu', 'Vert', 'Jaune', 'Noir', 'Blanc', 'Gris', 'Orange', 'Violet', 'Rose', 'Marron', 'Beige', 'Argent', 'Or'],
   Taille: ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '36', '38', '40', '42', '44', '46', '48'],
@@ -211,8 +213,14 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   });
   const authToken = useSelector((s: RootState) => (s as any)?.auth?.token);
   const currentUserRole = useSelector((s: RootState) => (s as any)?.auth?.user?.role);
+  const currentUserHistoryPriceFlag = useSelector((s: RootState) => (s as any)?.auth?.user?.acces_modif_prix_historique_achat);
   const canEditCoutRevient = currentUserRole === 'PDG';
   const showInternalPrices = useCanViewInternalPrices();
+  // Historique d'achat : coût de revient et prix gros modifiables par le PDG
+  // ou par un employé autorisé (autorisations par page).
+  const canEditHistoryCostWholesale = currentUserRole === 'PDG'
+    || (showInternalPrices && (currentUserHistoryPriceFlag === true || currentUserHistoryPriceFlag === 1));
+  const isHistoryCostWholesaleField = (field: string) => HISTORY_COST_WHOLESALE_FIELDS.has(field);
 
   const [createProduct] = useCreateProductMutation();
   const [enrichProductDraft, { isLoading: isEnrichingDraft }] = useEnrichProductDraftMutation();
@@ -268,7 +276,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   };
 
   const handleSnapshotFieldChange = (snap: any, field: string, rawValue: string) => {
-    if (!canEditCoutRevient && (field === 'cout_revient' || field === 'cout_revient_pourcentage')) return;
+    if (!canEditHistoryCostWholesale && isHistoryCostWholesaleField(field)) return;
     const normalizedRaw = String(rawValue ?? '').trim();
     if (normalizedRaw !== '' && !(field === 'quantite' ? isSignedDecimalLike(normalizedRaw) : isDecimalLike(normalizedRaw))) return;
     const val = parseFloat(String(rawValue).replace(',', '.')) || 0;
@@ -291,7 +299,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
         ).replace(',', '.')) || 0;
         updates.prix_vente_pourcentage = String(parseFloat(((fixedSellingPrice / newPa - 1) * 100).toFixed(2)));
 
-        (canEditCoutRevient ? ['cout_revient', 'prix_gros'] : ['prix_gros']).forEach((priceKey) => {
+        (canEditHistoryCostWholesale ? ['cout_revient', 'prix_gros'] : []).forEach((priceKey) => {
           const pctKey = priceKey + '_pourcentage';
           const curPct = parseFloat(String(
             snapshotEdits[snap.id]?.[pctKey] !== undefined ? snapshotEdits[snap.id][pctKey] : snap[pctKey]
@@ -2462,14 +2470,14 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                       inputMode="decimal"
                                       value={getSnapshotEditValue(s, key)}
                                       readOnly={key === 'prix_vente_3'}
-                                      disabled={key === 'prix_vente_3' || (!canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage'))}
+                                      disabled={key === 'prix_vente_3' || (!canEditHistoryCostWholesale && isHistoryCostWholesaleField(key))}
                                       onChange={(e) => { if (key !== 'prix_vente_3') handleSnapshotFieldChange(s, key, e.target.value); }}
                                       onBlur={() => {
                                         if (key !== 'quantite') return;
                                         setSnapshotEditField(s.id, key, String(Math.max(0, toNum(getSnapshotEditValue(s, key)))));
                                       }}
                                       className={`w-full px-3 py-2 text-sm font-medium border-2 rounded-lg focus:ring-2 focus:ring-blue-400 focus:border-blue-400 transition-colors ${
-                                        !canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage')
+                                        !canEditHistoryCostWholesale && isHistoryCostWholesaleField(key)
                                           ? 'border-gray-200 bg-gray-100 text-gray-500 cursor-not-allowed'
                                           :
                                         snapshotEdits[s.id]?.[key] !== undefined ? 'border-orange-400 bg-orange-50' : 'border-gray-200 bg-white'
@@ -3197,15 +3205,15 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                                   type="text"
                                                   inputMode="decimal"
                                                   value={getSnapshotEditValue(s, key)}
-                                                  readOnly={key === 'prix_vente_3'}
-                                                  disabled={key === 'prix_vente_3' || (!canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage'))}
+                                      readOnly={key === 'prix_vente_3'}
+                                                  disabled={key === 'prix_vente_3' || (!canEditHistoryCostWholesale && isHistoryCostWholesaleField(key))}
                                                   onChange={(e) => { if (key !== 'prix_vente_3') handleSnapshotFieldChange(s, key, e.target.value); }}
                                                   onBlur={() => {
                                                     if (key !== 'quantite') return;
                                                     setSnapshotEditField(s.id, key, String(Math.max(0, toNum(getSnapshotEditValue(s, key)))));
                                                   }}
                                                   className={`w-full px-3 py-2 text-sm font-medium border-2 rounded-lg focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition-colors ${
-                                                    !canEditCoutRevient && (key === 'cout_revient' || key === 'cout_revient_pourcentage')
+                                                    !canEditHistoryCostWholesale && isHistoryCostWholesaleField(key)
                                                       ? 'border-gray-200 bg-gray-100 text-gray-500 cursor-not-allowed'
                                                       :
                                                     snapshotEdits[s.id]?.[key] !== undefined ? 'border-orange-400 bg-orange-50' : 'border-gray-200 bg-white'

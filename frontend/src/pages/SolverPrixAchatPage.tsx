@@ -24,6 +24,13 @@ const formatDate = (value: string | null) => {
 
 const keyForItem = (item: PriceSolverItem) => String(item.commande_item_id);
 
+const unitFactorOf = (item: PriceSolverItem) => {
+  const factor = toNumber(item.unit_factor);
+  return factor > 0 ? factor : 1;
+};
+const hasCustomUnit = (item: PriceSolverItem) => Math.abs(unitFactorOf(item) - 1) > 1e-9;
+const formatQty = (value: unknown) => toNumber(value).toLocaleString('fr-FR', { maximumFractionDigits: 3 });
+
 const SolverPrixAchatPage: React.FC = () => {
   const [thresholdInput, setThresholdInput] = useState('50');
   const [search, setSearch] = useState('');
@@ -261,14 +268,17 @@ const SolverPrixAchatPage: React.FC = () => {
     }
   };
 
-  const renderItemRow = (item: PriceSolverItem) => {
+  const renderItemRow = (item: PriceSolverItem, baseUnit: string) => {
     const key = keyForItem(item);
+    const customUnit = hasCustomUnit(item);
+    const unitLabel = item.unit_name || baseUnit;
+    const draftBonUnitPrice = toNumber(draftPrices[key]) * unitFactorOf(item);
     const hasSnapshot = Boolean(item.product_snapshot_id);
     const selected = selectedIds.has(key);
     const bonNumero = item.bon_numero || `CMD${String(item.bon_commande_id).padStart(4, '0')}`;
     const snapshotDiff =
       item.prix_achat_snapshot != null
-        ? Math.abs(toNumber(item.prix_achat_snapshot) - toNumber(item.prix_achat_bon))
+        ? Math.abs(toNumber(item.prix_achat_snapshot) - toNumber(item.prix_achat_bon_base))
         : 0;
 
     return (
@@ -298,8 +308,12 @@ const SolverPrixAchatPage: React.FC = () => {
             }}
             disabled={isSaving}
             inputMode="decimal"
-            title="Changer stock du bon uniquement"
+            title={`Quantité du bon, en ${unitLabel}`}
           />
+          <div className="mt-0.5 text-right text-[11px] text-gray-500">
+            {unitLabel}
+            {customUnit ? ` · = ${formatQty(toNumber(draftBonStocks[key]) * unitFactorOf(item))} ${baseUnit}` : ''}
+          </div>
         </td>
         <td className="px-4 py-2">
           <input
@@ -317,10 +331,18 @@ const SolverPrixAchatPage: React.FC = () => {
             disabled={isSaving || !hasSnapshot}
             inputMode="decimal"
             placeholder={hasSnapshot ? '0.000' : '-'}
-            title={hasSnapshot ? 'Changer stock actuel du snapshot' : 'Pas de snapshot lie'}
+            title={hasSnapshot ? `Stock actuel du snapshot, en ${baseUnit}` : 'Pas de snapshot lie'}
           />
+          <div className="mt-0.5 text-right text-[11px] text-gray-500">{hasSnapshot ? baseUnit : ''}</div>
         </td>
-        <td className="px-4 py-2 text-sm text-right text-gray-700">{formatMoney(item.prix_achat_bon)}</td>
+        <td className="px-4 py-2 text-sm text-right text-gray-700">
+          <div>{formatMoney(item.prix_achat_bon_base)} <span className="text-xs text-gray-500">/ {baseUnit}</span></div>
+          {customUnit && (
+            <div className="text-[11px] text-gray-500" title="Prix saisi sur le bon">
+              {formatMoney(item.prix_achat_bon)} / {unitLabel} (×{formatQty(unitFactorOf(item))})
+            </div>
+          )}
+        </td>
         <td className="px-4 py-2 text-sm text-right text-gray-700">
           {item.prix_achat_snapshot == null ? '-' : formatMoney(item.prix_achat_snapshot)}
         </td>
@@ -354,6 +376,7 @@ const SolverPrixAchatPage: React.FC = () => {
               }}
               disabled={isSaving}
               inputMode="decimal"
+              title={`Prix d'achat par ${baseUnit} (comme en page Stock)`}
             />
             <button
               className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-gray-200 text-gray-600 hover:bg-gray-100 disabled:opacity-50"
@@ -364,6 +387,10 @@ const SolverPrixAchatPage: React.FC = () => {
             >
               <Save size={16} />
             </button>
+          </div>
+          <div className="mt-0.5 text-right text-[11px] text-gray-500">
+            / {baseUnit}
+            {customUnit ? ` · bon : ${formatMoney(draftBonUnitPrice)} / ${unitLabel}` : ''}
           </div>
         </td>
         <td className="px-4 py-2 text-sm text-right">
@@ -386,7 +413,7 @@ const SolverPrixAchatPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Solver prix achat</h1>
           <p className="mt-1 text-sm text-gray-500">
-            Verification des ecarts entre prix d'achat des bons commande et snapshots.
+            Verification des ecarts entre prix d'achat des bons commande et snapshots. Les prix sont ramenes a l'unite de base du produit (comme en page Stock) ; la ligne du bon garde son unite.
           </p>
         </div>
 
@@ -451,7 +478,7 @@ const SolverPrixAchatPage: React.FC = () => {
                 <th className="px-4 py-3 text-left text-xs font-semibold uppercase text-gray-500">Date</th>
                 <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-gray-500">Stock bon</th>
                 <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-gray-500">Stock snapshot</th>
-                <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-gray-500">Prix bon</th>
+                <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-gray-500">Prix bon (base)</th>
                 <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-gray-500">Prix snapshot</th>
                 <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-gray-500">Cout snapshot</th>
                 <th className="px-4 py-3 text-right text-xs font-semibold uppercase text-gray-500">Changer prix</th>
@@ -485,6 +512,9 @@ const SolverPrixAchatPage: React.FC = () => {
                             </div>
                           </div>
                           <div className="flex flex-wrap gap-2 text-xs">
+                            <span className="rounded bg-blue-50 px-2 py-1 font-semibold text-blue-700" title="Prix d'achat affiché en page Stock (dernier snapshot)">
+                              Stock {group.prix_achat_stock == null ? formatMoney(group.prix_achat_catalogue) : formatMoney(group.prix_achat_stock)} / {group.base_unit || 'u'}
+                            </span>
                             <span className="rounded bg-white px-2 py-1 text-gray-700">Min {formatMoney(group.min_prix_achat)}</span>
                             <span className="rounded bg-white px-2 py-1 text-gray-700">Max {formatMoney(group.max_prix_achat)}</span>
                             <span className="rounded bg-red-50 px-2 py-1 font-semibold text-red-700">
@@ -494,7 +524,7 @@ const SolverPrixAchatPage: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                    {group.items.map(renderItemRow)}
+                    {group.items.map((item) => renderItemRow(item, group.base_unit || 'u'))}
                   </React.Fragment>
                 ))
               )}

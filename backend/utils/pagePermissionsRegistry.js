@@ -8,6 +8,7 @@ import { ensureStatsDetailsPermissionSchema } from './statsDetailsPermissions.js
 import { ensureSalePriceCorrectionPermissionSchema } from './salePriceCorrectionPermissions.js';
 import { ensureInternalPricePermissionSchema } from './internalPricePermissions.js';
 import { ensureArchivedProductPermissionSchema } from './archivedProductPermissions.js';
+import { PURCHASE_HISTORY_PRICE_COLUMN, ensurePurchaseHistoryPricePermissionSchema } from './purchaseHistoryPricePermissions.js';
 import { COMPTANT_PAYMENT_VERIFICATION_COLUMN, ensureComptantPaymentVerificationPermissionSchema } from './comptantPaymentVerificationPermissions.js';
 import { EMPLOYEE_PAGE_COLUMNS, ensureEmployeePagePermissionSchema, normalizeEmployeePagePermissions } from './employeePagePermissions.js';
 import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema } from './chargePermissions.js';
@@ -75,6 +76,19 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
       column: 'acces_prix_internes',
       label: 'Voir les prix internes',
       description: 'Prix d’achat, coût de revient et calculs dérivés dans toute l’application.',
+    }],
+  },
+  {
+    key: 'purchase_history_prices',
+    label: 'Stock · historique d’achat',
+    page: 'Stock · popup produit',
+    href: '/stock',
+    description: 'Modification du coût de revient et du prix gros dans l’historique d’achat (snapshots) du popup produit. Nécessite aussi « Voir les prix internes ».',
+    permissions: [{
+      key: 'edit_cost_wholesale',
+      column: PURCHASE_HISTORY_PRICE_COLUMN,
+      label: 'Modifier coût de revient et prix gros',
+      description: 'Changer le coût de revient, le prix gros et leurs pourcentages dans l’historique d’achat.',
     }],
   },
   {
@@ -371,6 +385,7 @@ export async function ensurePagePermissionSchema(db = pool) {
   await ensureChargePermissionSchema(db);
   await ensureInternalPricePermissionSchema(db);
   await ensureArchivedProductPermissionSchema(db);
+  await ensurePurchaseHistoryPricePermissionSchema(db);
   await ensureComptantPaymentVerificationPermissionSchema(db);
   await ensureFondCaissePermissionSchema(db);
   await ensureStatsDetailsPermissionSchema(db);
