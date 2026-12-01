@@ -380,8 +380,9 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
 /* ---------------------------- Validation du bon ---------------------------- */
 const bonValidationSchema = Yup.object({
-  mode_paiement: Yup.string().when('type', {
-    is: 'Comptant',
+  mode_paiement: Yup.string().when(['type', 'payer_partiellement', 'montant_paye_saisi'], {
+    is: (type: string, nonPaye: boolean, montant: unknown) => type === 'Comptant'
+      && (!nonPaye || (parseFloat(String(montant ?? '').replace(/\s+/g, '').replace(',', '.')) || 0) > 0),
     then: schema => schema.oneOf(['Espèces', 'Virement', 'TPE'], 'Mode de paiement invalide').required('Veuillez choisir un mode de paiement'),
   }),
   date_bon: Yup.string().required('Date du bon requise'),
@@ -5389,6 +5390,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
               {/* Partial Payment Option for Comptant - Moved outside client block for visibility */}
               {values.type === 'Comptant' && (
                 <div className="bg-blue-50/50 p-3 rounded-lg border border-blue-100 mb-4">
+                  {(!values.payer_partiellement || (parseFloat(normalizeDecimal(String(values.montant_paye_saisi ?? ''))) || 0) > 0) && (
                   <div className="mb-3 max-w-xs">
                     <label htmlFor="comptant_mode_paiement" className="block text-sm font-medium text-gray-700 mb-1">
                       Mode de paiement
@@ -5410,6 +5412,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                       <div className="mt-1 text-xs text-gray-600">Ce paiement n’est pas inclus dans le fond de caisse.</div>
                     )}
                   </div>
+                  )}
                   <div className="mb-3 max-w-xs">
                     <label htmlFor="montant_ignorer" className="block text-sm font-medium text-gray-700 mb-1">
                       Montant ignoré fond caisse (DH)

@@ -878,7 +878,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       return res.status(400).json({ message: 'Champs requis manquants', missing });
     }
 
-    const modePaiement = normalizeComptantModePaiement(mode_paiement);
+    const modePaiement = normalizeComptantModePaiement(mode_paiement, { required: !nonPayeRequested });
     let cId  = client_id ?? null;
     let effectiveClientNom = String(client_nom || '').trim() || null;
     const comptantRemiseTotal = computeComptantRemiseTotal(items);
@@ -1239,8 +1239,8 @@ router.put('/:id', async (req, res) => {
     const lieu = lieu_chargement ?? null;
     const st   = statut ?? null;
     const montantIgnorer = Number.isFinite(Number(montant_ignorer)) ? Number(montant_ignorer) : 0;
-    const modePaiement = normalizeComptantModePaiement(mode_paiement ?? oldBon.mode_paiement);
     const nonPayeRequested = parseBooleanFlag(req.body?.non_paye);
+    const modePaiement = normalizeComptantModePaiement(mode_paiement ?? oldBon.mode_paiement, { required: !nonPayeRequested });
 
     // Validation minimale (détaillée)
     const missingPut = [];
