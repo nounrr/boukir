@@ -93,8 +93,8 @@ export async function resolveMapsLink(text, fetchImpl = globalThis.fetch) {
 let schemaReady = new WeakMap();
 export function ensureTrackingSchema(db) {
   if (!schemaReady.has(db)) {
-    const p = db
-      .query(
+    const p = (async () => {
+      await db.query(
         `CREATE TABLE IF NOT EXISTS delivery_bon_locations (
           bon_type VARCHAR(50) NOT NULL,
           bon_id INT NOT NULL,
@@ -104,7 +104,16 @@ export function ensureTrackingSchema(db) {
           updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           PRIMARY KEY (bon_type, bon_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
-      )
+      );
+      // How each bon reaches its customer: our own truck, or a carrier (out of town…).
+      const [cols] = await db.query(
+        `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_queue' AND COLUMN_NAME IN ('delivery_mode', 'carrier')`,
+      );
+      const has = new Set(cols.map((c) => c.COLUMN_NAME));
+      if (!has.has('delivery_mode')) await db.query("ALTER TABLE delivery_queue ADD COLUMN delivery_mode VARCHAR(20) NOT NULL DEFAULT 'own'");
+      if (!has.has('carrier')) await db.query('ALTER TABLE delivery_queue ADD COLUMN carrier VARCHAR(100) NULL');
+    })()
       .catch((error) => {
         schemaReady.delete(db);
         throw error;
@@ -113,6 +122,18 @@ export function ensureTrackingSchema(db) {
   }
   return schemaReady.get(db);
 }
+/** Delivery modes: "own" (our truck, followed live by the customer) or "shipping" (a carrier: out of town…). */
+export const DELIVERY_MODES = Object.freeze(['own', 'shipping']);
+
+/** { delivery_mode, carrier } from a request; the carrier's name only goes with shipping. */
+export function parseDeliveryMode(input) {
+  const mode = input?.delivery_mode == null || input.delivery_mode === '' ? 'own' : String(input.delivery_mode);
+  if (!DELIVERY_MODES.includes(mode)) throw err('Mode de livraison invalide.');
+  const carrier = mode === 'shipping' ? String(input?.carrier ?? '').trim().replace(/\s+/g, ' ') : '';
+  if (carrier.length > 100) throw err('Nom du transporteur trop long (100 caractères maximum).');
+  return { delivery_mode: mode, carrier: carrier || null };
+}
+
 /** Tests use fresh fake databases. */
 export function resetTrackingSchemaCache() {
   schemaReady = new WeakMap();
@@ -216,8 +237,9 @@ const positionOf = (p) =>
 export async function publicTracking(db, token, { catalog, secret } = {}) {
   const itemId = itemIdFromToken(token, secret);
   if (!itemId) throw err('Lien de suivi invalide.', 404);
+  await ensureTrackingSchema(db);
   const [[item]] = await db.query(
-    `SELECT i.id, i.outcome, q.bon_type, q.bon_id, q.numero, r.id AS run_id, r.status, r.vehicule_id, r.vehicule_nom,
+    `SELECT i.id, i.outcome, q.bon_type, q.bon_id, q.numero, q.delivery_mode, q.carrier, r.id AS run_id, r.status, r.vehicule_id, r.vehicule_nom,
             r.chauffeur_nom, r.started_at, TIMESTAMPDIFF(MINUTE, r.started_at, NOW()) AS started_minutes
        FROM delivery_run_items i
        JOIN delivery_queue q ON q.id = i.queue_id
@@ -227,6 +249,8 @@ export async function publicTracking(db, token, { catalog, secret } = {}) {
   );
   if (!item) throw err('Lien de suivi invalide.', 404);
   if (item.status !== 'in_progress' || item.outcome) return { state: 'ended', numero: item.numero, delivered: item.outcome === 'delivered' };
+  // Sent by a carrier: our truck's position says nothing about this parcel.
+  if (item.delivery_mode === 'shipping') return { state: 'shipping', numero: item.numero, carrier: item.carrier ?? null };
   const locations = await bonLocations(db, catalog, [{ bon_type: item.bon_type, bon_id: item.bon_id }]);
   const loc = locations[`${item.bon_type}:${item.bon_id}`];
   const destination = loc?.lat != null ? { lat: loc.lat, lng: loc.lng } : null;
@@ -255,10 +279,11 @@ export async function publicTracking(db, token, { catalog, secret } = {}) {
  * each bon's delivery point with the remaining distance / time, and each bon's customer tracking link.
  */
 export async function runTracking(db, catalog, runId, { secret } = {}) {
+  await ensureTrackingSchema(db);
   const [[run]] = await db.query('SELECT * FROM delivery_runs WHERE id = ?', [runId]);
   if (!run) throw err('Livraison introuvable.', 404);
   const [items] = await db.query(
-    `SELECT i.id, i.queue_id, i.outcome, q.bon_type, q.bon_id, q.numero, q.contact_nom
+    `SELECT i.id, i.queue_id, i.outcome, q.bon_type, q.bon_id, q.numero, q.contact_nom, q.delivery_mode, q.carrier
        FROM delivery_run_items i JOIN delivery_queue q ON q.id = i.queue_id WHERE i.run_id = ? ORDER BY i.id`,
     [runId],
   );
@@ -293,10 +318,13 @@ export async function runTracking(db, catalog, runId, { secret } = {}) {
         numero: i.numero,
         contact_nom: i.contact_nom,
         outcome: i.outcome,
+        delivery_mode: i.delivery_mode ?? 'own',
+        carrier: i.carrier ?? null,
         destination,
         address: loc.address,
-        arrival: open && !i.outcome && position ? arrivalEstimate(position, destination) : null,
-        tracking_token: open && !i.outcome ? trackingToken(i.id, secret) : null,
+        arrival: open && !i.outcome && i.delivery_mode !== 'shipping' && position ? arrivalEstimate(position, destination) : null,
+        // Only bons delivered by our own truck get a live tracking link.
+        tracking_token: open && !i.outcome && i.delivery_mode !== 'shipping' ? trackingToken(i.id, secret) : null,
       };
     }),
   };

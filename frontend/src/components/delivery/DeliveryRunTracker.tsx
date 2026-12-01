@@ -3,8 +3,9 @@ import { Copy, MapPin, Pencil, Route, Truck } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import GpsMap, { type GpsMapPoint } from '../GpsMap';
 import { BonLocationDialog } from './DeliveryBonLocations';
+import { DeliveryModeBadge, DeliveryModeFields } from './DeliveryMode';
 import { showSuccess } from '../../utils/notifications';
-import { useDeliveryRunTrackingQuery, type DeliveryRunTracking } from '../../store/api/deliveryRunsApi';
+import { useDeliveryRunTrackingQuery, useSetDeliveryModeMutation, type DeliveryRunTracking } from '../../store/api/deliveryRunsApi';
 
 const time = (s: string | null | undefined) => (s ? new Date(s).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—');
 const minutesAgo = (s: string) => Math.max(0, Math.round((Date.now() - new Date(s).getTime()) / 60000));
@@ -30,6 +31,7 @@ const trackingUrl = (token: string) => `${ECOM_URL}/fr/suivi-livraison/${token}`
 export default function DeliveryRunTracker({ runId, inProgress, onClose }: { runId: number; inProgress: boolean; onClose: () => void }) {
   const query = useDeliveryRunTrackingQuery(runId, { pollingInterval: inProgress ? 15000 : 0, refetchOnFocus: true });
   const [editing, setEditing] = useState<DeliveryRunTracking['items'][number] | null>(null);
+  const [setMode, modeState] = useSetDeliveryModeMutation();
   const data = query.data;
   const points: GpsMapPoint[] = [];
   if (data) {
@@ -93,13 +95,26 @@ export default function DeliveryRunTracker({ runId, inProgress, onClose }: { run
                     <div className="min-w-0 flex-1">
                       <strong>{i.numero}</strong> <span className="text-xs text-slate-500">{i.bon_type}</span>
                       <span className="block truncate text-xs text-slate-600">{i.contact_nom || 'Sans contact'}</span>
+                      <span className="my-1 block">
+                        {inProgress && !i.outcome ? (
+                          <DeliveryModeFields
+                            value={{ delivery_mode: i.delivery_mode, carrier: i.carrier }}
+                            label={i.numero}
+                            disabled={modeState.isLoading}
+                            saveCarrierOnBlur
+                            onChange={(v) => void setMode({ queue_id: i.queue_id, ...v })}
+                          />
+                        ) : (
+                          <DeliveryModeBadge mode={i.delivery_mode} carrier={i.carrier} />
+                        )}
+                      </span>
                       {i.outcome ? (
                         <span className={'text-xs font-semibold ' + (i.outcome === 'delivered' ? 'text-teal-700' : 'text-rose-700')}>{i.outcome === 'delivered' ? 'Livré' : 'Non livré'}</span>
                       ) : i.arrival ? (
                         <span className="text-xs font-semibold text-blue-700">
                           {i.arrival.nearby ? 'Sur place' : `${i.arrival.distance_km} km · ~${i.arrival.eta_minutes} min`}
                         </span>
-                      ) : !i.destination ? (
+                      ) : !i.destination && i.delivery_mode !== 'shipping' ? (
                         <span className="text-xs text-amber-700">Pas de point de livraison</span>
                       ) : null}
                     </div>

@@ -194,6 +194,23 @@ test('MySQL delivery workflow, permissions, race protection and statistics', { s
         assert.equal((await (await fetch(url)).json()).state, 'ended');
       } finally { pub.closeAllConnections(); await new Promise(resolve => pub.close(resolve)); }
     });
+    await t.test('a bon sent by a carrier keeps its mode and gets no customer link', async () => {
+      await db.query("INSERT INTO vehicules VALUES (4, 'Camion D', NULL)");
+      await db.query("INSERT INTO bons_sortie (id, numero, client_id, statut) VALUES (6, NULL, 1, 'Validé'), (7, NULL, 1, 'Validé')");
+      assert.equal((await request('/runs', 'POST', { bons: [{ ...bon(6), delivery_mode: 'drone' }], chauffeur_id: null, vehicule_id: 4, notes: '' }, 2)).status, 400);
+      const departure = await request('/runs', 'POST', { bons: [{ ...bon(6), delivery_mode: 'shipping', carrier: 'CTM' }, bon(7)], chauffeur_id: null, vehicule_id: 4, notes: '' }, 2);
+      assert.equal(departure.status, 201, JSON.stringify(departure.body));
+      const [rows] = await db.query("SELECT bon_id, delivery_mode, carrier FROM delivery_queue WHERE bon_type = 'Sortie' AND bon_id IN (6, 7) ORDER BY bon_id");
+      assert.deepEqual(rows.map(r => [r.bon_id, r.delivery_mode, r.carrier]), [[6, 'shipping', 'CTM'], [7, 'own', null]]);
+      const track = (await request(`/runs/${departure.body.id}/track`, 'GET', undefined, 2)).body;
+      assert.deepEqual(track.items.map(i => [i.bon_id, i.delivery_mode, Boolean(i.tracking_token)]), [[6, 'shipping', false], [7, 'own', true]]);
+      const runs = (await request('/runs', 'GET', undefined, 2)).body.items.find(r => r.id === departure.body.id);
+      assert.equal(runs.items.find(i => i.bon_id === 6).carrier, 'CTM');
+      // The mode can be changed while the bon is on its way.
+      const queueId = track.items[0].queue_id;
+      assert.equal((await request(`/queue/${queueId}/mode`, 'PUT', { delivery_mode: 'own' }, 2)).status, 200);
+      assert.ok((await request(`/runs/${departure.body.id}/track`, 'GET', undefined, 2)).body.items[0].tracking_token);
+    });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     if (db) await db.end();

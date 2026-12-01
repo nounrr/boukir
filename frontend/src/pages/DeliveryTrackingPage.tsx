@@ -5,6 +5,7 @@ import GpsMap, { type GpsMapPoint } from '../components/GpsMap';
 
 type Tracking =
   | { state: 'ended'; numero: string; delivered: boolean }
+  | { state: 'shipping'; numero: string; carrier: string | null }
   | {
       state: 'on_the_way';
       numero: string;
@@ -76,6 +77,13 @@ export default function DeliveryTrackingPage() {
 
         {error && !data && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
         {!data && !error && <p className="text-sm text-slate-500">Chargement…</p>}
+
+        {data?.state === 'shipping' && (
+          <section className="rounded-xl border border-slate-200 bg-white p-5 text-center">
+            <p className="font-semibold">Commande expédiée{data.carrier ? ` par ${data.carrier}` : ' par transporteur'}.</p>
+            <p className="mt-1 text-sm text-slate-600">Le suivi en direct n’est disponible que pour les livraisons Boukir.</p>
+          </section>
+        )}
 
         {data?.state === 'ended' && (
           <section className="rounded-xl border border-slate-200 bg-white p-5 text-center">

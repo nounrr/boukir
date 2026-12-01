@@ -12,6 +12,7 @@ import {
   bonLocations,
   trackingToken,
   resetTrackingSchemaCache,
+  parseDeliveryMode,
 } from './deliveryTracking.js';
 import { arrivalEstimate } from './orderTracking.js';
 import { createPublicDeliveryTrackingRouter } from '../routes/deliveryTrackingPublic.js';
@@ -79,12 +80,13 @@ function fakeDb(state) {
     async query(sql, params = []) {
       calls.push({ sql, params });
       if (/CREATE TABLE/.test(sql)) return [[]];
+      if (/TABLE_NAME = 'delivery_queue'/.test(sql)) return [[{ COLUMN_NAME: 'delivery_mode' }, { COLUMN_NAME: 'carrier' }]];
       if (/FROM delivery_run_items i\s+JOIN delivery_queue q ON q.id = i.queue_id\s+JOIN delivery_runs r/.test(sql)) {
         const item = state.items.find((i) => i.id === params[0]);
         if (!item) return [[]];
         const run = state.runs.find((r) => r.id === item.run_id);
         const q = state.queue.find((x) => x.id === item.queue_id);
-        return [[{ id: item.id, outcome: item.outcome, bon_type: q.bon_type, bon_id: q.bon_id, numero: q.numero, run_id: run.id, status: run.status, vehicule_id: run.vehicule_id, vehicule_nom: run.vehicule_nom, chauffeur_nom: run.chauffeur_nom, started_at: run.started_at }]];
+        return [[{ id: item.id, outcome: item.outcome, bon_type: q.bon_type, bon_id: q.bon_id, numero: q.numero, delivery_mode: q.delivery_mode ?? 'own', carrier: q.carrier ?? null, run_id: run.id, status: run.status, vehicule_id: run.vehicule_id, vehicule_nom: run.vehicule_nom, chauffeur_nom: run.chauffeur_nom, started_at: run.started_at }]];
       }
       if (/FROM delivery_bon_locations/.test(sql)) return [state.locations.filter((l) => params.some((_, k) => k % 2 === 0 && params[k] === l.bon_type && params[k + 1] === l.bon_id))];
       if (/FROM ecommerce_orders WHERE id IN/.test(sql)) return [state.orders.filter((o) => params[0].includes(o.id))];
@@ -211,7 +213,7 @@ test('public tracking route answers without login and refuses bad tokens', async
   // deliveryCatalog reads information_schema: give it the two tables.
   const original = db.query.bind(db);
   db.query = async (sql, params) => {
-    if (/information_schema\.COLUMNS/.test(sql)) {
+    if (/information_schema\.COLUMNS/.test(sql) && !/delivery_queue/.test(sql)) {
       return [[...['id', 'livre'].map((c) => ({ TABLE_NAME: 'bons_sortie', COLUMN_NAME: c })), ...['id', 'shipping_lat', 'shipping_lng'].map((c) => ({ TABLE_NAME: 'ecommerce_orders', COLUMN_NAME: c }))]];
     }
     return original(sql, params);
@@ -237,7 +239,7 @@ test('the location route refuses text without coordinates and saves a pasted lin
   const db = fakeDb(state);
   const original = db.query.bind(db);
   db.query = async (sql, params) => {
-    if (/information_schema\.COLUMNS/.test(sql)) return [[{ TABLE_NAME: 'bons_sortie', COLUMN_NAME: 'id' }, { TABLE_NAME: 'bons_sortie', COLUMN_NAME: 'adresse_livraison' }]];
+    if (/information_schema\.COLUMNS/.test(sql) && !/delivery_queue/.test(sql)) return [[{ TABLE_NAME: 'bons_sortie', COLUMN_NAME: 'id' }, { TABLE_NAME: 'bons_sortie', COLUMN_NAME: 'adresse_livraison' }]];
     if (/delivery_access|FROM employees WHERE id = \?/.test(sql)) return [[{ id: 1, role: 'PDG', employee_id: 1 }]];
     if (/^\s*(CREATE TABLE|SELECT COUNT\(\*\) AS strict)/.test(sql)) return [[{ strict: 0 }]];
     return original(sql, params);
@@ -257,4 +259,26 @@ test('the location route refuses text without coordinates and saves a pasted lin
   } finally {
     server.close();
   }
+});
+
+test('a bon is delivered by our truck unless a carrier is chosen', () => {
+  assert.deepEqual(parseDeliveryMode({}), { delivery_mode: 'own', carrier: null });
+  assert.deepEqual(parseDeliveryMode({ delivery_mode: 'own', carrier: 'CTM' }), { delivery_mode: 'own', carrier: null });
+  assert.deepEqual(parseDeliveryMode({ delivery_mode: 'shipping', carrier: '  CTM   Messagerie ' }), { delivery_mode: 'shipping', carrier: 'CTM Messagerie' });
+  assert.deepEqual(parseDeliveryMode({ delivery_mode: 'shipping' }), { delivery_mode: 'shipping', carrier: null });
+  assert.throws(() => parseDeliveryMode({ delivery_mode: 'drone' }), /Mode de livraison invalide/);
+  assert.throws(() => parseDeliveryMode({ delivery_mode: 'shipping', carrier: 'x'.repeat(101) }), /trop long/);
+});
+
+test('a shipped bon shows no truck to its customer and gets no tracking link', async () => {
+  const state = scenario();
+  state.queue[0].delivery_mode = 'shipping';
+  state.queue[0].carrier = 'CTM';
+  const db = fakeDb(state);
+  assert.deepEqual(await publicTracking(db, trackingToken(100, SECRET), { catalog, secret: SECRET }), { state: 'shipping', numero: 'SOR05', carrier: 'CTM' });
+  const t = await runTracking(db, catalog, 1, { secret: SECRET });
+  assert.equal(t.items[0].delivery_mode, 'shipping');
+  assert.equal(t.items[0].carrier, 'CTM');
+  assert.equal(t.items[0].tracking_token, null);
+  assert.equal(t.items[0].arrival, null);
 });

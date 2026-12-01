@@ -4,7 +4,17 @@ import pool from '../db/pool.js';
 import { verifyCurrentUserWithSchedule } from '../middleware/auth.js';
 import { notifyDeparture } from '../utils/deliveryAlerts.js';
 import { deliveryCatalog, deliveryError, ensureDeliverySchema, lockDeliveryBon, parseDeliveryBons, parseDeliveryResults, positiveId } from '../utils/deliveryRuns.js';
-import { bonLocations, parseCoordinates, resolveMapsLink, runTracking, saveBonLocation } from '../utils/deliveryTracking.js';
+import { bonLocations, ensureTrackingSchema, parseCoordinates, parseDeliveryMode, resolveMapsLink, runTracking, saveBonLocation } from '../utils/deliveryTracking.js';
+
+/** The delivery mode chosen for each bon of a request ("Sortie:12" → { delivery_mode, carrier }), when one is given. */
+function requestedModes(bons) {
+  const modes = new Map();
+  for (const bon of Array.isArray(bons) ? bons : []) {
+    if (bon?.delivery_mode === undefined) continue;
+    modes.set(`${bon.bon_type}:${Number(bon.bon_id)}`, parseDeliveryMode(bon));
+  }
+  return modes;
+}
 
 export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUserWithSchedule, { resolveLink = resolveMapsLink, trackingSecret } = {}) {
   const router = Router();
@@ -29,6 +39,7 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
   router.use(async (req, res, next) => {
     try {
       await ensureDeliverySchema(db);
+      await ensureTrackingSchema(db);
       if (!req.user?.role || req.user?.type_compte != null) {
         req.deliveryAllowed = false;
         req.deliveryPDG = false;
@@ -94,14 +105,17 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
   }));
   router.post('/queue', route(async (req, res) => {
     const bons = parseDeliveryBons(req.body?.bons);
+    const modes = requestedModes(req.body?.bons);
     const catalog = await deliveryCatalog(db);
     await transaction(async connection => {
       for (const bon of bons) {
         const source = await lockDeliveryBon(connection, catalog, bon);
         await connection.query(`INSERT INTO delivery_queue (bon_type, bon_id, numero, contact_nom, queued_by)
           VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`, [bon.bon_type, bon.bon_id, source.numero, source.contact_nom, req.user.id]);
-        const [[queue]] = await connection.query('SELECT status FROM delivery_queue WHERE bon_type = ? AND bon_id = ? FOR UPDATE', [bon.bon_type, bon.bon_id]);
+        const [[queue]] = await connection.query('SELECT id, status FROM delivery_queue WHERE bon_type = ? AND bon_id = ? FOR UPDATE', [bon.bon_type, bon.bon_id]);
         if (queue.status !== 'waiting') throw deliveryError('Ce bon est déjà en livraison ou livré.', 409);
+        const mode = modes.get(`${bon.bon_type}:${bon.bon_id}`);
+        if (mode) await connection.query('UPDATE delivery_queue SET delivery_mode = ?, carrier = ? WHERE id = ?', [mode.delivery_mode, mode.carrier, queue.id]);
       }
     });
     res.status(201).json({ success: true });
@@ -111,6 +125,14 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
       AND NOT EXISTS (SELECT 1 FROM delivery_run_items i WHERE i.queue_id = q.id)`, [positiveId(req.params.id)]);
     if (!result.affectedRows) throw deliveryError('Seul un bon en attente sans historique peut être retiré.', 409);
     res.json({ success: true });
+  }));
+
+  // Changer le mode de livraison d'un bon pas encore livré : par nous (suivi GPS du client) ou par un transporteur.
+  router.put('/queue/:id/mode', route(async (req, res) => {
+    const mode = parseDeliveryMode(req.body);
+    const [result] = await db.query("UPDATE delivery_queue SET delivery_mode = ?, carrier = ? WHERE id = ? AND status IN ('waiting', 'in_progress')", [mode.delivery_mode, mode.carrier, positiveId(req.params.id)]);
+    if (!result.affectedRows) throw deliveryError('Bon introuvable ou déjà livré.', 404);
+    res.json(mode);
   }));
 
   // Point de livraison des bons (?bons=Sortie:12,Ecommerce:5) : coordonnées connues et adresse écrite.
@@ -139,6 +161,7 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
 
   router.post('/runs', route(async (req, res) => {
     const bons = parseDeliveryBons(req.body?.bons);
+    const modes = requestedModes(req.body?.bons);
     // Le chauffeur est facultatif : une tournée peut démarrer avec le seul véhicule.
     const rawDriver = req.body?.chauffeur_id;
     const driver = rawDriver === undefined || rawDriver === null || rawDriver === '' ? null : positiveId(rawDriver);
@@ -165,6 +188,8 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
           VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`, [bon.bon_type, bon.bon_id, source.numero, source.contact_nom, req.user.id]);
         const [[queue]] = await connection.query('SELECT id, status FROM delivery_queue WHERE bon_type = ? AND bon_id = ? FOR UPDATE', [bon.bon_type, bon.bon_id]);
         if (queue.status !== 'waiting') throw deliveryError(`${source.numero} est déjà affecté ou livré.`, 409);
+        const mode = modes.get(`${bon.bon_type}:${bon.bon_id}`);
+        if (mode) await connection.query('UPDATE delivery_queue SET delivery_mode = ?, carrier = ? WHERE id = ?', [mode.delivery_mode, mode.carrier, queue.id]);
         queueIds.push(queue.id);
       }
       const [run] = await connection.query(`INSERT INTO delivery_runs
@@ -223,7 +248,7 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
     const [[count]] = await db.query(`SELECT COUNT(*) AS total FROM delivery_runs r ${where}`, params);
     const [rows] = await db.query(`SELECT r.*, TIMESTAMPDIFF(MINUTE, r.started_at, COALESCE(r.ended_at, CURRENT_TIMESTAMP)) AS duration_minutes
       FROM delivery_runs r ${where} ORDER BY r.id DESC LIMIT 30 OFFSET ?`, [...params, (page - 1) * 30]);
-    const [items] = rows.length ? await db.query(`SELECT i.*, q.bon_type, q.bon_id, q.numero, q.contact_nom
+    const [items] = rows.length ? await db.query(`SELECT i.*, q.bon_type, q.bon_id, q.numero, q.contact_nom, q.delivery_mode, q.carrier
       FROM delivery_run_items i JOIN delivery_queue q ON q.id = i.queue_id WHERE i.run_id IN (?) ORDER BY i.id`, [rows.map(r => r.id)]) : [[]];
     // Tournées en cours : la dernière position du véhicule (boîtier GPS ou téléphone du chauffeur).
     const running = rows.filter(r => r.status === 'in_progress').map(r => r.vehicule_id);

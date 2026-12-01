@@ -46,7 +46,9 @@ import {
   type DeliveryBon,
   type DeliveryRun,
   type DeliveryFilters,
+  type DeliveryModeChoice,
 } from "../store/api/deliveryRunsApi";
+import { DeliveryModeBadge } from "../components/delivery/DeliveryMode";
 
 const input =
   "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500";
@@ -292,6 +294,8 @@ function NewDelivery({
   const [driver, setDriver] = useState("");
   const [vehicle, setVehicle] = useState("");
   const [notes, setNotes] = useState("");
+  // Mode de livraison choisi par bon (par défaut : livré par nous).
+  const [modes, setModes] = useState<Record<string, DeliveryModeChoice>>({});
   const [error, setError] = useState<unknown>(null);
   const [start, mutation] = useStartDeliveryMutation();
   useEffect(() => {
@@ -355,6 +359,8 @@ function NewDelivery({
                 bons: selected.map(({ bon_id, bon_type }) => ({
                   bon_id,
                   bon_type,
+                  delivery_mode: modes[`${bon_type}:${bon_id}`]?.delivery_mode ?? "own",
+                  carrier: modes[`${bon_type}:${bon_id}`]?.carrier ?? null,
                 })),
                 notes,
               }).unwrap();
@@ -423,7 +429,11 @@ function NewDelivery({
                 ))}
               </div>
             </div>
-            <DeliveryBonLocationList bons={selected} />
+            <DeliveryBonLocationList
+              bons={selected}
+              modes={modes}
+              onModeChange={(key, value) => setModes((m) => ({ ...m, [key]: value }))}
+            />
             {selected.length > 100 && (
               <p role="alert" className="text-sm text-rose-700">
                 Une livraison peut contenir 100 bons maximum. Retirez des bons
@@ -947,6 +957,9 @@ function Management({ pdg }: { pdg: boolean }) {
                       <span className="mt-1 block text-xs text-slate-500">
                         {b.bon_type}
                       </span>
+                      <span className="mt-1 block">
+                        <DeliveryModeBadge mode={b.delivery_mode} carrier={b.carrier} />
+                      </span>
                     </td>
                     <td>{b.contact_nom || "—"}</td>
                     <td className="whitespace-nowrap text-slate-500">
@@ -1160,6 +1173,7 @@ function Management({ pdg }: { pdg: boolean }) {
                                 <span className="text-[11px] text-slate-500">
                                   {b.bon_type}
                                 </span>
+                                <DeliveryModeBadge mode={b.delivery_mode} carrier={b.carrier} />
                                 {b.outcome && <Badge status={b.outcome} />}
                               </div>
                               {b.failure_reason && (

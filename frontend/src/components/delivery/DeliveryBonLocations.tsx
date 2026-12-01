@@ -3,7 +3,10 @@ import { MapPin, MapPinOff, Pencil, Plus } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import LocationPicker from '../LocationPicker';
 import { showSuccess } from '../../utils/notifications';
-import { useDeliveryLocationsQuery, useSetDeliveryLocationMutation, type DeliveryBon, type DeliveryPoint } from '../../store/api/deliveryRunsApi';
+import { useDeliveryLocationsQuery, useSetDeliveryLocationMutation, type DeliveryBon, type DeliveryModeChoice, type DeliveryPoint } from '../../store/api/deliveryRunsApi';
+import { DeliveryModeFields } from './DeliveryMode';
+
+const OWN: DeliveryModeChoice = { delivery_mode: 'own', carrier: null };
 
 const keyOf = (b: Pick<DeliveryBon, 'bon_type' | 'bon_id'>) => `${b.bon_type}:${b.bon_id}`;
 const errorText = (e: unknown) => {
@@ -80,17 +83,21 @@ export function BonLocationDialog({ bon, point, onClose }: { bon: DeliveryBon; p
   );
 }
 
-/** The selected bons with whether each has a delivery point, and a button to add or change it. */
-export function DeliveryBonLocationList({ bons }: { bons: DeliveryBon[] }) {
+/**
+ * The selected bons: how each is delivered (our truck or a carrier), whether it has a delivery point, and a button
+ * to add or change the point.
+ */
+export function DeliveryBonLocationList({ bons, modes = {}, onModeChange }: { bons: DeliveryBon[]; modes?: Record<string, DeliveryModeChoice>; onModeChange?: (key: string, value: DeliveryModeChoice) => void }) {
   const keys = bons.map(keyOf).sort().join(',');
   const query = useDeliveryLocationsQuery(keys, { skip: !keys });
   const [editing, setEditing] = useState<DeliveryBon | null>(null);
   if (!bons.length) return null;
-  const missing = bons.filter((b) => query.data && query.data[keyOf(b)]?.lat == null).length;
+  // A carrier does not need our delivery point: only our own deliveries count as missing one.
+  const missing = bons.filter((b) => query.data && (modes[keyOf(b)] ?? OWN).delivery_mode === 'own' && query.data[keyOf(b)]?.lat == null).length;
   return (
     <div className="space-y-2">
       <p className="text-xs font-semibold text-slate-700">
-        Points de livraison
+        Mode et point de livraison
         {query.data && (missing ? <span className="ml-2 font-normal text-amber-700">{missing} bon(s) sans position</span> : <span className="ml-2 font-normal text-teal-700">tous localisés</span>)}
       </p>
       {query.isError && <p className="text-xs text-rose-700">Positions indisponibles.</p>}
@@ -98,6 +105,7 @@ export function DeliveryBonLocationList({ bons }: { bons: DeliveryBon[] }) {
         {bons.map((b) => {
           const p = query.data?.[keyOf(b)];
           const has = p?.lat != null && p.lng != null;
+          const mode = modes[keyOf(b)] ?? OWN;
           return (
             <li key={keyOf(b)} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
               {has ? <MapPin size={15} className="text-teal-600" aria-hidden /> : <MapPinOff size={15} className="text-amber-600" aria-hidden />}
@@ -109,10 +117,11 @@ export function DeliveryBonLocationList({ bons }: { bons: DeliveryBon[] }) {
                       {coords({ lat: p.lat as number, lng: p.lng as number })}
                     </a>
                   ) : (
-                    <span className="text-amber-700">Pas de coordonnées{p?.address ? ` · ${p.address}` : ''}</span>
+                    <span className={mode.delivery_mode === 'own' ? 'text-amber-700' : 'text-slate-500'}>Pas de coordonnées{p?.address ? ` · ${p.address}` : ''}</span>
                   )}
                 </span>
               </span>
+              {onModeChange && <DeliveryModeFields value={mode} label={b.numero} onChange={(v) => onModeChange(keyOf(b), v)} />}
               <button
                 type="button"
                 className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
