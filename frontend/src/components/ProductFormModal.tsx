@@ -1,5 +1,6 @@
 import ProductDetailedStats from './stats/ProductDetailedStats';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
+import { resolveVariantPrices } from '../../../shared/variantPrices.js';
 import { isInternalPriceField } from '../utils/internalPrices';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -639,7 +640,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     kg: undefined as number | undefined,
     prix_achat: 0,
     cout_revient_pourcentage: 2,
-    prix_gros_pourcentage: 10,
+    prix_gros_pourcentage: 15,
     prix_vente_pourcentage: 25,
     prix_vente_2: 0,
     est_service: false,
@@ -825,6 +826,9 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
         ? variantsNormalized.map((v: any) => {
             const variantType = v.variant_type || 'Autre';
             const colorName = String(v.color_name ?? '').trim().slice(0, 100);
+            const variantPrices = resolveVariantPrices(v, {
+              prix_achat: prixAchatNum, cout_revient_pourcentage: crPctNum, prix_gros_pourcentage: pgPctNum,
+            }, { isService: values.est_service, existing: v.id ? v : null, canEditCost: canEditCoutRevient });
             return {
               id: v.id,
               variant_name: v.variant_name,
@@ -834,11 +838,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
               color_name: variantType === 'Couleur' && colorName ? colorName : null,
               variant_type: variantType,
               reference: v.reference,
-              prix_achat: toNonNegativeNum(v.prix_achat),
-              cout_revient: toNonNegativeNum(v.cout_revient),
-              cout_revient_pourcentage: toNonNegativeNum(v.cout_revient_pourcentage),
-              prix_gros: toNonNegativeNum(v.prix_gros),
-              prix_gros_pourcentage: toNonNegativeNum(v.prix_gros_pourcentage),
+              ...variantPrices,
               prix_vente_pourcentage: toNonNegativeNum(v.prix_vente_pourcentage),
               prix_vente: toNonNegativeNum(v.prix_vente),
               prix_vente_2: toNonNegativeNum(v.prix_vente_2 ?? 0),
@@ -3257,7 +3257,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                       if (variantPrixVenteLock.lock) return;
                                       if (e.target.checked) {
                                         formik.setFieldValue(`variants.${index}.prix_achat`, formik.values.prix_achat);
-                                        if (canEditCoutRevient) {
+                                        if (canEditCoutRevient || !variant.id) {
                                           formik.setFieldValue(`variants.${index}.cout_revient_pourcentage`, formik.values.cout_revient_pourcentage);
                                           formik.setFieldValue(`variants.${index}.cout_revient`, dynamicPrices.cout_revient);
                                         }
@@ -3293,7 +3293,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                   const crp = Number(variant.cout_revient_pourcentage || 0);
                                   const pgp = Number(variant.prix_gros_pourcentage || 0);
                                   const pvp = Number(variant.prix_vente_pourcentage || 0);
-                                  if (canEditCoutRevient) {
+                                  if (canEditCoutRevient || !variant.id) {
                                     formik.setFieldValue(`variants.${index}.cout_revient`, Number((pa * (1 + crp/100)).toFixed(2)));
                                   }
                                   formik.setFieldValue(`variants.${index}.prix_gros`, Number((pa * (1 + pgp/100)).toFixed(2)));
@@ -3655,14 +3655,14 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                         color_name: '',
                         variant_type: 'Couleur',
                         reference: '',
-                        prix_achat: 0,
-                        cout_revient: 0,
-                        cout_revient_pourcentage: 0,
-                        prix_gros: 0,
-                        prix_gros_pourcentage: 0,
-                        prix_vente_pourcentage: 0,
-                        prix_vente: 0,
-                        prix_vente_2: 0,
+                        ...resolveVariantPrices({}, {
+                          prix_achat: formik.values.prix_achat,
+                          cout_revient_pourcentage: formik.values.cout_revient_pourcentage,
+                          prix_gros_pourcentage: formik.values.prix_gros_pourcentage,
+                        }, { isService: formik.values.est_service }),
+                        prix_vente_pourcentage: formik.values.prix_vente_pourcentage,
+                        prix_vente: dynamicPrices.prix_vente,
+                        prix_vente_2: formik.values.prix_vente_2,
                         stock_quantity: 0
                       })}
                       className="flex items-center gap-2 text-sm text-white bg-blue-600 hover:bg-blue-700 font-semibold mt-3 px-4 py-2 rounded-lg shadow-sm transition-colors"

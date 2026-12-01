@@ -1,5 +1,6 @@
 import { normalizeSalePublicationChoices, assertPublicationTargets, applySalePublicationChoices } from '../utils/salePricePublication.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
+import { resolveVariantPrices } from '../../shared/variantPrices.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
 import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
 import { stockNameValidationSql, hasNameCorrectionsTable, loadStockNameValidation } from '../utils/stockNameValidation.js';
@@ -3427,7 +3428,7 @@ router.post('/', upload.fields([
     const fiche_technique_zh = req.body?.fiche_technique_zh ?? null;
 
     const requestedPrixAchat = Number(prix_achat ?? 0);
-    const pgp = Number(prix_gros_pourcentage ?? 0);
+    const pgp = Number(prix_gros_pourcentage ?? 15);
     const pvp = Number(prix_vente_pourcentage ?? 0);
 
     const isService = est_service === 'true' || est_service === true || est_service === '1' || est_service === 1;
@@ -3442,7 +3443,7 @@ router.post('/', upload.fields([
     const isStockPartage = stock_partage_ecom === 'true' || stock_partage_ecom === true || stock_partage_ecom === '1' || stock_partage_ecom === 1;
     const isHasVariants = has_variants === 'true' || has_variants === true || has_variants === '1' || has_variants === 1;
     const pa = isService ? 0 : requestedPrixAchat;
-    const crp = isService ? 0 : Number(cout_revient_pourcentage ?? 0);
+    const crp = isService ? 0 : Number(cout_revient_pourcentage ?? 2);
 
     const obligVarRaw = req.body?.isObligatoireVariant ?? req.body?.is_obligatoire_variant;
     const isObligatoireVariant = obligVarRaw === 'true' || obligVarRaw === true || obligVarRaw === '1' || obligVarRaw === 1;
@@ -3587,6 +3588,9 @@ router.post('/', upload.fields([
             ? Number(lockedVariantPrixVente ?? 0)
             : Number(v.prix_vente ?? 0);
           const variantPrixVente2 = Number(v.prix_vente_2 ?? 0);
+          const variantPrices = resolveVariantPrices({ ...v, prix_vente: variantPrixVente, prix_vente_2: variantPrixVente2 }, {
+            prix_achat: pa, cout_revient_pourcentage: crp, prix_gros_pourcentage: pgp,
+          }, { isService });
           await pool.query(
             `INSERT INTO product_variants (
                   product_id,
@@ -3608,11 +3612,11 @@ router.post('/', upload.fields([
               normalizeVariantColorName(v),
               v.variant_type || 'Autre',
               v.reference,
-              isService ? 0 : Number(v.prix_achat ?? 0),
-              isService ? 0 : Number(v.cout_revient ?? 0),
-              isService ? 0 : Number(v.cout_revient_pourcentage ?? 0),
-              Number(v.prix_gros ?? 0),
-              Number(v.prix_gros_pourcentage ?? 0),
+              variantPrices.prix_achat,
+              variantPrices.cout_revient,
+              variantPrices.cout_revient_pourcentage,
+              variantPrices.prix_gros,
+              variantPrices.prix_gros_pourcentage,
               variantPrixVentePourcentage,
               variantPrixVente,
               variantPrixVente2,
@@ -3861,7 +3865,7 @@ router.put('/:id', upload.fields([
       : Number(existing.cout_revient_pourcentage ?? 0));
     const pgp = (prix_gros_pourcentage !== undefined && prix_gros_pourcentage !== null && prix_gros_pourcentage !== '') ? Number(prix_gros_pourcentage) : Number(existing.prix_gros_pourcentage ?? 0);
     const pvp = (prix_vente_pourcentage !== undefined && prix_vente_pourcentage !== null && prix_vente_pourcentage !== '') ? Number(prix_vente_pourcentage) : Number(existing.prix_vente_pourcentage ?? 0);
-    const cr = isService ? 0 : canEditCoutRevient
+    const cr = isService ? 0 : (canEditCoutRevient || !(Number(existing.cout_revient) > 0))
       ? pa * (1 + crp / 100)
       : Number(existing.cout_revient ?? 0);
     const pg = pa * (1 + pgp / 100);
@@ -4002,7 +4006,7 @@ router.put('/:id', upload.fields([
       try { parsed = typeof variantsJson === 'string' ? JSON.parse(variantsJson) : variantsJson; } catch { }
       if (Array.isArray(parsed)) {
         const [existingVariantRows] = await pool.query(
-          'SELECT id, cout_revient, cout_revient_pourcentage FROM product_variants WHERE product_id = ?',
+          'SELECT id, prix_achat, cout_revient, cout_revient_pourcentage FROM product_variants WHERE product_id = ?',
           [id]
         );
         const existingVariantsById = new Map(
@@ -4049,17 +4053,14 @@ router.put('/:id', upload.fields([
           for (const v of parsed) {
             const variantId = Number(v?.id ?? 0);
             const existingVariant = existingVariantsById.get(variantId);
-            const variantCoutRevient = isService ? 0 : canEditCoutRevient
-              ? Number(v?.cout_revient ?? 0)
-              : Number(existingVariant?.cout_revient ?? existing.cout_revient ?? 0);
-            const variantCoutRevientPourcentage = isService ? 0 : canEditCoutRevient
-              ? Number(v?.cout_revient_pourcentage ?? 0)
-              : Number(existingVariant?.cout_revient_pourcentage ?? existing.cout_revient_pourcentage ?? 0);
             const variantPrixVentePourcentage = lockVariantPrixVente ? 0 : Number(v?.prix_vente_pourcentage ?? 0);
             const variantPrixVente = lockVariantPrixVente
               ? Number(lockedVariantPrixVente ?? 0)
               : Number(v?.prix_vente ?? 0);
             const variantPrixVente2 = Number(v?.prix_vente_2 ?? 0);
+            const variantPrices = resolveVariantPrices({ ...v, prix_vente: variantPrixVente, prix_vente_2: variantPrixVente2 }, {
+              prix_achat: pa, cout_revient_pourcentage: crp, prix_gros_pourcentage: pgp,
+            }, { isService, existing: existingVariant, canEditCost: canEditCoutRevient });
             const payloadVals = [
               v?.variant_name,
               v?.variant_name_ar || null,
@@ -4068,11 +4069,11 @@ router.put('/:id', upload.fields([
               normalizeVariantColorName(v),
               v?.variant_type || 'Autre',
               v?.reference,
-              isService ? 0 : Number(v?.prix_achat ?? 0),
-              variantCoutRevient,
-              variantCoutRevientPourcentage,
-              Number(v?.prix_gros ?? 0),
-              Number(v?.prix_gros_pourcentage ?? 0),
+              variantPrices.prix_achat,
+              variantPrices.cout_revient,
+              variantPrices.cout_revient_pourcentage,
+              variantPrices.prix_gros,
+              variantPrices.prix_gros_pourcentage,
               variantPrixVentePourcentage,
               variantPrixVente,
               variantPrixVente2,

@@ -1,4 +1,5 @@
 import { calculatePurchaseIncrease } from './purchasePriceIncrease.js';
+import { fillMissingSnapshotPrices } from './missingSnapshotPrices.js';
 
 export const REVIEW_PRICE_FIELDS = ['sale_price', 'sale_price_2', 'cost_price', 'wholesale_price'];
 const CATALOG_FIELDS = ['prix_achat', 'prix_vente', 'prix_vente_2', 'cout_revient', 'prix_gros'];
@@ -97,6 +98,7 @@ export async function ensureDirectValidatedCommandeSnapshots(db, bonId) {
 
 export async function syncPurchasePriceReviews(db, bonId, { enroll = false } = {}) {
   const [[bon]] = await db.query('SELECT statut FROM bons_commande WHERE id=?', [bonId]);
+  if (bon?.statut === 'Validé') await fillMissingSnapshotPrices(db, bonId);
   if (enroll && bon?.statut === 'Validé') await db.query('INSERT IGNORE INTO purchase_price_review_bons (bon_commande_id) VALUES (?)', [bonId]);
   const [enrolled] = await db.query('SELECT bon_commande_id FROM purchase_price_review_bons WHERE bon_commande_id=?', [bonId]);
   if (!enrolled.length) return;
