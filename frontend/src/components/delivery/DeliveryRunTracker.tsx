@@ -1,0 +1,146 @@
+import { useState } from 'react';
+import { Copy, MapPin, Pencil, Route, Truck } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
+import GpsMap, { type GpsMapPoint } from '../GpsMap';
+import { BonLocationDialog } from './DeliveryBonLocations';
+import { showSuccess } from '../../utils/notifications';
+import { useDeliveryRunTrackingQuery, type DeliveryRunTracking } from '../../store/api/deliveryRunsApi';
+
+const time = (s: string | null | undefined) => (s ? new Date(s).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '—');
+const minutesAgo = (s: string) => Math.max(0, Math.round((Date.now() - new Date(s).getTime()) / 60000));
+/** Path length in km, from consecutive GPS points. */
+function pathKm(trail: DeliveryRunTracking['trail']) {
+  let km = 0;
+  for (let i = 1; i < trail.length; i += 1) {
+    const [a, b] = [trail[i - 1], trail[i]];
+    const rad = Math.PI / 180;
+    const h = Math.sin(((b.latitude - a.latitude) * rad) / 2) ** 2 + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin(((b.longitude - a.longitude) * rad) / 2) ** 2;
+    km += 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  return km;
+}
+const trackingUrl = (token: string) => `${window.location.origin}/suivi-livraison/${token}`;
+
+/** The direction follows a run: truck path since departure (to the return when finished), live position, bons. */
+export default function DeliveryRunTracker({ runId, inProgress, onClose }: { runId: number; inProgress: boolean; onClose: () => void }) {
+  const query = useDeliveryRunTrackingQuery(runId, { pollingInterval: inProgress ? 15000 : 0, refetchOnFocus: true });
+  const [editing, setEditing] = useState<DeliveryRunTracking['items'][number] | null>(null);
+  const data = query.data;
+  const points: GpsMapPoint[] = [];
+  if (data) {
+    for (const i of data.items) {
+      if (!i.destination) continue;
+      points.push({
+        id: `bon-${i.queue_id}`,
+        label: i.numero,
+        lat: i.destination.lat,
+        lng: i.destination.lng,
+        color: i.outcome === 'delivered' ? '#0d9488' : i.outcome === 'failed' ? '#e11d48' : '#f97316',
+        info: `${i.numero} · ${i.contact_nom || 'Sans contact'}${i.arrival ? ` · ${i.arrival.distance_km} km · ~${i.arrival.eta_minutes} min` : ''}`,
+      });
+    }
+    const p = data.position;
+    if (p) points.push({ id: 'truck', label: data.run.vehicule_nom, lat: p.latitude, lng: p.longitude, color: p.live ? '#2563eb' : '#64748b', info: `${data.run.vehicule_nom} · ${p.vitesse_kmh != null ? `${Math.round(p.vitesse_kmh)} km/h · ` : ''}il y a ${minutesAgo(p.recorded_at)} min` });
+    else if (data.trail.length) {
+      const last = data.trail[data.trail.length - 1];
+      points.push({ id: 'end', label: inProgress ? data.run.vehicule_nom : 'Fin', lat: last.latitude, lng: last.longitude, color: '#64748b', info: `Dernier point · ${time(last.recorded_at)}` });
+    }
+  }
+  const trail = (data?.trail || []).map((t) => [t.latitude, t.longitude] as [number, number]);
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[94vh] w-[calc(100%-1.5rem)] max-w-5xl overflow-y-auto rounded-xl p-4 sm:p-6">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Route size={20} className="text-blue-600" />
+            Suivi de la tournée #{runId}
+          </DialogTitle>
+          <DialogDescription>
+            {data ? (
+              <>
+                {data.run.vehicule_nom}
+                {data.run.chauffeur_nom ? ` · ${data.run.chauffeur_nom}` : ''} · départ {time(data.run.started_at)}
+                {data.run.ended_at ? ` · retour ${time(data.run.ended_at)}` : ' · en cours, mise à jour toutes les 15 s'}
+              </>
+            ) : (
+              'Chargement…'
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        {query.isError && <p role="alert" className="text-sm text-rose-700">Suivi indisponible.</p>}
+        {data && (
+          <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+            <div className="space-y-2">
+              <GpsMap points={points} trail={trail} frameKey={`run-${runId}`} height={460} />
+              <p className="text-xs text-slate-500">
+                {trail.length
+                  ? `Trajet : ${trail.length} points GPS · ${pathKm(data.trail).toFixed(1)} km depuis le départ.`
+                  : 'Aucun point GPS enregistré depuis le départ (boîtier AlloGPS non relié ou téléphone du chauffeur éteint).'}
+                {data.position && !data.position.live && ` Dernière position il y a ${minutesAgo(data.position.recorded_at)} min.`}
+              </p>
+            </div>
+            <ul className="space-y-2" aria-label="Bons de la tournée">
+              {data.items.map((i) => (
+                <li key={i.queue_id} className="rounded-lg border border-slate-200 bg-white p-3 text-sm">
+                  <div className="flex items-start gap-2">
+                    <MapPin size={15} className={i.destination ? 'mt-0.5 text-orange-500' : 'mt-0.5 text-slate-300'} aria-hidden />
+                    <div className="min-w-0 flex-1">
+                      <strong>{i.numero}</strong> <span className="text-xs text-slate-500">{i.bon_type}</span>
+                      <span className="block truncate text-xs text-slate-600">{i.contact_nom || 'Sans contact'}</span>
+                      {i.outcome ? (
+                        <span className={'text-xs font-semibold ' + (i.outcome === 'delivered' ? 'text-teal-700' : 'text-rose-700')}>{i.outcome === 'delivered' ? 'Livré' : 'Non livré'}</span>
+                      ) : i.arrival ? (
+                        <span className="text-xs font-semibold text-blue-700">
+                          {i.arrival.nearby ? 'Sur place' : `${i.arrival.distance_km} km · ~${i.arrival.eta_minutes} min`}
+                        </span>
+                      ) : !i.destination ? (
+                        <span className="text-xs text-amber-700">Pas de point de livraison</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  {inProgress && !i.outcome && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => setEditing(i)}>
+                        <Pencil size={12} /> {i.destination ? 'Modifier le point' : 'Ajouter le point'}
+                      </button>
+                      {i.tracking_token && (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded border border-blue-200 px-2 py-1 text-xs text-blue-700"
+                          onClick={async () => {
+                            const url = trackingUrl(i.tracking_token as string);
+                            try {
+                              await navigator.clipboard.writeText(url);
+                              void showSuccess('Lien de suivi copié : envoyez-le au client.');
+                            } catch {
+                              window.prompt('Lien de suivi du client', url);
+                            }
+                          }}
+                        >
+                          <Copy size={12} /> Lien client
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ))}
+              {!inProgress && (
+                <li className="flex items-center gap-2 text-xs text-slate-500">
+                  <Truck size={14} /> Tournée terminée : les liens clients ne fonctionnent plus.
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+        {editing && (
+          <BonLocationDialog
+            bon={editing}
+            point={editing.destination ? { ...editing.destination, address: editing.address } : { lat: null, lng: null, address: editing.address }}
+            onClose={() => setEditing(null)}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

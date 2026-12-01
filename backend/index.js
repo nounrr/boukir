@@ -120,6 +120,7 @@ import accessSchedulesDetailedRouter from './routes/accessSchedulesDetailed.js';
 
 import livraisonsRouter from './routes/livraisons.js';
 import deliveryRunsRouter from './routes/deliveryRuns.js';
+import deliveryTrackingPublicRouter from './routes/deliveryTrackingPublic.js';
 import notificationsRouter from './routes/notifications.js';
 import gestionAssistantRouter from './routes/gestionAssistant.js';
 import vehiculePositionsRouter from './routes/vehiculePositions.js';
@@ -342,6 +343,8 @@ app.use((req, res, next) => {
     (req.method === 'GET' && /^\/api\/payment-phone-captures\/public\/[A-Za-z0-9_-]{43}$/.test(req.path))
     || (req.method === 'POST' && /^\/api\/payment-phone-captures\/public\/[A-Za-z0-9_-]{43}\/image$/.test(req.path))
   ) return next();
+  // Suivi de livraison du client (lien signé, une seule livraison, seulement pendant la tournée)
+  if (req.method === 'GET' && /^\/api\/delivery-tracking\/public\/[A-Za-z0-9_-]{1,64}$/.test(req.path)) return next();
   // Hero slides are public (homepage)
   if (req.path.startsWith('/api/hero-slides')) return next();
 
@@ -380,7 +383,7 @@ app.use(enforceWeeklyPasswordChange);
 app.use(morgan('dev', {
   // A capture token is a short-lived bearer credential. Never copy it into
   // access logs even though only its SHA-256 hash is persisted in MySQL.
-  skip: (req) => req.path.startsWith('/api/payment-phone-captures/public/'),
+  skip: (req) => req.path.startsWith('/api/payment-phone-captures/public/') || req.path.startsWith('/api/delivery-tracking/public/'),
 }));
 
 // Broadcast a lightweight signal after successful mutations that may affect
@@ -505,6 +508,7 @@ app.use('/api/bons_vehicule', bonsVehiculeRouter);
 app.use('/api/payments', paymentsRouter);
 app.use('/api/upload', uploadRouter);
 app.use('/api/payment-phone-captures', paymentPhoneCapturesRouter);
+app.use('/api/delivery-tracking/public', deliveryTrackingPublicRouter); // avant les routeurs montés sur /api qui exigent un token
 app.use('/api/uploads', uploadsRouter);
 app.use('/api/product-photos', productPhotosRouter);
 app.use('/api/product-image-enhancement', productImageEnhancementRouter);

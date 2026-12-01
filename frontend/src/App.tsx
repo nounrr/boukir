@@ -1,4 +1,3 @@
-const EmployeeBonsPage = React.lazy(() => import('./pages/EmployeeBonsPage'));
 import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { initializeAuth, logout, refreshUser } from './store/slices/authSlice';
@@ -102,6 +101,8 @@ const ProductsTranslatePage = React.lazy(() => import('./pages/ProductsTranslate
 const ProductPhotoStudioPage = React.lazy(() => import('./pages/ProductPhotoStudioPage'));
 const ImageEnhancementPage = React.lazy(() => import('./pages/ImageEnhancementPage'));
 const PaymentPhoneCapturePage = React.lazy(() => import('./pages/PaymentPhoneCapturePage'));
+const EmployeeBonsPage = React.lazy(() => import('./pages/EmployeeBonsPage'));
+const DeliveryTrackingPage = React.lazy(() => import('./pages/DeliveryTrackingPage'));
 const RemisesPage = React.lazy(() => import('./pages/RemisesPage'));
 
 const ManualAccessCheckContext = React.createContext<(() => void) | undefined>(undefined);
@@ -172,6 +173,7 @@ const AppContent: React.FC = () => {
           <Routes>
 <Route path="/bons-employes" element={<ProtectedRoute><LayoutWithAccessCheck><EmployeeBonsPage /></LayoutWithAccessCheck></ProtectedRoute>} />
           <Route path="/payment-phone-capture/:token" element={<PaymentPhoneCapturePage />} />
+          <Route path="/suivi-livraison/:token" element={<DeliveryTrackingPage />} />
           {/* Route de login */}
           <Route 
             path="/login" 

@@ -160,6 +160,40 @@ test('MySQL delivery workflow, permissions, race protection and statistics', { s
       // An explicitly provided driver is still validated.
       assert.equal((await request('/runs', 'POST', { bons: [bon(2, 'Comptant')], chauffeur_id: 5, vehicule_id: 2, notes: '' }, 2)).status, 400);
     });
+    await t.test('delivery points, run tracking and the customer link on real SQL', async () => {
+      process.env.JWT_SECRET ||= 'test-secret-'.padEnd(40, 'x');
+      // Bon 5 (Sortie) is in the driverless run on vehicle 3.
+      const saved = await request('/locations', 'PUT', { bon_type: 'Sortie', bon_id: 5, text: '35.7595, -5.834' }, 2);
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      const found = await request('/locations?bons=Sortie:5,Sortie:4', 'GET', undefined, 2);
+      assert.equal(found.body['Sortie:5'].lat, 35.7595);
+      assert.equal(found.body['Sortie:4'].lat, null);
+      await db.query('CREATE TABLE vehicule_positions (vehicule_id INT PRIMARY KEY, latitude DECIMAL(10,7), longitude DECIMAL(10,7), vitesse_kmh DECIMAL(6,1), cap DECIMAL(5,1), recorded_at DATETIME)');
+      await db.query('CREATE TABLE vehicule_positions_historique (id BIGINT AUTO_INCREMENT PRIMARY KEY, vehicule_id INT, latitude DECIMAL(10,7), longitude DECIMAL(10,7), vitesse_kmh DECIMAL(6,1), recorded_at DATETIME)');
+      await db.query('INSERT INTO vehicule_positions VALUES (3, 35.7, -5.9, 30, NULL, NOW())');
+      await db.query('INSERT INTO vehicule_positions_historique (vehicule_id, latitude, longitude, vitesse_kmh, recorded_at) VALUES (3, 35.6, -5.95, 0, NOW() - INTERVAL 2 DAY), (3, 35.7, -5.9, 30, NOW())');
+      const [[run]] = await db.query("SELECT id FROM delivery_runs WHERE vehicule_id = 3 AND status = 'in_progress'");
+      const track = await request(`/runs/${run.id}/track`, 'GET', undefined, 2);
+      assert.equal(track.status, 200, JSON.stringify(track.body));
+      // Only the points since departure.
+      assert.equal(track.body.trail.length, 1);
+      const item = track.body.items[0];
+      assert.ok(item.arrival.distance_km > 0);
+      assert.ok(item.tracking_token);
+      const { createPublicDeliveryTrackingRouter } = await import('./deliveryTrackingPublic.js');
+      const app = express();
+      app.use('/t', createPublicDeliveryTrackingRouter(db));
+      const pub = await new Promise(resolve => { const l = app.listen(0, '127.0.0.1', () => resolve(l)); });
+      try {
+        const url = `http://127.0.0.1:${pub.address().port}/t/${item.tracking_token}`;
+        const live = await (await fetch(url)).json();
+        assert.equal(live.state, 'on_the_way');
+        assert.deepEqual(live.destination, { lat: 35.7595, lng: -5.834 });
+        const [[queue]] = await db.query("SELECT id FROM delivery_queue WHERE bon_type = 'Sortie' AND bon_id = 5");
+        assert.equal((await request(`/runs/${run.id}/finish`, 'POST', { results: [{ queue_id: queue.id, outcome: 'delivered' }] }, 2)).status, 200);
+        assert.equal((await (await fetch(url)).json()).state, 'ended');
+      } finally { pub.closeAllConnections(); await new Promise(resolve => pub.close(resolve)); }
+    });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     if (db) await db.end();

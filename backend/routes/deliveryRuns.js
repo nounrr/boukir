@@ -4,8 +4,9 @@ import pool from '../db/pool.js';
 import { verifyCurrentUserWithSchedule } from '../middleware/auth.js';
 import { notifyDeparture } from '../utils/deliveryAlerts.js';
 import { deliveryCatalog, deliveryError, ensureDeliverySchema, lockDeliveryBon, parseDeliveryBons, parseDeliveryResults, positiveId } from '../utils/deliveryRuns.js';
+import { bonLocations, parseCoordinates, resolveMapsLink, runTracking, saveBonLocation } from '../utils/deliveryTracking.js';
 
-export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUserWithSchedule) {
+export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUserWithSchedule, { resolveLink = resolveMapsLink, trackingSecret } = {}) {
   const router = Router();
   const route = handler => async (req, res, next) => {
     try { await handler(req, res); } catch (error) {
@@ -110,6 +111,30 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
       AND NOT EXISTS (SELECT 1 FROM delivery_run_items i WHERE i.queue_id = q.id)`, [positiveId(req.params.id)]);
     if (!result.affectedRows) throw deliveryError('Seul un bon en attente sans historique peut être retiré.', 409);
     res.json({ success: true });
+  }));
+
+  // Point de livraison des bons (?bons=Sortie:12,Ecommerce:5) : coordonnées connues et adresse écrite.
+  router.get('/locations', route(async (req, res) => {
+    const keys = String(req.query.bons || '').split(',').filter(Boolean);
+    if (!keys.length) return res.json({});
+    const bons = parseDeliveryBons(keys.map(k => { const [bon_type, bon_id] = k.split(':'); return { bon_type, bon_id }; }));
+    res.json(await bonLocations(db, await deliveryCatalog(db), bons));
+  }));
+  // Ajouter ou modifier le point de livraison d'un bon : { lat, lng } (point choisi sur la carte) ou { text } (coordonnées ou lien Google Maps).
+  router.put('/locations', route(async (req, res) => {
+    const [bon] = parseDeliveryBons([{ bon_type: req.body?.bon_type, bon_id: req.body?.bon_id }]);
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    let point = null;
+    if (text) point = await resolveLink(text).catch(() => null);
+    else point = parseCoordinates({ lat: req.body?.lat, lng: req.body?.lng });
+    if (!point) throw deliveryError(text ? 'Coordonnées introuvables dans ce texte. Collez un lien Google Maps ou « latitude, longitude ».' : 'Coordonnées invalides.');
+    await saveBonLocation(db, await deliveryCatalog(db), bon, point, req.user.id);
+    res.json(point);
+  }));
+  // Suivi d'une tournée : trajet du camion depuis le départ, position actuelle, points de livraison et liens clients.
+  router.get('/runs/:id/track', route(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await runTracking(db, await deliveryCatalog(db), positiveId(req.params.id), { secret: trackingSecret }));
   }));
 
   router.post('/runs', route(async (req, res) => {

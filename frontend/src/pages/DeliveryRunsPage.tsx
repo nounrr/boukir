@@ -21,6 +21,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import SearchableSelect from "../components/SearchableSelect";
+import { DeliveryBonLocationList } from "../components/delivery/DeliveryBonLocations";
+import DeliveryRunTracker from "../components/delivery/DeliveryRunTracker";
 import {
   Dialog,
   DialogContent,
@@ -421,6 +423,7 @@ function NewDelivery({
                 ))}
               </div>
             </div>
+            <DeliveryBonLocationList bons={selected} />
             {selected.length > 100 && (
               <p role="alert" className="text-sm text-rose-700">
                 Une livraison peut contenir 100 bons maximum. Retirez des bons
@@ -765,6 +768,7 @@ function Management({ pdg }: { pdg: boolean }) {
   const [selected, setSelected] = useState<DeliveryBon[]>([]);
   const [initial, setInitial] = useState<DeliveryBon[] | null>(null);
   const [finishRun, setFinishRun] = useState<DeliveryRun | null>(null);
+  const [trackRun, setTrackRun] = useState<DeliveryRun | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -1168,6 +1172,13 @@ function Management({ pdg }: { pdg: boolean }) {
                         </ul>
                       </td>
                       <td>
+                        <button
+                          className={button + " mb-2 whitespace-nowrap"}
+                          onClick={() => setTrackRun(r)}
+                        >
+                          <Route size={15} />
+                          {r.status === "in_progress" ? "Suivre sur la carte" : "Voir le trajet"}
+                        </button>
                         {r.status === "in_progress" ? (
                           <button
                             className={
@@ -1247,6 +1258,13 @@ function Management({ pdg }: { pdg: boolean }) {
       )}
       {finishRun && (
         <FinishDelivery run={finishRun} onClose={() => setFinishRun(null)} />
+      )}
+      {trackRun && (
+        <DeliveryRunTracker
+          runId={trackRun.id}
+          inProgress={trackRun.status === "in_progress"}
+          onClose={() => setTrackRun(null)}
+        />
       )}
     </main>
   );
