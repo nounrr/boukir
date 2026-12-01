@@ -62,7 +62,7 @@ export async function generateInventoryCountPdf(report: CountFinalReport, showPr
       page.append(element('p', `Quantités finales par produit / variante · ${report.session.is_closed ? 'Comptage clôturé' : 'Comptage ouvert - état actuel'}\nÉdité le ${date}`, 'white-space:pre-line;font-size:11px;color:#475569;line-height:17px;margin:0 0 18px;'));
       table = document.createElement('table'); table.style.cssText = 'width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;';
       const head = document.createElement('thead'), tr = document.createElement('tr');
-      const columns = [['Image', '60px'], ['Référence', '65px'], ['Produit / variante', ''], ['Quantité', '70px'], ...(showPrices ? [['Prix achat (DH)', '75px'], ['Montant (DH)', '85px'], ['Montant cumulé (DH)', '95px']] : [])];
+      const columns = [['Image', '60px'], ['Référence', '65px'], ['Produit / variante', ''], ['Quantité', '70px'], ...(showPrices ? [['PA (DH)', '75px'], ['Montant (DH)', '85px'], ['Montant cumulé (DH)', '95px']] : [])];
       for (const [label, width] of columns) tr.append(element('th', label, `padding:9px 6px;background:#eef2ff;border-bottom:1px solid #c7d2fe;text-align:left;font-size:11px;${width ? `width:${width};` : ''}`));
       head.append(tr); table.append(head); body = document.createElement('tbody'); table.append(body); page.append(table);
     };

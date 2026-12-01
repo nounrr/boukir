@@ -1,6 +1,7 @@
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
 import { readFileSync } from 'node:fs';
 import { BOUKIR_DOCUMENT_LOGO_URL } from '../../shared/documentBranding.js';
+import { getStockVariantCostFields } from '../../shared/stockVariantCosts.js';
 // Server-side stock PDF generation (pdfmake), with snapshot-aware values and
 // Arabic text support. Mirrors the display logic of the frontend StockPage so the
 // downloaded PDF matches what users see on screen.
@@ -128,6 +129,7 @@ function flattenProducts(products) {
           designation: `${product.designation} - ${variant.variant_name}`,
           reference: variantReference || parentReference,
           prix_achat: variant.prix_achat,
+          ...getStockVariantCostFields(variant),
           prix_vente: variant.prix_vente,
           prix_vente_2: variant.prix_vente_2 ?? product.prix_vente_2,
           quantite: variant.stock_quantity,

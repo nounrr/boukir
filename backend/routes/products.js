@@ -1,4 +1,6 @@
+import { normalizeSalePublicationChoices, assertPublicationTargets, applySalePublicationChoices } from '../utils/salePricePublication.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
+import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
 import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
 import { stockNameValidationSql, hasNameCorrectionsTable, loadStockNameValidation } from '../utils/stockNameValidation.js';
 import { ensureProductCategoriesSchema, parseCategoryIds, validateProductCategories, loadProductCategories, saveProductCategories } from '../utils/productCategories.js';
@@ -43,6 +45,7 @@ import {
 } from '../utils/salePriceCorrectionPermissions.js';
 import { WEB_PRICE_CONTEXT_SIZES, WEB_PRICE_MODELS, canReuseWebPriceResearch, parseWebResearchUsage, summarizeWebPrices, summarizeWebResearchUsage } from '../utils/webSalePriceResearch.js';
 import { ensureSalePriceWebResearchSchema } from '../db/ensureSalePriceWebResearchSchema.js';
+import { optimizeUploadedFiles } from '../utils/optimizeImage.js';
 
 const router = Router();
 router.use('/category-order', createCategoryProductOrderRouter(pool, (productId, categoryId) => revalidateEcommerceProduct(productId, { categoryId })));
@@ -144,6 +147,8 @@ const upload = multer({
 async function validateProductUploadFiles(files) {
   const list = Array.isArray(files) ? files : Object.values(files || {}).flat();
   await Promise.all(list.map((file) => assertUploadedFileKind(file, ['jpeg', 'png', 'webp'])));
+  // Valid photos are compressed in place (same name and format): lighter pages, same URLs.
+  await optimizeUploadedFiles(list);
 }
 
 function normalizeSearchText(value) {
@@ -450,7 +455,7 @@ const ensureProductsColumns = initializeOnce(async () => {
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products' AND COLUMN_NAME = 'prix_vente_2'`
   );
   if (!colsVente2.length) {
-    await pool.query(`ALTER TABLE products ADD COLUMN prix_vente_2 DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER prix_vente`);
+    await pool.query(`ALTER TABLE products ADD COLUMN prix_vente_2 DECIMAL(18,6) NOT NULL DEFAULT 0 AFTER prix_vente`);
   }
 
   // Check remises in products
@@ -724,7 +729,7 @@ const ensureProductsColumns = initializeOnce(async () => {
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'product_variants' AND COLUMN_NAME = 'prix_vente_2'`
   );
   if (!colsVarVente2.length) {
-    await pool.query(`ALTER TABLE product_variants ADD COLUMN prix_vente_2 DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER prix_vente`);
+    await pool.query(`ALTER TABLE product_variants ADD COLUMN prix_vente_2 DECIMAL(18,6) NOT NULL DEFAULT 0 AFTER prix_vente`);
   }
 
   if (await hasProductSnapshotTable()) {
@@ -733,7 +738,7 @@ const ensureProductsColumns = initializeOnce(async () => {
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'product_snapshot' AND COLUMN_NAME = 'prix_vente_2'`
     );
     if (!colsSnapshotVente2.length) {
-      await pool.query(`ALTER TABLE product_snapshot ADD COLUMN prix_vente_2 DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER prix_vente`);
+      await pool.query(`ALTER TABLE product_snapshot ADD COLUMN prix_vente_2 DECIMAL(18,6) NOT NULL DEFAULT 0 AFTER prix_vente`);
       await pool.query(`
         UPDATE product_snapshot ps
         JOIN products p ON p.id = ps.product_id
@@ -742,6 +747,8 @@ const ensureProductsColumns = initializeOnce(async () => {
       `);
     }
   }
+
+  await ensureSalePrice3Schema(pool);
 
   // Check remises in product_variants
   const [colsRemiseClientVar] = await pool.query(
@@ -1123,6 +1130,7 @@ async function runProductSearch(query) {
         'prix_vente_pourcentage', pv.prix_vente_pourcentage,
         'prix_vente', pv.prix_vente,
         'prix_vente_2', pv.prix_vente_2,
+        'prix_vente_3', pv.prix_vente_3,
         'image_url', pv.image_url,
         'remise_client', pv.remise_client,
         'remise_artisan', pv.remise_artisan,
@@ -1191,6 +1199,7 @@ async function runProductSearch(query) {
         'prix_vente_pourcentage', pv.prix_vente_pourcentage,
         'prix_vente', pv.prix_vente,
         'prix_vente_2', pv.prix_vente_2,
+        'prix_vente_3', pv.prix_vente_3,
         'image_url', pv.image_url,
         'remise_client', pv.remise_client,
         'remise_artisan', pv.remise_artisan,
@@ -1224,6 +1233,7 @@ async function runProductSearch(query) {
       const variantsWithSnapshot = Array.isArray(variants) ? variants.map((v) => ({
         ...v,
         prix_vente_2: Number(v?.prix_vente_2 ?? 0),
+        prix_vente_3: calculateSalePrice3(Number(v?.prix_vente_2 ?? 0)),
         snapshot_quantite_total: v?.snapshot_quantite_total !== null && v?.snapshot_quantite_total !== undefined ? Number(v.snapshot_quantite_total) : null,
          snapshot_prix_achat_old: v?.snapshot_prix_achat_old !== null && v?.snapshot_prix_achat_old !== undefined ? Number(v.snapshot_prix_achat_old) : null,
          snapshot_prix_vente_old: v?.snapshot_prix_vente_old !== null && v?.snapshot_prix_vente_old !== undefined ? Number(v.snapshot_prix_vente_old) : null,
@@ -1256,6 +1266,7 @@ async function runProductSearch(query) {
         prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
         prix_vente: Number(r.prix_vente),
          prix_vente_2: Number(r.prix_vente_2 ?? 0),
+         prix_vente_3: calculateSalePrice3(Number(r.prix_vente_2 ?? 0)),
          snapshot_prix_vente_old: useSnapshot && r.snapshot_prix_vente_old !== null && r.snapshot_prix_vente_old !== undefined ? Number(r.snapshot_prix_vente_old) : null,
          snapshot_prix_vente_2_old: useSnapshot && r.snapshot_prix_vente_2_old !== null && r.snapshot_prix_vente_2_old !== undefined ? Number(r.snapshot_prix_vente_2_old) : null,
         est_service: !!r.est_service,
@@ -1314,6 +1325,7 @@ async function runProductSearch(query) {
             prix_achat: snap.prix_achat !== null && snap.prix_achat !== undefined ? Number(snap.prix_achat) : null,
              prix_vente: snap.prix_vente !== null && snap.prix_vente !== undefined ? Number(snap.prix_vente) : null,
              prix_vente_2: snap.prix_vente_2 !== null && snap.prix_vente_2 !== undefined ? Number(snap.prix_vente_2) : null,
+             prix_vente_3: calculateSalePrice3(snap.prix_vente_2 !== null && snap.prix_vente_2 !== undefined ? Number(snap.prix_vente_2) : null),
             cout_revient: snap.cout_revient !== null && snap.cout_revient !== undefined ? Number(snap.cout_revient) : null,
             prix_gros: snap.prix_gros !== null && snap.prix_gros !== undefined ? Number(snap.prix_gros) : null,
             quantite: Number(snap.quantite ?? 0),
@@ -1490,7 +1502,7 @@ export function appendStockDesignationRows(rows, product) {
     'Stock': productStock.stock,
     'Prix vente': stockExportPrice(product?.prix_vente),
     'Prix vente 2': stockExportPrice(product?.prix_vente_2),
-    'Prix vente 3': calculateSalePrice3(product?.prix_vente_2),
+    'Prix vente 3': stockExportPrice(calculateSalePrice3(product?.prix_vente_2)),
     'Est dans un snapshot': productStock.hasSnapshots,
   });
 
@@ -1510,7 +1522,7 @@ export function appendStockDesignationRows(rows, product) {
       'Stock': variantStock.stock,
       'Prix vente': stockExportPrice(variant?.prix_vente),
       'Prix vente 2': stockExportPrice(variant?.prix_vente_2),
-      'Prix vente 3': calculateSalePrice3(variant?.prix_vente_2),
+      'Prix vente 3': stockExportPrice(calculateSalePrice3(variant?.prix_vente_2)),
       'Est dans un snapshot': variantStock.hasSnapshots,
     });
   }
@@ -1807,7 +1819,7 @@ router.get('/with-snapshots', async (req, res, next) => {
              (SELECT JSON_ARRAYAGG(JSON_OBJECT(
                'id', pv2.id, 'variant_name', pv2.variant_name, 'color_name', pv2.color_name,
                'prix_achat', pv2.prix_achat, 'cout_revient', pv2.cout_revient,
-               'prix_vente', pv2.prix_vente, 'prix_vente_2', pv2.prix_vente_2,
+               'prix_vente', pv2.prix_vente, 'prix_vente_2', pv2.prix_vente_2, 'prix_vente_3', pv2.prix_vente_3,
                'stock_quantity', pv2.stock_quantity
              )) FROM product_variants pv2 WHERE pv2.product_id = p.id AND COALESCE(pv2.is_deleted, 0) = 0) AS variants,
              (SELECT JSON_ARRAYAGG(JSON_OBJECT(
@@ -1893,6 +1905,7 @@ router.get('/with-snapshots', async (req, res, next) => {
         prix_achat: snap.snapshot_prix_achat !== null ? Number(snap.snapshot_prix_achat) : Number(snap.variant_prix_achat || 0),
         prix_vente: originalPrixVente,
         prix_vente_2: originalPrixVente2,
+        prix_vente_3: calculateSalePrice3(originalPrixVente2),
         cout_revient: snap.snapshot_cout_revient !== null ? Number(snap.snapshot_cout_revient) : 0,
         cout_revient_moyen_snapshot: averageCoutRevient,
         cout_revient_pourcentage: snap.snapshot_cout_revient_pourcentage !== null ? Number(snap.snapshot_cout_revient_pourcentage) : 0,
@@ -1941,6 +1954,7 @@ router.get('/with-snapshots', async (req, res, next) => {
         prix_achat: Number(p.prix_achat || 0),
         prix_vente: Number(p.prix_vente || 0),
         prix_vente_2: Number(p.prix_vente_2 || 0),
+        prix_vente_3: calculateSalePrice3(Number(p.prix_vente_2 || 0)),
         cout_revient: Number(p.cout_revient || 0),
         cout_revient_pourcentage: Number(p.cout_revient_pourcentage || 0),
         prix_gros: Number(p.prix_gros || 0),
@@ -2020,6 +2034,7 @@ router.get('/', async (req, res, next) => {
         'prix_vente_pourcentage', pv.prix_vente_pourcentage,
         'prix_vente', pv.prix_vente,
         'prix_vente_2', pv.prix_vente_2,
+        'prix_vente_3', pv.prix_vente_3,
         'image_url', pv.image_url,
         'remise_client', pv.remise_client,
         'remise_artisan', pv.remise_artisan,
@@ -2087,6 +2102,7 @@ router.get('/', async (req, res, next) => {
         'prix_vente_pourcentage', pv.prix_vente_pourcentage,
         'prix_vente', pv.prix_vente,
         'prix_vente_2', pv.prix_vente_2,
+        'prix_vente_3', pv.prix_vente_3,
         'image_url', pv.image_url,
         'remise_client', pv.remise_client,
         'remise_artisan', pv.remise_artisan,
@@ -2118,6 +2134,7 @@ router.get('/', async (req, res, next) => {
       const variantsWithSnapshot = Array.isArray(variants) ? variants.map((v) => ({
         ...v,
         prix_vente_2: Number(v?.prix_vente_2 ?? 0),
+        prix_vente_3: calculateSalePrice3(Number(v?.prix_vente_2 ?? 0)),
         snapshot_quantite_total: v?.snapshot_quantite_total !== null && v?.snapshot_quantite_total !== undefined ? Number(v.snapshot_quantite_total) : null,
          snapshot_prix_achat_old: v?.snapshot_prix_achat_old !== null && v?.snapshot_prix_achat_old !== undefined ? Number(v.snapshot_prix_achat_old) : null,
          snapshot_prix_vente_old: v?.snapshot_prix_vente_old !== null && v?.snapshot_prix_vente_old !== undefined ? Number(v.snapshot_prix_vente_old) : null,
@@ -2149,6 +2166,7 @@ router.get('/', async (req, res, next) => {
         prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
         prix_vente: Number(r.prix_vente),
          prix_vente_2: Number(r.prix_vente_2 ?? 0),
+         prix_vente_3: calculateSalePrice3(Number(r.prix_vente_2 ?? 0)),
          snapshot_prix_vente_old: useSnapshot && r.snapshot_prix_vente_old !== null && r.snapshot_prix_vente_old !== undefined ? Number(r.snapshot_prix_vente_old) : null,
          snapshot_prix_vente_2_old: useSnapshot && r.snapshot_prix_vente_2_old !== null && r.snapshot_prix_vente_2_old !== undefined ? Number(r.snapshot_prix_vente_2_old) : null,
         est_service: !!r.est_service,
@@ -2206,6 +2224,7 @@ router.get('/', async (req, res, next) => {
             prix_achat: snap.prix_achat !== null && snap.prix_achat !== undefined ? Number(snap.prix_achat) : null,
              prix_vente: snap.prix_vente !== null && snap.prix_vente !== undefined ? Number(snap.prix_vente) : null,
              prix_vente_2: snap.prix_vente_2 !== null && snap.prix_vente_2 !== undefined ? Number(snap.prix_vente_2) : null,
+             prix_vente_3: calculateSalePrice3(snap.prix_vente_2 !== null && snap.prix_vente_2 !== undefined ? Number(snap.prix_vente_2) : null),
             cout_revient: snap.cout_revient !== null && snap.cout_revient !== undefined ? Number(snap.cout_revient) : null,
             prix_gros: snap.prix_gros !== null && snap.prix_gros !== undefined ? Number(snap.prix_gros) : null,
             quantite: Number(snap.quantite ?? 0),
@@ -3096,7 +3115,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         snapshot_quantite_total = hasProdSnapshots ? Number(totRows?.[0]?.total ?? 0) : null;
 
         const [pSnaps] = await pool.query(
-          `SELECT ps.id, ps.prix_achat, ps.prix_vente,
+          `SELECT ps.id, ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.prix_vente_3,
                   ps.cout_revient, ps.cout_revient_pourcentage,
                   ps.prix_gros, ps.prix_gros_pourcentage,
                   ps.prix_vente_pourcentage,
@@ -3111,6 +3130,8 @@ router.get('/:id(\\d+)', async (req, res, next) => {
           id: Number(s.id),
           prix_achat: s.prix_achat === null || s.prix_achat === undefined ? null : Number(s.prix_achat),
           prix_vente: s.prix_vente === null || s.prix_vente === undefined ? null : Number(s.prix_vente),
+          prix_vente_2: Number(s.prix_vente_2 ?? 0),
+          prix_vente_3: Number(s.prix_vente_3 ?? calculateSalePrice3(s.prix_vente_2)),
           cout_revient: s.cout_revient === null || s.cout_revient === undefined ? null : Number(s.cout_revient),
           cout_revient_pourcentage: s.cout_revient_pourcentage === null || s.cout_revient_pourcentage === undefined ? null : Number(s.cout_revient_pourcentage),
           prix_gros: s.prix_gros === null || s.prix_gros === undefined ? null : Number(s.prix_gros),
@@ -3180,7 +3201,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
           }
 
           const [vsnapsAsc] = await pool.query(
-            `SELECT ps.id, ps.variant_id, ps.prix_achat, ps.prix_vente,
+            `SELECT ps.id, ps.variant_id, ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.prix_vente_3,
                     ps.cout_revient, ps.cout_revient_pourcentage,
                     ps.prix_gros, ps.prix_gros_pourcentage,
                     ps.prix_vente_pourcentage,
@@ -3200,6 +3221,8 @@ router.get('/:id(\\d+)', async (req, res, next) => {
               id: Number(row.id),
               prix_achat: row.prix_achat === null || row.prix_achat === undefined ? null : Number(row.prix_achat),
               prix_vente: row.prix_vente === null || row.prix_vente === undefined ? null : Number(row.prix_vente),
+          prix_vente_2: Number(row.prix_vente_2 ?? 0),
+          prix_vente_3: Number(row.prix_vente_3 ?? calculateSalePrice3(row.prix_vente_2)),
               cout_revient: row.cout_revient === null || row.cout_revient === undefined ? null : Number(row.cout_revient),
               cout_revient_pourcentage: row.cout_revient_pourcentage === null || row.cout_revient_pourcentage === undefined ? null : Number(row.cout_revient_pourcentage),
               prix_gros: row.prix_gros === null || row.prix_gros === undefined ? null : Number(row.prix_gros),
@@ -3216,6 +3239,8 @@ router.get('/:id(\\d+)', async (req, res, next) => {
                 id: Number(row.id),
                 prix_achat: row.prix_achat === null || row.prix_achat === undefined ? null : Number(row.prix_achat),
                 prix_vente: row.prix_vente === null || row.prix_vente === undefined ? null : Number(row.prix_vente),
+          prix_vente_2: Number(row.prix_vente_2 ?? 0),
+          prix_vente_3: Number(row.prix_vente_3 ?? calculateSalePrice3(row.prix_vente_2)),
                 quantite: Number(row.quantite ?? 0),
                 bon_commande_id: row.bon_commande_id ?? null,
                 created_at: row.created_at,
@@ -3225,6 +3250,8 @@ router.get('/:id(\\d+)', async (req, res, next) => {
               id: Number(row.id),
               prix_achat: row.prix_achat === null || row.prix_achat === undefined ? null : Number(row.prix_achat),
               prix_vente: row.prix_vente === null || row.prix_vente === undefined ? null : Number(row.prix_vente),
+          prix_vente_2: Number(row.prix_vente_2 ?? 0),
+          prix_vente_3: Number(row.prix_vente_3 ?? calculateSalePrice3(row.prix_vente_2)),
               quantite: Number(row.quantite ?? 0),
               bon_commande_id: row.bon_commande_id ?? null,
               created_at: row.created_at,
@@ -3280,6 +3307,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
       prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
       prix_vente: Number(r.prix_vente),
       prix_vente_2: Number(r.prix_vente_2 ?? 0),
+      prix_vente_3: calculateSalePrice3(Number(r.prix_vente_2 ?? 0)),
       est_service: !!r.est_service,
       rappel_non_calcule: !!r.rappel_non_calcule,
       non_stockable: !!r.non_stockable,
@@ -3315,6 +3343,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         prix_vente_pourcentage: Number(v.prix_vente_pourcentage),
         prix_vente: Number(v.prix_vente),
         prix_vente_2: Number(v.prix_vente_2 ?? 0),
+        prix_vente_3: calculateSalePrice3(Number(v.prix_vente_2 ?? 0)),
         stock_quantity: Number(v.stock_quantity),
         image_url: v.image_url,
         remise_client: Number(v.remise_client ?? 0),
@@ -3641,6 +3670,7 @@ router.post('/', upload.fields([
       prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
       prix_vente: Number(r.prix_vente),
       prix_vente_2: Number(r.prix_vente_2 ?? 0),
+      prix_vente_3: calculateSalePrice3(Number(r.prix_vente_2 ?? 0)),
       est_service: !!r.est_service,
       rappel_non_calcule: !!r.rappel_non_calcule,
       non_stockable: !!r.non_stockable,
@@ -3675,6 +3705,7 @@ router.post('/', upload.fields([
         prix_vente_pourcentage: Number(v.prix_vente_pourcentage),
         prix_vente: Number(v.prix_vente),
         prix_vente_2: Number(v.prix_vente_2 ?? 0),
+        prix_vente_3: calculateSalePrice3(Number(v.prix_vente_2 ?? 0)),
         stock_quantity: Number(v.stock_quantity),
         remise_client: Number(v.remise_client ?? 0),
         remise_artisan: Number(v.remise_artisan ?? 0),
@@ -4231,6 +4262,7 @@ router.put('/:id', upload.fields([
       prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
       prix_vente: Number(r.prix_vente),
       prix_vente_2: Number(r.prix_vente_2 ?? 0),
+      prix_vente_3: calculateSalePrice3(Number(r.prix_vente_2 ?? 0)),
       est_service: !!r.est_service,
       rappel_non_calcule: !!r.rappel_non_calcule,
       image_url: r.image_url,
@@ -4937,7 +4969,7 @@ router.get('/sale-price-corrections', requireSalePriceCorrectionAccess, async (r
              p.prix_vente AS product_prix_vente, p.prix_vente_2 AS product_prix_vente_2,
              p.prix_achat AS product_prix_achat, p.cout_revient AS product_cout_revient,
              NULL AS variant_prix_achat, NULL AS variant_cout_revient,
-             NULL AS variant_prix_vente, NULL AS variant_prix_vente_2, p.sale_price_corrected_at AS corrected_at,
+             NULL AS variant_prix_vente, NULL AS variant_prix_vente_2, p.sale_price_corrected_at AS corrected_at, p.ecom_published,
              (SELECT COUNT(*) FROM product_variants pv0 WHERE pv0.product_id = p.id AND COALESCE(pv0.is_deleted, 0) = 0) AS active_variant_count
       FROM products p
       WHERE ${SALE_PRICE_SELLABLE_SQL}
@@ -4948,7 +4980,7 @@ router.get('/sale-price-corrections', requireSalePriceCorrectionAccess, async (r
              COALESCE(${salePriceText('pv.image_url')}, ${salePriceText('p.image_url')}),
              p.prix_vente, p.prix_vente_2, p.prix_achat, p.cout_revient,
              pv.prix_achat, pv.cout_revient,
-             pv.prix_vente, pv.prix_vente_2, pv.sale_price_corrected_at, 0 AS active_variant_count
+             pv.prix_vente, pv.prix_vente_2, pv.sale_price_corrected_at, p.ecom_published, 0 AS active_variant_count
       FROM products p
       JOIN product_variants pv ON pv.product_id = p.id AND COALESCE(pv.is_deleted, 0) = 0
       WHERE ${SALE_PRICE_SELLABLE_SQL}
@@ -5046,6 +5078,7 @@ router.get('/sale-price-corrections', requireSalePriceCorrectionAccess, async (r
       return {
         product_id: Number(entity.product_id), variant_id: entity.variant_id == null ? null : Number(entity.variant_id),
         active_variant_count: Number(entity.active_variant_count || 0),
+        ecom_published: Boolean(Number(entity.ecom_published)),
         reference: entity.product_reference ?? null, designation: entity.designation,
         variant_name: entity.variant_name ?? null, variant_reference: entity.variant_reference ?? null,
         image_url: entity.image_url ?? null,
@@ -5222,6 +5255,9 @@ router.patch('/sale-price-corrections', requireSalePriceCorrectionAccess, async 
   try {
     const { normalized, error } = normalizeSalePriceCorrections(req.body);
     if (error) return res.status(400).json({ message: error });
+    const publication=normalizeSalePublicationChoices(req.body?.publication);
+    assertPublicationTargets(publication,normalized.map(row=>row.productId));
+    if(publication.length&&!canValidateSalePriceCorrections(req.user)) return res.status(403).json({message:'La publication e-commerce doit être décidée lors de la validation par un responsable autorisé.'});
 
     await ensureProductsColumns();
     await ensureSalePriceCorrectionColumns();
@@ -5256,6 +5292,7 @@ router.patch('/sale-price-corrections', requireSalePriceCorrectionAccess, async 
 
     const hasEnValidation = await hasProductSnapshotEnValidationColumn();
     const result = await applySalePriceCorrections(connection, normalized, req.user?.id || null, hasEnValidation);
+    await applySalePublicationChoices(connection,publication,req.user?.id||null);
     await connection.commit();
     revalidateProductIds(normalized.map(correction => correction.productId));
     res.json({ success: true, ...result });
@@ -5284,7 +5321,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
       params.push(req.user?.id || 0);
     }
     const [rows] = await pool.query(
-      `SELECT r.*, p.designation, p.reference_2 AS reference, pv.variant_name,
+      `SELECT r.*, p.ecom_published, p.designation, p.reference_2 AS reference, pv.variant_name,
               CASE WHEN r.variant_id IS NULL THEN p.prix_achat ELSE pv.prix_achat END AS purchase_price,
               COALESCE(pv.image_url, p.image_url) AS image_url,
               req_e.nom_complet AS requested_by_name, dec_e.nom_complet AS decided_by_name
@@ -5306,6 +5343,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
         product_id: Number(row.product_id),
         variant_id: row.variant_id == null ? null : Number(row.variant_id),
         designation: row.designation,
+        ecom_published: Boolean(Number(row.ecom_published)),
         reference: row.reference ?? null,
         variant_name: row.variant_name ?? null,
         image_url: row.image_url ?? null,
@@ -5314,6 +5352,7 @@ router.get('/sale-price-corrections/requests', requireSalePriceCorrectionAccess,
         apply_to_all_variants: Number(row.apply_to_all_variants) === 1,
         prix_vente: Number(row.prix_vente),
         prix_vente_2: Number(row.prix_vente_2),
+        prix_vente_3: calculateSalePrice3(Number(row.prix_vente_2)),
         expected_prix_vente: Number(row.expected_prix_vente),
         expected_prix_vente_2: Number(row.expected_prix_vente_2),
         statut: row.statut,
@@ -5337,6 +5376,13 @@ router.post('/sale-price-corrections/requests/decide', requireSalePriceCorrectio
     if (!decision || !ids.length) return res.status(400).json({ message: 'ids et decision requis' });
     if (ids.length > 100) return res.status(400).json({ message: 'Maximum 100 demandes par requête' });
 
+    const publication=normalizeSalePublicationChoices(req.body?.publication);
+    if(decision!=='approve'&&publication.length) return res.status(400).json({message:'La publication accompagne uniquement une validation.'});
+    if(publication.length){
+      const [targets]=await pool.query('SELECT DISTINCT product_id FROM sale_price_correction_requests WHERE id IN (?)',[ids]);
+      assertPublicationTargets(publication,targets.map(row=>row.product_id));
+    }
+    const publicationDone=new Set();
     await ensureProductsColumns();
     await ensureSalePriceCorrectionColumns();
     const hasEnValidation = await hasProductSnapshotEnValidationColumn();
@@ -5368,12 +5414,16 @@ router.post('/sale-price-corrections/requests/decide', requireSalePriceCorrectio
             expectedPrixVente: Number(request.expected_prix_vente),
             expectedPrixVente2: Number(request.expected_prix_vente_2),
           }], userId, hasEnValidation);
+          if(!publicationDone.has(Number(request.product_id))){
+            await applySalePublicationChoices(connection,publication.filter(choice=>choice.product_id===Number(request.product_id)),userId);
+          }
         }
         await connection.query(
           'UPDATE sale_price_correction_requests SET statut = ?, decided_by = ?, decided_at = NOW() WHERE id = ?',
           [decision === 'approve' ? 'Validé' : 'Refusé', userId, id]
         );
         await connection.commit();
+        if(decision==='approve') publicationDone.add(Number(request.product_id));
         done.push({ id, product_id: Number(request.product_id) });
       } catch (err) {
         try { await connection.rollback(); } catch { }
@@ -5386,7 +5436,7 @@ router.post('/sale-price-corrections/requests/decide', requireSalePriceCorrectio
 
     if (decision === 'approve' && done.length) revalidateProductIds(done.map((row) => row.product_id));
     res.json({ success: true, decision, processed: done.length, failed });
-  } catch (err) { next(err); }
+  } catch (err) { if(err?.httpStatus) return res.status(err.httpStatus).json({message:err.message}); next(err); }
 });
 
 // POST /products/sale-price-corrections/reset

@@ -1,3 +1,5 @@
+import {useGetEmployeeBonsAccessQuery} from '../../store/api/employeeBonsApi';
+import { useGetPurchasePriceReviewAccessQuery } from '../../store/api/purchasePriceReviewsApi';
 import { useGetFacturesAccessQuery } from '../../store/api/facturesApi';
 import { useGetProjetsAccessQuery } from '../../store/api/projetsApi';
 import React from 'react';
@@ -29,6 +31,7 @@ import {
   Upload,
   Percent,
   ClipboardList,
+  Banknote,
   Wallet,
   Archive,
   CalendarClock,
@@ -58,6 +61,7 @@ import {
   ChevronsRight,
   PanelLeftClose,
   Bell,
+  Satellite,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -75,6 +79,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const { user } = useAuth();
   const { data: factureAccess } = useGetFacturesAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
+  const {data:employeeBonsAccess}=useGetEmployeeBonsAccessQuery(undefined,{skip:!user?.role,refetchOnFocus:true});
   const { data: projetAccess } = useGetProjetsAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
   const { data: deliveryAccess } = useDeliveryAccessQuery(undefined, { skip: !user, pollingInterval: 30000, refetchOnFocus: true });
   const isChefChauffeur = user?.role === 'ChefChauffeur';
@@ -93,6 +98,8 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
     refetchOnFocus: true,
   });
   const canViewSalePriceCorrections = user?.role === 'PDG' || salePriceCorrectionAccess?.allowed === true;
+  const { data: purchaseReviewAccess } = useGetPurchasePriceReviewAccessQuery(undefined, { skip: !user?.role, refetchOnFocus: true });
+  const canViewPurchaseReviews = purchaseReviewAccess?.allowed === true;
   const { data: archivedProductsAccess } = useGetArchivedProductsAccessQuery(undefined, {
     skip: !user?.role,
     pollingInterval: 30000,
@@ -145,6 +152,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
         { name: 'Produits Translate', href: '/products/translate', icon: Languages, show: !isChefChauffeur },
         { name: 'Correction noms', href: '/products/name-corrections', icon: FileCheck2, show: !isChefChauffeur },
         { name: 'Correction prix ventes', href: '/products/sale-price-corrections', icon: CircleDollarSign, show: canViewSalePriceCorrections },
+        { name: 'Hausses prix d’achat', href: '/products/purchase-price-reviews', icon: BadgeDollarSign, show: canViewPurchaseReviews },
         { name: 'Solver prix achat', href: '/solver-prix-achat', icon: BadgeDollarSign, show: user?.role !== 'Chauffeur' && canViewInternalPrices(user) },
         { name: 'Solver catégorie', href: '/solver-categorie', icon: FolderTree, show: !isChefChauffeur },
       ],
@@ -153,10 +161,12 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
       title: 'Ventes',
       items: [
         { name: 'Bons', href: '/bons', icon: FileText, show: true },
+        {name:'Bons employés',href:'/bons-employes',icon:FileText,show:employeeBonsAccess?.allowed===true},
         { name: 'Livraisons', href: '/livraisons', icon: Truck, show: deliveryAccess?.allowed === true },
         { name: 'Stats livraisons', href: '/livraisons/statistiques', icon: BarChart3, show: deliveryAccess?.allowed === true },
         { name: 'Remises', href: '/remises', icon: Percent, show: !isChefChauffeur },
         { name: 'Véhicules', href: '/vehicules', icon: Truck, show: isChefChauffeur || user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus' },
+        { name: 'GPS', href: '/gps', icon: Satellite, show: isChefChauffeur || user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus' },
       ],
     },
     {
@@ -172,6 +182,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
       title: 'Maalems & Services',
       items: [
         { name: 'Demandes de service', href: '/service-requests', icon: ClipboardList, show: user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus' },
+        { name: 'Paiements Maalems', href: '/maalem-earnings', icon: Banknote, show: user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus' },
         { name: 'Avis Maalem', href: '/maalem-reviews', icon: MessageSquareText, show: canViewMaalemReviews },
         { name: 'Maalems', href: '/maalems', icon: HardHat, show: user?.role === 'PDG' },
         { name: 'Catégories Maalem', href: '/maalem-categories', icon: Tags, show: user?.role === 'PDG' },

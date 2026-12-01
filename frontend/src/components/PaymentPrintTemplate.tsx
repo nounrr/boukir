@@ -87,12 +87,12 @@ const PaymentPrintTemplate: React.FC<PaymentPrintTemplateProps> = ({
   }> = {
     DIAMOND: {
       address: "IKAMAT REDOUAN 1 AZIB HAJ KADDOUR LOCAL 1 ET N2 - TANGER",
-      phones: "GSM: 0650812894 - Tél: 0666216657",
+      phones: "GSM / WhatsApp : 06 50 02 22 42",
       email: "EMAIL: boukir.diamond23@gmail.com",
     },
     MPC: {
       address: "ALot Awatif N°179 - TANGER",
-      phones: "GSM: 0650812894 - Tél: 0666216657",
+      phones: "GSM / WhatsApp : 06 50 02 22 42",
       email: "EMAIL: boukir.diamond23@gmail.com",
     }
   };
@@ -128,7 +128,6 @@ const PaymentPrintTemplate: React.FC<PaymentPrintTemplateProps> = ({
     return isNaN(num) ? 0 : num;
   };
   const amountOf = (p: any) => Math.max(grossAmountOf(p), 0);
-  const paidDisplayAmountOf = (p: any) => Math.max(amountOf(p) - ignoredAmountOf(p), 0);
   const balanceAmountOf = (p: any) => amountOf(p);
 
   // Calcul du solde cumulÃ©: API historique du paiement, fallback local si indisponible.
@@ -270,7 +269,8 @@ const PaymentPrintTemplate: React.FC<PaymentPrintTemplateProps> = ({
         <style>{`
           .payment-print-page th,
           .payment-print-page td { padding: 4px 6px !important; line-height: 1.2; }
-          .payment-print-page .logo-large { max-height: 64px !important; }
+          .payment-print-page .logo-large { max-height: 42px !important; }
+          .payment-print-page .logo-gold { height: 56px !important; }
           .payment-print-page .titles h1 { font-size: 15px !important; margin-bottom: 1px !important; }
           .payment-print-page .titles h2 { font-size: 12px !important; margin-bottom: 1px !important; }
           .payment-print-page .titles p { font-size: 10px !important; line-height: 1.15 !important; }
@@ -314,7 +314,7 @@ const PaymentPrintTemplate: React.FC<PaymentPrintTemplateProps> = ({
                 {contactRef && (
                   <div><span className="font-medium">{contactRefLabel}:</span> {contactRef}</div>
                 )}
-                <div><span className="font-medium">Service de charge:</span> <strong>06.66.21.66.57</strong></div>
+                <div><span className="font-medium">Service de charge:</span> <strong>06.50.02.22.42</strong></div>
               </div>
             </div>
           )}

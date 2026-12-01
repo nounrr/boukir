@@ -1,3 +1,6 @@
+import ClientTaoufikCheckbox from '../components/ClientTaoufikCheckbox';
+import { getClientHighlight } from '../utils/clientHighlight';
+import { canDeleteClient } from '../../../shared/clientDeletionPermission.js';
 import DocumentModificationAuthor from '../components/DocumentModificationAuthor';
 import ClientNoResponseCheckbox from '../components/ClientNoResponseCheckbox';
 import ClientChequesEcheancierButton from '../components/ClientChequesEcheancierButton';
@@ -99,7 +102,6 @@ const MODE_COLORS: Record<string, string> = {
 };
 const modeColor = (m: string) => MODE_COLORS[m] ?? 'bg-gray-100 text-gray-600';
 
-const EXCLUDED = new Set(['Annulé', 'Annule', 'Supprimé', 'Supprime', 'Brouillon', 'Refusé', 'Refuse', 'Expiré', 'Expire']);
 const isExcludedStatus = (value: any): boolean => {
   const status = String(value ?? '')
     .trim()
@@ -655,11 +657,6 @@ function getItemRemises(item: any, remises: any[]): RemiseSplit {
   result.abonne = Number(result.abonne.toFixed(3));
   result.client = Number(result.client.toFixed(3));
   return result;
-}
-
-function getItemClientRemiseTotal(item: any, remises: any[]): number {
-  if (!item || !Array.isArray(remises) || remises.length === 0) return 0;
-  return getItemRemises(item, remises).client;
 }
 
 function buildSoldeCumule(rows: CompletRow[], soldeInitial: number): Map<string, number> {
@@ -1227,7 +1224,7 @@ const CompletTable: React.FC<CompletTableProps> = ({ rows, detail, soldeInitial,
                               step="0.001"
                               min="0"
                               placeholder="0.000"
-                              value={price === '' ? '' : String(price)}
+                              value={(price as unknown) === '' ? '' : String(price)}
                               onChange={(e) => {
                                 const v = parseFloat(e.target.value) || 0;
                                 remiseEditor.setItemPrice(eligibleId, v);
@@ -1317,7 +1314,7 @@ const MobileCompletCards: React.FC<CompletTableProps> = ({ rows, detail, soldeIn
           {onToggleSelect && <label className="flex min-h-9 items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={selectedIds?.has(id) ?? false} onChange={() => onToggleSelect(id)} className="h-4 w-4 accent-blue-600" /> Bon</label>}
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3 border-t border-gray-200 pt-3"><div><p className="text-xs text-gray-500">Montant</p><p className="font-bold text-gray-900">{fmt(amount)}</p></div><div className="text-right"><p className="text-xs text-gray-500">Solde cumulé</p><p className={`font-bold ${(balances.get(lastKey) ?? 0) > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{fmt(balances.get(lastKey) ?? 0)}</p></div></div>
-        {payment ? <div className="mt-3 space-y-1 text-xs text-gray-600"><p>Mode : {b.mode_paiement ?? '—'}</p><p>RIB / Réf : {b.code_reglement || b.reference_virement || b.reference || '—'}</p><p>Montant ignoré : {fmt(Number(b.montant_ignorer ?? 0))}</p>{b.date_echeance && <p>Échéance : {fmtDate(b.date_echeance)}</p>}</div> : <><p className="mt-3 text-xs text-gray-600">Statut : <span className={`rounded px-2 py-0.5 ${statutColor(b.statut ?? '')}`}>{b.statut ?? '—'}</span></p>{detail && <div className="mt-3 space-y-2">{items.length === 0 ? <label className="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={selectedItemIds?.has(`${id}-item-0`) ?? false} onChange={() => onToggleItem?.(`${id}-item-0`)} className="h-4 w-4 accent-purple-600" /> Ligne sans produit</label> : groupDisplayItems(items).map(({ item, sourceIndices, sourceItems }) => { const head = sourceItems[0]; const eligibleId = `${row.kind}-${b.id}-item-${head?.id}`; const totalQte = sourceItems.reduce((sum, src) => sum + (Number(src.quantite ?? 0) || 0), 0); const price = remiseEditor?.remisePrices[eligibleId] ?? ''; const totalRem = (Number(price) || 0) * totalQte; return <div key={sourceIndices.join('-')} className="rounded-lg bg-gray-50 p-3 text-xs"><div className="flex items-start gap-2"><input type="checkbox" checked={sourceIndices.every(i => selectedItemIds?.has(`${id}-item-${i}`))} onChange={() => onToggleAllItems?.(sourceIndices.map(i => `${id}-item-${i}`))} className="mt-0.5 h-4 w-4 shrink-0 accent-purple-600" aria-label="Sélectionner cette ligne pour impression" /><div className="min-w-0 flex-1"><p className="font-semibold text-gray-900">{item.designation ?? item.product_designation ?? '—'}</p><p className="mt-1 text-gray-500">{getDisplayReference(item)} · {getHistoryVariantLabel(item, products)} · {getHistoryUnitLabel(item, products)}</p><p className="mt-2">Qté {Number(item.quantite ?? 0)} × {fmt(Number(item.prix_unitaire ?? 0))}</p><p className="mt-1 font-bold text-gray-900">{fmt(Number(item.total ?? 0))}</p>{remiseEditor?.showRemiseMode && row.kind === 'sortie' && head?.id && <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2"><label className="text-xs font-semibold text-orange-800">Prix Remise<input type="number" step="0.001" min="0" placeholder="0.000" value={price === '' ? '' : String(price)} onChange={e => remiseEditor.setItemPrice(eligibleId, parseFloat(e.target.value) || 0)} className="mt-1 w-full rounded border border-orange-300 bg-white px-2 py-2 text-right text-sm focus:ring-2 focus:ring-orange-500" /></label><div className="text-right"><p className="text-xs font-semibold text-orange-800">Total Remise</p><p className="mt-2 font-bold text-emerald-700">{totalRem > 0 ? `${totalRem.toFixed(3)} DH` : '—'}</p></div></div>}</div></div></div>; })}</div>}{b.adresse_livraison && <p className="mt-2 text-xs text-gray-500">Livraison : {b.adresse_livraison}</p>}</>}
+        {payment ? <div className="mt-3 space-y-1 text-xs text-gray-600"><p>Mode : {b.mode_paiement ?? '—'}</p><p>RIB / Réf : {b.code_reglement || b.reference_virement || b.reference || '—'}</p><p>Montant ignoré : {fmt(Number(b.montant_ignorer ?? 0))}</p>{b.date_echeance && <p>Échéance : {fmtDate(b.date_echeance)}</p>}</div> : <><p className="mt-3 text-xs text-gray-600">Statut : <span className={`rounded px-2 py-0.5 ${statutColor(b.statut ?? '')}`}>{b.statut ?? '—'}</span></p>{detail && <div className="mt-3 space-y-2">{items.length === 0 ? <label className="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={selectedItemIds?.has(`${id}-item-0`) ?? false} onChange={() => onToggleItem?.(`${id}-item-0`)} className="h-4 w-4 accent-purple-600" /> Ligne sans produit</label> : groupDisplayItems(items).map(({ item, sourceIndices, sourceItems }) => { const head = sourceItems[0]; const eligibleId = `${row.kind}-${b.id}-item-${head?.id}`; const totalQte = sourceItems.reduce((sum, src) => sum + (Number(src.quantite ?? 0) || 0), 0); const price = remiseEditor?.remisePrices[eligibleId] ?? ''; const totalRem = (Number(price) || 0) * totalQte; return <div key={sourceIndices.join('-')} className="rounded-lg bg-gray-50 p-3 text-xs"><div className="flex items-start gap-2"><input type="checkbox" checked={sourceIndices.every(i => selectedItemIds?.has(`${id}-item-${i}`))} onChange={() => onToggleAllItems?.(sourceIndices.map(i => `${id}-item-${i}`))} className="mt-0.5 h-4 w-4 shrink-0 accent-purple-600" aria-label="Sélectionner cette ligne pour impression" /><div className="min-w-0 flex-1"><p className="font-semibold text-gray-900">{item.designation ?? item.product_designation ?? '—'}</p><p className="mt-1 text-gray-500">{getDisplayReference(item)} · {getHistoryVariantLabel(item, products)} · {getHistoryUnitLabel(item, products)}</p><p className="mt-2">Qté {Number(item.quantite ?? 0)} × {fmt(Number(item.prix_unitaire ?? 0))}</p><p className="mt-1 font-bold text-gray-900">{fmt(Number(item.total ?? 0))}</p>{remiseEditor?.showRemiseMode && row.kind === 'sortie' && head?.id && <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2"><label className="text-xs font-semibold text-orange-800">Prix Remise<input type="number" step="0.001" min="0" placeholder="0.000" value={(price as unknown) === '' ? '' : String(price)} onChange={e => remiseEditor.setItemPrice(eligibleId, parseFloat(e.target.value) || 0)} className="mt-1 w-full rounded border border-orange-300 bg-white px-2 py-2 text-right text-sm focus:ring-2 focus:ring-orange-500" /></label><div className="text-right"><p className="text-xs font-semibold text-orange-800">Total Remise</p><p className="mt-2 font-bold text-emerald-700">{totalRem > 0 ? `${totalRem.toFixed(3)} DH` : '—'}</p></div></div>}</div></div></div>; })}</div>}{b.adresse_livraison && <p className="mt-2 text-xs text-gray-500">Livraison : {b.adresse_livraison}</p>}</>}
         {payment && onCompletDragEnd && <div className="mt-3 flex gap-2 border-t border-emerald-100 pt-3"><button type="button" disabled={rowIndex === 0} onClick={() => movePayment(rowIndex, rowIndex - 1)} className="min-h-9 rounded-lg border border-emerald-200 px-3 text-xs font-medium text-emerald-800 disabled:opacity-40">Monter</button><button type="button" disabled={rowIndex === displayed.length - 1} onClick={() => movePayment(rowIndex, rowIndex + 1)} className="min-h-9 rounded-lg border border-emerald-200 px-3 text-xs font-medium text-emerald-800 disabled:opacity-40">Descendre</button></div>}
       </article>;
     })}
@@ -1373,7 +1370,7 @@ const ClientDetailPage: React.FC = () => {
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const didAutoScrollRef = useRef(false);
-  const [isAtBottom, setIsAtBottom] = useState(false);
+  const [, setIsAtBottom] = useState(false);
 
   const scrollToBottom = () => {
     const el = scrollRef.current;
@@ -2390,7 +2387,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
   const [selectedListIds, setSelectedListIds] = useState<Set<number>>(new Set());
   const [isGroupCreateOpen, setIsGroupCreateOpen] = useState(false);
   const [managedGroupId, setManagedGroupId] = useState<number | null>(null);
-  const clientsTableColspan = 17 + (canUseComments ? 1 : 0) + (canUseReminders ? 1 : 0);
+  const clientsTableColspan = 18 + (canUseComments ? 1 : 0) + (canUseReminders ? 1 : 0);
 
   const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleSearchChange = (val: string) => {
@@ -2717,7 +2714,6 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
 
   const renderClientDataRow = (client: Contact, rowLabel: string | number, rowKey?: string) => {
     const isBloque = Boolean(Number(client.bloque ?? 0));
-    const noResponse = Boolean(Number(client.ne_repond_pas ?? 0));
     const clientIdNum = Number(client.id);
     const clientCommentSummary = commentCounts[clientIdNum];
     const commentsTotal = clientCommentSummary?.total ?? 0;
@@ -2725,7 +2721,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
     const clientDisplayName = client.nom_complet || client.societe || `Client #${client.id}`;
     return (
     <React.Fragment key={rowKey ?? client.id}>
-    <tr className={`${noResponse ? 'bg-orange-100 hover:bg-orange-200' : isBloque ? 'bg-red-100 hover:bg-red-200' : isCommentsOpen ? 'bg-indigo-50' : 'hover:bg-blue-50'} transition-colors cursor-pointer`} onClick={() => handleRowClick(client.id)}>
+    <tr className={`${getClientHighlight(client, isCommentsOpen).row} transition-colors cursor-pointer`} onClick={() => handleRowClick(client.id)}>
       <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
         <input
           type="checkbox"
@@ -2806,6 +2802,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
         />
       </td>
       <td className="px-4 py-3 text-center"><ClientNoResponseCheckbox client={client} /></td>
+      <td className="px-4 py-3 text-center"><ClientTaoufikCheckbox client={client} /></td>
       <td className="px-4 py-3 text-right">
         <span className={`font-semibold text-sm ${client.solde < 0 ? 'text-red-600' : client.solde > 0 ? 'text-green-600' : 'text-gray-500'}`}>
           {fmt(client.solde)}
@@ -2823,7 +2820,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
           ? <span className="font-semibold text-sm text-emerald-700">{fmt(client.montant_garantie)}</span>
           : <span className="text-gray-300 text-xs">-</span>}
       </td>
-      <td className={`px-4 py-3 text-right border-l ${noResponse ? 'border-orange-200' : 'bg-yellow-50/60 border-yellow-100'}`}>
+      <td className={`px-4 py-3 text-right border-l ${getClientHighlight(client).total}`}>
         {client.total_cumule !== null && client.total_cumule !== undefined
           ? <span className={`font-bold text-sm ${client.total_cumule > 0 ? 'text-red-600' : client.total_cumule < 0 ? 'text-green-600' : 'text-gray-500'}`}>
               {fmt(client.total_cumule)}
@@ -2866,7 +2863,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
             <Edit className="w-4 h-4" />
           </button>
           {currentUser?.role === 'PDG' && <ContactArchiveButton id={client.id} name={client.nom_complet || client.societe || 'Contact #' + client.id} />}
-          {currentUser?.role === 'PDG' && (
+          {canDeleteClient(currentUser) && (
             <button
               type="button"
               onClick={(e) => {
@@ -2973,6 +2970,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
           <td className="px-4 py-3 text-right text-gray-400 text-xs">—</td>
           <td className="px-4 py-3 text-gray-400 text-xs text-center">-</td>
           <td className="px-4 py-3" />
+          <td className="px-4 py-3" />
           <td className="px-4 py-3 text-right">
             <span className={`font-semibold text-sm ${groupSolde < 0 ? 'text-red-600' : groupSolde > 0 ? 'text-green-600' : 'text-gray-500'}`}>
               {fmt(groupSolde)}
@@ -3001,11 +2999,10 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
   const renderMobileClient = (client: Contact, key: string) => {
     const id = Number(client.id);
     const blocked = Boolean(Number(client.bloque ?? 0));
-    const noResponse = Boolean(Number(client.ne_repond_pas ?? 0));
     const commentsOpen = openCommentsClientId === id;
     const commentCount = commentCounts[id]?.total ?? 0;
-    return <article key={key} className={`rounded-xl border p-4 shadow-sm ${noResponse ? 'border-orange-300 bg-orange-100' : blocked ? 'border-red-200 bg-red-50/60' : 'border-gray-200 bg-white'}`}>
-      <div className="mb-2"><ClientNoResponseCheckbox client={client} showLabel /></div>
+    return <article key={key} className={`rounded-xl border p-4 shadow-sm ${getClientHighlight(client).card}`}>
+      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1"><ClientNoResponseCheckbox client={client} showLabel /><ClientTaoufikCheckbox client={client} showLabel /></div>
       <div className="flex items-start gap-3"><input type="checkbox" checked={selectedListIds.has(id)} onChange={() => toggleListRowSelection(id)} aria-label={`Sélectionner ${client.nom_complet || client.societe || id} pour impression`} className="mt-1 h-5 w-5 shrink-0 accent-blue-600" /><div className="min-w-0 flex-1"><Link to={`/clients/${id}`} onClick={() => handleRowClick(id, false)} className="text-left text-base font-bold leading-tight text-gray-900 underline-offset-2 hover:underline">{client.nom_complet || client.societe || `Client #${id}`}</Link><p className="mt-1 font-mono text-xs text-gray-500">ID {id}{client.reference && ` · Réf ${client.reference}`}</p></div>{blocked && <span className="rounded bg-red-100 px-2 py-1 text-xs font-semibold text-red-700">Bloqué</span>}</div>
       {client.societe && <p className="mt-3 flex items-start gap-2 text-sm text-gray-700"><Building2 className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />{client.societe}</p>}
       <div className="mt-3 space-y-1.5 text-xs text-gray-600">{client.telephone && <a href={`tel:${client.telephone}`} className="flex items-center gap-2"><Phone className="h-3.5 w-3.5 text-gray-400" />{client.telephone}</a>}{client.email && <a href={`mailto:${client.email}`} className="flex items-center gap-2 break-all"><Mail className="h-3.5 w-3.5 shrink-0 text-gray-400" />{client.email}</a>}{client.adresse && <p className="flex items-start gap-2"><MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" />{client.adresse}</p>}</div>
@@ -3018,7 +3015,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
         </div> : <span className="text-xs text-gray-400">Aucun paiement</span>}
       </div>
       {canUseComments && commentCounts[id]?.dernier_contenu && <p className="mt-3 line-clamp-2 text-xs text-gray-600"><MessageSquare className="mr-1 inline h-3.5 w-3.5 text-indigo-500" />{commentCounts[id].dernier_contenu}</p>}
-      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-3">{canUseReminders && <button type="button" onClick={() => setReminderClient(client)} className="min-h-9 rounded-lg border border-amber-200 px-2 text-xs text-amber-800">{client.rappel_date ? <ReminderBadge daysRemaining={client.rappel_jours_restants} date={client.rappel_date} /> : 'Définir rappel'}</button>}{canUseComments && <button type="button" onClick={() => setOpenCommentsClientId(prev => prev === id ? null : id)} className="min-h-9 rounded-lg border border-indigo-200 px-3 text-xs font-medium text-indigo-700">Commentaires {commentCount > 0 && `(${commentCount})`}</button>}<Link to={`/clients/${id}`} onClick={() => handleRowClick(id, false)} className="inline-flex min-h-9 items-center rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white">Voir détails</Link><button type="button" onClick={() => handleEdit(client)} className="min-h-9 rounded-lg border border-blue-200 px-3 text-xs font-medium text-blue-700">Modifier</button>{currentUser?.role === 'PDG' && <ContactArchiveButton id={client.id} name={client.nom_complet || client.societe || 'Contact #' + client.id} compact={false} />}{currentUser?.role === 'PDG' && <button type="button" onClick={() => handleDelete(client)} className="min-h-9 rounded-lg border border-red-200 px-3 text-xs font-medium text-red-700">Supprimer</button>}</div>
+      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-3">{canUseReminders && <button type="button" onClick={() => setReminderClient(client)} className="min-h-9 rounded-lg border border-amber-200 px-2 text-xs text-amber-800">{client.rappel_date ? <ReminderBadge daysRemaining={client.rappel_jours_restants} date={client.rappel_date} /> : 'Définir rappel'}</button>}{canUseComments && <button type="button" onClick={() => setOpenCommentsClientId(prev => prev === id ? null : id)} className="min-h-9 rounded-lg border border-indigo-200 px-3 text-xs font-medium text-indigo-700">Commentaires {commentCount > 0 && `(${commentCount})`}</button>}<Link to={`/clients/${id}`} onClick={() => handleRowClick(id, false)} className="inline-flex min-h-9 items-center rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white">Voir détails</Link><button type="button" onClick={() => handleEdit(client)} className="min-h-9 rounded-lg border border-blue-200 px-3 text-xs font-medium text-blue-700">Modifier</button>{currentUser?.role === 'PDG' && <ContactArchiveButton id={client.id} name={client.nom_complet || client.societe || 'Contact #' + client.id} compact={false} />}{canDeleteClient(currentUser) && <button type="button" onClick={() => handleDelete(client)} className="min-h-9 rounded-lg border border-red-200 px-3 text-xs font-medium text-red-700">Supprimer</button>}</div>
       <label className="mt-3 flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={blocked} onChange={() => handleToggleClientBloque(client)} className="h-4 w-4 accent-orange-600" />Client bloqué</label>
       {canUseComments && commentsOpen && <div className="mt-3 border-t border-indigo-100 pt-3"><ContactCommentsSection contactId={id} /></div>}
     </article>;
@@ -3157,6 +3154,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
                 <th className="text-right px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Dernier paiement</th>
                 <th className="text-center px-4 py-3 font-semibold text-gray-600">Bloque</th>
                 <th className="text-center px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Ne répond pas</th>
+                <th className="text-center px-4 py-3 font-semibold text-gray-600 whitespace-nowrap">Client Taoufik</th>
                 <th className="text-right px-4 py-3 font-semibold text-gray-600 cursor-pointer select-none hover:text-blue-600" onClick={() => handleSort('solde')}>
                   Solde <SortIcon col="solde" />
                 </th>

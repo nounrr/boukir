@@ -1,3 +1,5 @@
+import { canMarkClientTaoufik, parseClientTaoufik } from '../utils/clientTaoufik.js';
+import { canDeleteClient, canDeleteContact } from '../../shared/clientDeletionPermission.js';
 import { CONTACT_BALANCE_JOINS, TOTAL_CUMULE_EXPR, contactBalanceJoins } from '../utils/contactBalanceSql.js';
 import { buildContactLedger } from '../utils/contactLedger.js';
 import { correctValidatedClientBon } from '../utils/clientHistoryCorrection.js';
@@ -2212,7 +2214,8 @@ router.put('/:id', async (req, res) => {
       is_charge,
       is_remise_pour_maalem,
       bloque,
-      ne_repond_pas
+      ne_repond_pas,
+      client_taoufik
     } = req.body;
 
     const normalizeEmptyToNull = (value) => {
@@ -2243,12 +2246,19 @@ router.put('/:id', async (req, res) => {
 
     // Check if contact exists
     const [existing] = await pool.execute(
-      'SELECT id FROM contacts WHERE id = ? AND deleted_at IS NULL',
+      'SELECT id, type FROM contacts WHERE id = ? AND deleted_at IS NULL',
       [req.params.id]
     );
 
     if (existing.length === 0) {
       return res.status(404).json({ error: 'Contact not found' });
+    }
+
+    let taoufikValue;
+    if (client_taoufik !== undefined) {
+      if (!canMarkClientTaoufik(req.user)) return res.status(403).json({ error: 'Accès réservé aux employés.' });
+      taoufikValue = parseClientTaoufik(client_taoufik);
+      if ((type ?? existing[0].type) !== 'Client') return res.status(400).json({ error: 'Ce marquage est réservé aux clients.' });
     }
 
     // Build update query dynamically based on provided fields
@@ -2358,6 +2368,7 @@ router.put('/:id', async (req, res) => {
       updates.push('bloque = ?');
       params.push(bloque ? 1 : 0);
     }
+    if (taoufikValue !== undefined) { updates.push('client_taoufik = ?'); params.push(taoufikValue); }
     if (ne_repond_pas !== undefined) {
       if (typeof ne_repond_pas !== 'boolean' && ne_repond_pas !== 0 && ne_repond_pas !== 1) {
         return res.status(400).json({ error: 'Le champ ne_repond_pas doit être un booléen' });
@@ -2450,18 +2461,25 @@ router.put('/:id', async (req, res) => {
 // DELETE /api/contacts/:id - Soft delete contact
 router.delete('/:id', async (req, res) => {
   try {
+    if (!canDeleteClient(req.user)) {
+      return res.status(403).json({ error: 'Vous ne pouvez pas supprimer de clients.' });
+    }
     const requestedUpdatedBy = Number(req.body?.updated_by);
     const updatedBy = Number.isInteger(requestedUpdatedBy) && requestedUpdatedBy > 0
       ? requestedUpdatedBy
       : null;
 
     const [existing] = await pool.execute(
-      'SELECT id FROM contacts WHERE id = ? AND deleted_at IS NULL',
+      'SELECT id, type FROM contacts WHERE id = ? AND deleted_at IS NULL',
       [req.params.id]
     );
 
     if (existing.length === 0) {
       return res.status(404).json({ error: 'Contact not found' });
+    }
+
+    if (!canDeleteContact(req.user, existing[0].type)) {
+      return res.status(403).json({ error: 'Votre autorisation de suppression est limitée aux clients.' });
     }
 
     const [result] = await pool.execute(

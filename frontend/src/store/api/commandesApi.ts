@@ -24,7 +24,7 @@ export const commandesApi = apiSlice.injectEndpoints({
         method: 'POST',
         body: commandeData
       }),
-      invalidatesTags: ['Commande', 'Product']
+      invalidatesTags: ['Commande', 'Product', 'PurchasePriceReview']
     }),
 
     // Mettre à jour une commande
@@ -36,7 +36,8 @@ export const commandesApi = apiSlice.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { id }) => [
         { type: 'Commande', id },
-        'Commande'
+        'Commande',
+        'PurchasePriceReview'
       ]
     }),
 
@@ -48,7 +49,8 @@ export const commandesApi = apiSlice.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { id }) => [
         { type: 'Commande', id },
-        'Commande'
+        'Commande',
+        'PurchasePriceReview'
       ]
     })
   })

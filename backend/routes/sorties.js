@@ -1,3 +1,5 @@
+import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
+import { historyItemPurchasePriceExpr } from '../utils/historyPurchasePrice.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
 import express from 'express';
@@ -67,6 +69,7 @@ router.get('/', async (_req, res) => {
               'quantite', si.quantite,
               'prix_unitaire', si.prix_unitaire,
               'prix_achat', COALESCE(ps.prix_achat, p.prix_achat),
+              'prix_achat_unite', ${historyItemPurchasePriceExpr('si')},
               'cout_revient', ${averageSnapshotCoutRevientExpr('si')},
               'remise_pourcentage', si.remise_pourcentage,
               'remise_montant', COALESCE(NULLIF(si.remise_montant, 0), (
@@ -199,6 +202,7 @@ router.get('/:id', async (req, res) => {
               'quantite', si.quantite,
               'prix_unitaire', si.prix_unitaire,
               'prix_achat', COALESCE(ps.prix_achat, p.prix_achat),
+              'prix_achat_unite', ${historyItemPurchasePriceExpr('si')},
               'cout_revient', ${averageSnapshotCoutRevientExpr('si')},
               'remise_pourcentage', si.remise_pourcentage,
               'remise_montant', COALESCE(NULLIF(si.remise_montant, 0), (
@@ -421,7 +425,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       const recomputed = (Array.isArray(items) ? items : []).reduce(
         (s, r) => s + (Number(r?.quantite || 0) * Number(r?.prix_unitaire || 0)),
         0
-      );
+      ) + (req.freeBon?.total || 0);
       await connection.execute('UPDATE bons_sortie SET montant_total = ? WHERE id = ?', [recomputed, sortieId]);
     }
 
@@ -445,6 +449,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
   await saveBonGerantNumber(connection, 'bons_sortie', sortieId, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Sortie',sortieId,req);
     await connection.commit();
   const numero = `SOR${String(sortieId).padStart(2, '0')}`;
   res.status(201).json({ message: 'Bon de sortie créé avec succès', id: sortieId, numero });
@@ -547,7 +552,7 @@ router.put('/:id', async (req, res) => {
       });
 
       items = sanitizedItems;
-      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0) + (req.freeBon?.total || 0);
       date_creation = oldBon.date_creation;
       client_id = oldBon.client_id;
       fournisseur_id = oldBon.fournisseur_id;
@@ -704,7 +709,7 @@ router.put('/:id', async (req, res) => {
       const recomputed = (Array.isArray(items) ? items : []).reduce(
         (s, r) => s + (Number(r?.quantite || 0) * Number(r?.prix_unitaire || 0)),
         0
-      );
+      ) + (req.freeBon?.total || 0);
       await connection.execute('UPDATE bons_sortie SET montant_total = ? WHERE id = ?', [recomputed, id]);
     }
 
@@ -748,6 +753,7 @@ router.put('/:id', async (req, res) => {
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'bons_sortie', id, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Sortie',id,req);
     await connection.commit();
     res.json({ message: 'Bon de sortie mis à jour avec succès' });
   } catch (error) {
@@ -923,6 +929,7 @@ router.delete('/:id', async (req, res) => {
     await connection.execute('DELETE FROM sortie_items WHERE bon_sortie_id = ?', [id]);
     await connection.execute('DELETE FROM bons_sortie WHERE id = ?', [id]);
 
+    await saveBonFreeLines(connection,'Sortie',id,req);
     await connection.commit();
     res.json({ success: true, id: Number(id) });
   } catch (error) {
@@ -1049,6 +1056,7 @@ router.post('/:id/mark-avoir', async (req, res) => {
       [id]
     );
 
+    await copyBonFreeLines(connection,'Sortie',id,'Avoir',avoirId);
     await connection.commit();
   return res.json({ success: true, avoir_id: avoirId, numero: finalNumero });
   } catch (error) {

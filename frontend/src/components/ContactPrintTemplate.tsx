@@ -90,13 +90,6 @@ const getProductHistorySnapshotLabel = (item: any) => {
   return snapshotId != null && snapshotId !== '' ? `SNAP-${snapshotId}` : '';
 };
 
-const getProductHistoryReference = (item: any) => {
-  if (item?.syntheticInitial) return 'â€”';
-  const baseRef = item?.product_reference || 'â€”';
-  const snapshotLabel = getProductHistorySnapshotLabel(item);
-  return snapshotLabel ? `${baseRef} / ${snapshotLabel}` : baseRef;
-};
-
 const groupProductHistoryRowsForPrint = (rows: any[]) => {
   const result: any[] = [];
   const groups = new Map<string, any>();
@@ -372,7 +365,7 @@ const ContactPrintTemplate: React.FC<ContactPrintTemplateProps> = ({
               <span className="font-semibold">Nom:</span> {contactDisplayName}
             </span>
             <span>
-              <span className="font-semibold">Service de charge:</span> <strong>06.66.21.66.57</strong>
+              <span className="font-semibold">Service de charge:</span> <strong>06.50.02.22.42</strong>
             </span>
           </div>
         </div>

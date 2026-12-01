@@ -1,3 +1,5 @@
+import {useGetEmployeeBonsAccessQuery} from '../../store/api/employeeBonsApi';
+import { useGetPurchasePriceReviewAccessQuery } from '../../store/api/purchasePriceReviewsApi';
 import { useGetFacturesAccessQuery } from '../../store/api/facturesApi';
 import { useGetProjetsAccessQuery } from '../../store/api/projetsApi';
 import React, { useState } from 'react';
@@ -30,6 +32,7 @@ interface MobileBottomNavProps {
 const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false }) => {
   const { user } = useAuth();
   const { data: factureAccess } = useGetFacturesAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
+  const {data:employeeBonsAccess}=useGetEmployeeBonsAccessQuery(undefined,{skip:!user?.role,refetchOnFocus:true});
   const { data: projetAccess } = useGetProjetsAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
   const { data: deliveryAccess } = useDeliveryAccessQuery(undefined, { skip: !user, pollingInterval: 30000, refetchOnFocus: true });
   const navigate = useNavigate();
@@ -47,6 +50,8 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
     refetchOnFocus: true,
   });
   const canViewSalePriceCorrections = user?.role === 'PDG' || salePriceCorrectionAccess?.allowed === true;
+  const { data: purchaseReviewAccess } = useGetPurchasePriceReviewAccessQuery(undefined, { skip: !user?.role, refetchOnFocus: true });
+  const canViewPurchaseReviews = purchaseReviewAccess?.allowed === true;
   const { data: archivedProductsAccess } = useGetArchivedProductsAccessQuery(undefined, {
     skip: !user?.role,
     pollingInterval: 30000,
@@ -59,12 +64,14 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
       key: 'ops', label: 'Opérations', icon: FileText,
       items: [
         { name: 'Bons', to: '/bons', show: true },
+        {name:'Bons employés',to:'/bons-employes',show:employeeBonsAccess?.allowed===true},
         { name: 'Produits archivés', to: '/products/archived', show: canViewArchivedProducts },
         { name: 'Projets', to: '/projets', show: projetAccess?.allowed === true },
         { name: 'Factures', to: '/factures', show: factureAccess?.allowed === true },
         { name: 'Livraisons', to: '/livraisons', show: deliveryAccess?.allowed === true },
         { name: 'Stats livraisons', to: '/livraisons/statistiques', show: deliveryAccess?.allowed === true },
         { name: 'Véhicules', to: '/vehicules', show: true },
+        { name: 'GPS', to: '/gps', show: true },
         { name: 'Employés', to: '/employees', show: canManageEmployees(user) },
         { name: 'Employés archivés', to: '/employees/archive', show: canAccessEmployeePage(user, 'archives') },
         { name: 'Salaires', to: '/salaires', show: canAccessEmployeePage(user, 'salary_details') },
@@ -95,17 +102,20 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
         { name: 'Produits archivés', to: '/products/archived', show: canViewArchivedProducts },
         { name: 'Solver prix achat', to: '/solver-prix-achat', show: user?.role === 'PDG' },
         { name: 'Correction prix ventes', to: '/products/sale-price-corrections', show: canViewSalePriceCorrections },
+        { name: 'Hausses prix d’achat', to: '/products/purchase-price-reviews', show: canViewPurchaseReviews },
       ],
     },
     {
       key: 'bons', label: 'Bons', icon: FileText,
       items: [
         { name: 'Bons', to: '/bons', show: true },
+        {name:'Bons employés',to:'/bons-employes',show:employeeBonsAccess?.allowed===true},
         { name: 'Projets', to: '/projets', show: projetAccess?.allowed === true },
         { name: 'Factures', to: '/factures', show: factureAccess?.allowed === true },
         { name: 'Livraisons', to: '/livraisons', show: deliveryAccess?.allowed === true },
         { name: 'Stats livraisons', to: '/livraisons/statistiques', show: deliveryAccess?.allowed === true },
         { name: 'Véhicules', to: '/vehicules', show: true },
+        { name: 'GPS', to: '/gps', show: true },
         { name: 'Remises', to: '/remises', show: true },
       ],
     },
@@ -146,6 +156,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
       key: 'maalems', label: 'Maalems', icon: HardHat,
       items: [
         { name: 'Demandes de service', to: '/service-requests', show: user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus' },
+        { name: 'Paiements Maalems', to: '/maalem-earnings', show: user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus' },
         { name: 'Avis Maalem', to: '/maalem-reviews', show: canViewMaalemReviews },
         { name: 'Maalems', to: '/maalems', show: user?.role === 'PDG' },
         { name: 'Catégories Maalem', to: '/maalem-categories', show: user?.role === 'PDG' },

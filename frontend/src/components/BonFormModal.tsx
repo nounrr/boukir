@@ -2017,7 +2017,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
     setUnitPriceRaw(() => {
       const next: Record<number, string> = {};
       (items || []).forEach((it: any, idx: number) => {
-        const v = bonType === 'Commande' ? it?.prix_achat : it?.prix_unitaire;
+        const v = bonType === 'Commande' && it?.line_mode !== 'detail' ? it?.prix_achat : it?.prix_unitaire;
         next[idx] = v === undefined || v === null ? '' : String(v);
       });
       return next;
@@ -2104,7 +2104,8 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
 
   const appendDetailedItem = () => {
     const current = formikRef.current?.values ?? { items: [] };
-    const currentItems = Array.isArray(current.items) ? current.items : [];
+    const rawItems = Array.isArray(current.items) ? current.items : [];
+    const currentItems = rawItems.length===1 && !rawItems[0]?.product_id && !rawItems[0]?.designation_custom && !Number(rawItems[0]?.quantite) ? [] : rawItems;
     const startIndex = currentItems.length;
 
     formikRef.current?.setFieldValue('items', [...currentItems, createDetailedItem()]);
@@ -2648,7 +2649,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
         const quantite = Number(it.quantite ?? it.qty ?? 0) || 0;
         const total = quantite * prix_unitaire;
         const normalizedProductId = it.product_id ?? it.produit_id ?? it.productId ?? it.product?.id ?? it.produit?.id;
-        const isFreeChargeLine = ['Charge', 'AvoirCharge'].includes(String(initialValues?.type || currentTab || '')) && !normalizedProductId;
+        const isFreeChargeLine = !normalizedProductId && (it.line_mode === 'detail' || ['Charge', 'AvoirCharge'].includes(String(initialValues?.type || currentTab || '')));
         const normalizedDesignation = it.designation ?? it.product_designation ?? it.product?.designation ?? it.produit?.designation ?? '';
 
         return {
@@ -3323,7 +3324,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       return;
     }
 
-    if (values.type === 'Charge' || values.type === 'AvoirCharge') {
+    {
       const invalidDesignationRows = Array.isArray(values?.items)
         ? values.items
             .map((item: any, idx: number) => {
@@ -3424,7 +3425,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       
       // Pour bon Commande, utiliser prix_achat; pour autres types (y compris Charge), prix_unitaire
       // Lire depuis unitPriceRaw en priorité (valeur saisie) pour éviter le décalage avec onBlur async
-      const priceField = values.type === 'Commande' ? 'prix_achat' : 'prix_unitaire';
+      const priceField = values.type === 'Commande' && item?.line_mode !== 'detail' ? 'prix_achat' : 'prix_unitaire';
       const enteredPrice = unitPriceRaw[idx] !== undefined && unitPriceRaw[idx] !== ''
         ? parseFloat(normalizeDecimal(unitPriceRaw[idx])) || 0
         : (typeof item[priceField] === 'string'
@@ -3580,6 +3581,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       created_by: user?.id || 1,
       // N'envoyer livraisons que si au moins un véhicule est défini
       livraisons: livraisonsClean.length ? livraisonsClean : undefined,
+      free_lines_version: 1,
       items: (requestType === 'Charge' || requestType === 'AvoirCharge')
         ? values.items.flatMap((item: any, idx: number) => {
             const q = parseFloat(normalizeDecimal(qtyRaw[idx] ?? String(item.quantite ?? ''))) || 0;
@@ -3616,6 +3618,13 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
             }];
           })
         : values.items.flatMap((item: any, idx: number) => {
+        if (item?.line_mode === 'detail') {
+          const q = parseFloat(normalizeDecimal(qtyRaw[idx] ?? String(item.quantite ?? ''))) || 0;
+          const price = parseFloat(normalizeDecimal(unitPriceRaw[idx] ?? String(item.prix_unitaire ?? ''))) || 0;
+          return [{line_mode:'detail',product_id:null,variant_id:null,unit_id:null,product_snapshot_id:null,
+            designation_custom:String(item.designation_custom || item.designation || '').trim(),
+            designation:String(item.designation_custom || item.designation || '').trim(),quantite:q,prix_unitaire:price,total:q*price}];
+        }
         const q =
           parseFloat(normalizeDecimal(qtyRaw[idx] ?? String(item.quantite ?? ''))) || 0;
         // Lire depuis unitPriceRaw en priorité (valeur saisie) pour éviter le décalage avec onBlur async
@@ -3917,6 +3926,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       };
 
       cleanBonData.items = (cleanBonData.items || []).map((it: any, idx: number) => {
+        if (it?.line_mode === 'detail') return it;
         const ex = lockedItems[idx];
         if (!ex) return it;
         const q = Number(it?.quantite ?? 0) || 0;
@@ -4661,7 +4671,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
     // Calculer le montant du bon actuel en utilisant les valeurs passées en paramètre
     const montantBon = values.items.reduce((sum: number, item: any) => {
       const q = Number(item.quantite || 0);
-      const priceField = values.type === 'Commande' ? 'prix_achat' : 'prix_unitaire';
+      const priceField = values.type === 'Commande' && item?.line_mode !== 'detail' ? 'prix_achat' : 'prix_unitaire';
       const u = Number(item[priceField] || 0);
       return sum + q * u;
     }, 0) + Number(values.montant_ignorer || 0);
@@ -5590,7 +5600,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                     >
                       <Plus size={16} className="mr-1" /> Ajouter ligne
                     </button>
-                    {(values.type === 'Charge' || values.type === 'AvoirCharge') && (
+                    {(
                       <button
                         type="button"
                         disabled={isQtyOnlyEdit}
@@ -5771,7 +5781,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                                 setFieldValue(`items.${index}.designation_custom`, e.target.value);
                                                 setFieldValue(`items.${index}.designation`, e.target.value);
                                               }}
-                                              placeholder="Ex: Charge 1 mazot"
+                                              placeholder="Désignation du produit ou de la prestation"
                                               disabled={isQtyOnlyEdit}
                                             />
                                           ) : (
@@ -5902,9 +5912,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                   const showProfitColumn = showInternalPrices && ['Sortie','Comptant','Charge','Avoir','AvoirComptant'].includes(values.type);
                   const showCommandeSpecialColumns = values.type === 'Commande';
                   const showRemiseColumn = showRemisePanel && (values.type === 'Sortie' || values.type === 'Comptant');
-                  const visibleEntries = ((values.type === 'Charge' || values.type === 'AvoirCharge')
-                    ? values.items.map((row: any, index: number) => ({ row, index })).filter(({ row }: { row: any }) => row?.line_mode !== 'detail')
-                    : values.items.map((row: any, index: number) => ({ row, index })));
+                  const visibleEntries = values.items.map((row: any, index: number) => ({ row, index })).filter(({row}:any)=>row?.line_mode!=='detail');
                   const showSnapshotBarreColumn = values.type !== 'Commande' && visibleEntries.some(({ row }: any) => !!row?.unite_special);
                   const showPv2Toggle = !isEditMode && showBonPrices
                     && !['Commande', 'AvoirFournisseur', 'Charge', 'AvoirCharge'].includes(values.type);
@@ -5913,9 +5921,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                     : [];
                   const allPv2Applied = pv2EligibleEntries.length > 0
                     && pv2EligibleEntries.every(({ row, index }: any) => isRowPv2Applied(row, index));
-                  const detailedChargeEntries = (values.type === 'Charge' || values.type === 'AvoirCharge')
-                    ? values.items.map((row: any, index: number) => ({ row, index })).filter(({ row }: { row: any }) => row?.line_mode === 'detail')
-                    : [];
+                  const detailedChargeEntries = values.items.map((row: any, index: number) => ({ row, index })).filter(({row}:any)=>row?.line_mode==='detail');
                   const emptyColSpan = (showBonPrices ? 9 : 7) + (showRemiseColumn ? 1 : 0) + (showProfitColumn ? 1 : 0) + (showCommandeSpecialColumns ? 3 : 0) + (showSnapshotBarreColumn ? 1 : 0) + (isPDG ? 3 : 0);
 
                   return (
@@ -7785,10 +7791,10 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                         </FieldArray>
                       </div>
 
-                      {(values.type === 'Charge' || values.type === 'AvoirCharge') && (
+                      {(
                         <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4">
                           <div className="mb-3 flex items-center justify-between gap-3">
-                            <h4 className="text-sm font-semibold text-amber-900">Lignes détaillées</h4>
+                            <h4 className="text-sm font-semibold text-amber-900">Lignes détaillées · sans mouvement de stock</h4>
                             <span className="text-xs text-amber-700">
                               {detailedChargeEntries.length === 0
                                 ? 'Aucune ligne détaillée'
@@ -7805,7 +7811,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                               {detailedChargeEntries.map(({ row, index }: any) => {
                                 const chargeTotal = (Number(values.items[index]?.prix_unitaire) || 0) * (parseFloat(normalizeDecimal(qtyRaw[index] ?? String(row.quantite ?? ''))) || 0);
                                 return (
-                                  <div key={row._rowId || `charge-detail-${index}`} className="grid grid-cols-1 gap-3 rounded border border-amber-200 bg-white p-3">
+                                  <div key={row._rowId || `charge-detail-${index}`} className="grid grid-cols-1 gap-3 rounded border border-amber-200 bg-white p-3 md:grid-cols-[minmax(0,2fr)_minmax(5rem,1fr)_minmax(7rem,1fr)_auto]">
                                     <div>
                                       <label className="mb-1 block text-xs font-medium text-gray-700">Désignation</label>
                                       <textarea
@@ -7815,7 +7821,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                           setFieldValue(`items.${index}.designation_custom`, e.target.value);
                                           setFieldValue(`items.${index}.designation`, e.target.value);
                                         }}
-                                        placeholder="Ex: Charge 1 mazot"
+                                        placeholder="Désignation du produit ou de la prestation"
                                         disabled={isQtyOnlyEdit}
                                         rows={3}
                                       />
@@ -7842,7 +7848,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                     {(['prix_achat', 'cout_revient', 'prix_gros', 'prix_unitaire'] as const).filter((field) => showInternalPrices || field === 'prix_unitaire').map((field) => (
                                       <div key={field} className={field === 'prix_unitaire' ? '' : 'hidden'}>
                                         <label className="mb-1 block text-xs font-medium text-gray-700">
-                                          {field === 'prix_achat' ? 'Prix achat' : field === 'cout_revient' ? 'Cout revient' : field === 'prix_gros' ? 'Prix gros' : isProjectMode ? 'Prix unitaire' : 'Prix vente'}
+                                          {field === 'prix_achat' ? 'Prix achat' : field === 'cout_revient' ? 'Cout revient' : field === 'prix_gros' ? 'Prix gros' : values.type === 'Commande' ? 'Prix achat' : 'Prix unitaire'}
                                         </label>
                                         <input
                                           type="text"
@@ -7865,8 +7871,8 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         />
                                       </div>
                                     ))}
-                                    <div className="flex items-end justify-end gap-3 md:col-span-8">
-                                      <div className="hidden text-sm font-semibold text-gray-800">Total: {formatFull(chargeTotal)} DH</div>
+                                    <div className="flex items-end justify-end gap-3">
+                                      <div className="text-sm font-semibold text-gray-800">Total: {formatFull(chargeTotal)} DH</div>
                                       <button
                                         type="button"
                                         disabled={isQtyOnlyEdit}

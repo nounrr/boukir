@@ -133,7 +133,9 @@ router.get('/', async (req, res, next) => {
       color,        // Single or comma-separated colors
       unit,         // Single or comma-separated units
       in_stock_only, // Filter only in-stock products
-      sort = 'category', // category, newest, price_asc, price_desc, popular, promo
+      sort = 'category', // category, newest, price_asc, price_desc, popular, promo, random
+      seed,         // random: same seed = same order (pages never repeat a product); a new seed = a new order
+      ids,          // comma-separated product ids (visual search results): only those, in that order
       page = 1,     // Page number (starts from 1)
       limit = 50,   // Items per page
       per_page      // Alternative to limit
@@ -165,6 +167,14 @@ router.get('/', async (req, res, next) => {
       'COALESCE(p.non_stockable, 0) = 0'
     ];
     const params = [];
+
+    // Explicit list of products (visual search): at most 60 ids, kept in the given order.
+    const idList = [...new Set(String(ids ?? '').split(',').map((v) => Number.parseInt(v.trim(), 10)).filter((n) => Number.isSafeInteger(n) && n > 0))].slice(0, 60);
+    if (ids != null && ids !== '') {
+      if (idList.length === 0) return res.json({ products: [], pagination: { current_page: 1, per_page: 0, total_items: 0, total_pages: 0, has_previous: false, has_next: false, from: 0, to: 0 }, filters: {} });
+      whereConditions.push(`p.id IN (${idList.map(() => '?').join(',')})`);
+      params.push(...idList);
+    }
 
     // Stock filter
     if (inStockOnly) {
@@ -299,6 +309,8 @@ router.get('/', async (req, res, next) => {
       ? `LEFT JOIN category_product_order pco ON pco.product_id = p.id AND pco.category_id = ${orderingCategoryId}`
       : CATEGORY_PRODUCT_ORDER_JOIN;
     const defaultOrder = categoryBrandPriceOrderSql(offerPriceExpr, { groupCategory: !orderingCategoryId });
+    // MySQL RAND(n) with a constant seed is repeatable: page 2 continues page 1 without repeats.
+    const randomSeed = (Math.abs(Number.parseInt(String(seed ?? ''), 10)) % 2147483647) || 1;
     let orderBy;
     switch (sort) {
       case 'price_asc':
@@ -308,7 +320,14 @@ router.get('/', async (req, res, next) => {
         orderBy = `${offerPriceExpr} DESC, p.id ASC`;
         break;
       case 'promo':
-        orderBy = `p.pourcentage_promo DESC, ${categoryOrder}`;
+        // Promotions first, in a random order (seeded: a new seed per visit, the same across pages),
+        // then the rest of the catalogue, also at random.
+        orderBy = seed != null && seed !== ''
+          ? `(p.pourcentage_promo > 0) DESC, RAND(${randomSeed}), p.id ASC`
+          : `p.pourcentage_promo DESC, ${categoryOrder}`;
+        break;
+      case 'random':
+        orderBy = `RAND(${randomSeed}), p.id ASC`;
         break;
       case 'popular':
         // Could be based on sales count or views in the future
@@ -320,6 +339,9 @@ router.get('/', async (req, res, next) => {
         orderBy = defaultOrder;
         break;
     }
+
+    // Visual search order (validated integers only, so safe in SQL).
+    if (idList.length) orderBy = `FIELD(p.id, ${idList.join(',')})`;
 
     const whereClause = whereConditions.join(' AND ');
 

@@ -1,3 +1,4 @@
+import {saveBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
 import pool from '../db/pool.js';
@@ -161,6 +162,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
     await saveBonGerantNumber(connection, 'bons_vehicule', bonId, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Vehicule',bonId,req);
     await connection.commit();
     const numero = `VEH${String(bonId).padStart(2, '0')}`;
     res.status(201).json({ message: 'Bon véhicule créé avec succès', id: bonId, numero });
@@ -237,7 +239,7 @@ router.put('/:id', async (req, res) => {
       });
 
       items = sanitizedItems;
-      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0) + (req.freeBon?.total || 0);
       date_creation = oldBon.date_creation;
       vehicule_id = oldBon.vehicule_id;
       phone = oldBon.phone;
@@ -275,6 +277,7 @@ router.put('/:id', async (req, res) => {
     }
 
     await saveBonGerantNumber(connection, 'bons_vehicule', id, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Vehicule',id,req);
     await connection.commit();
     res.json({ message: 'Bon véhicule mis à jour avec succès' });
   } catch (error) {
@@ -373,6 +376,7 @@ router.delete('/:id', async (req, res) => {
 
     await connection.execute('DELETE FROM vehicule_items WHERE bon_vehicule_id = ?', [id]);
     await connection.execute('DELETE FROM bons_vehicule WHERE id = ?', [id]);
+    await saveBonFreeLines(connection,'Vehicule',id,req);
     await connection.commit();
     res.json({ success: true, id: Number(id) });
   } catch (error) {

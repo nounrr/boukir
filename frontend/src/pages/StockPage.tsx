@@ -1,3 +1,4 @@
+import { getStockVariantCostFields } from '../utils/stockVariantCosts';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { convertStockUnitPrices } from '../utils/stockUnitPrices';
 import { filterStockRowsByUnvalidatedName } from '../utils/stockNameValidation';
@@ -6,7 +7,7 @@ import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useMemo, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import type { Product, Category, ProductImageTarget } from '../types';
-import { Plus, Edit, Trash2, Search, Package, Settings, Eye, Printer, Download, FileSpreadsheet, GitMerge, Images, LoaderCircle, ImagePlus, Link2, BadgeCheck } from 'lucide-react';
+import { Plus, Edit, Trash2, Search, Package, Settings, Eye, Download, FileSpreadsheet, GitMerge, Images, LoaderCircle, ImagePlus, Link2, BadgeCheck } from 'lucide-react';
 import { selectProducts } from '../store/slices/productsSlice';
 import { selectCategories } from '../store/slices/categoriesSlice';
 import { useGetCategoriesQuery } from '../store/api/categoriesApi';
@@ -301,13 +302,6 @@ const StockPage: React.FC = () => {
     return Number.isFinite(n) ? n : Number(p?.quantite || 0);
   };
 
-  const getSnapshotAwarePrixAchat = (p: any) => {
-    const v = p?.snapshot_prix_achat_old;
-    const n = v === null || v === undefined ? null : Number(v);
-    if (n !== null && Number.isFinite(n) && n > 0) return n;
-    return Number(p?.prix_achat || 0);
-  };
-
   const getOldestPositiveSnapshotRow = (rows: any[] | null | undefined) => {
     if (!Array.isArray(rows) || rows.length === 0) return null;
     return rows.reduce((oldest: any, row: any) => {
@@ -589,6 +583,7 @@ const StockPage: React.FC = () => {
             variant_reference: variantReference,
             parent_reference: parentReference,
             prix_achat: variant.prix_achat,
+            ...getStockVariantCostFields(variant),
             prix_vente: variant.prix_vente,
             prix_vente_2: variant.prix_vente_2 ?? product.prix_vente_2,
             quantite: variant.stock_quantity,
@@ -1237,7 +1232,7 @@ const StockPage: React.FC = () => {
             onClick={async () => {
               if (!selectedProductForVariantClone) return;
 
-              const variantIds = selectedProductForVariantClone.variants
+              const variantIds = (selectedProductForVariantClone.variants ?? [])
                 .map((variant: any) => Number(variant.id))
                 .filter((id: number) => Number.isInteger(id) && id > 0);
               if (variantIds.length === 0) return;
@@ -1623,7 +1618,7 @@ const StockPage: React.FC = () => {
                 {showInternalPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix gros</th>)}
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente 2</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente 3</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" title="PV2 − 3 % · automatique">Prix vente 3</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
               </tr>
@@ -2001,7 +1996,7 @@ const StockPage: React.FC = () => {
                       );
                     })()}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-violet-800" title="PV3 = PV2 − 3 %">
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900" title="PV2 − 3 % · automatique">
                     {formatNum(getUnitDisplayPrices(product).prix_vente_3)} DH
                     <span className="text-[10px] text-gray-500 ml-1">/ {getSelectedUnitLabel(product)}</span>
                   </td>

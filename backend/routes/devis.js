@@ -1,3 +1,4 @@
+import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
 import express from 'express';
@@ -214,6 +215,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
     await saveBonGerantNumber(connection, 'devis', devisId, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Devis',devisId,req);
     await connection.commit();
     res.status(201).json({ message: 'Devis créé avec succès', id: devisId, numero: finalNumero });
   } catch (error) {
@@ -289,6 +291,7 @@ router.put('/:id', async (req, res) => {
     }
 
     await saveBonGerantNumber(connection, 'devis', id, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Devis',id,req);
     await connection.commit();
     res.json({ message: 'Devis mis à jour avec succès' });
   } catch (error) {
@@ -365,6 +368,7 @@ router.delete('/:id', async (req, res) => {
     // Supprimer le devis
     await connection.execute('DELETE FROM devis WHERE id = ?', [id]);
 
+    await saveBonFreeLines(connection,'Devis',id,req);
     await connection.commit();
     res.json({ success: true, id: Number(id) });
   } catch (error) {
@@ -477,6 +481,7 @@ router.post('/:id/transform', async (req, res) => {
       // Marquer le devis comme Accepté (si tu veux le forcer ici)
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
+      await copyBonFreeLines(connection,'Devis',id,'Sortie',sortieId);
       await connection.commit();
       return res.json({
         message: 'Devis transformé en bon de sortie',
@@ -522,6 +527,7 @@ router.post('/:id/transform', async (req, res) => {
       // Marquer le devis comme Accepté (si tu veux)
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
+      await copyBonFreeLines(connection,'Devis',id,'Commande',bcId);
       await connection.commit();
       return res.json({
         message: 'Devis transformé en bon de commande',
@@ -574,6 +580,7 @@ router.post('/:id/transform', async (req, res) => {
       // Marquer le devis comme Accepté si souhaité
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
+      await copyBonFreeLines(connection,'Devis',id,'Comptant',bctId);
       await connection.commit();
       return res.json({
         message: 'Devis transformé en bon comptant',

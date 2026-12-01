@@ -83,6 +83,7 @@ test('stock Excel uses every snapshot total and falls back only when none exist'
   assert.equal(rows[1].Stock, 7);
   assert.equal(rows[1]['Prix vente'], 175);
   assert.equal(rows[1]['Prix vente 2'], 155.25);
+  assert.equal(rows[1]['Prix vente 3'], 150.5925);
   assert.equal(rows[1]['Est dans un snapshot'], 'Oui');
   assert.equal(rows[2].Stock, 12);
   assert.equal(rows[2]['Est dans un snapshot'], 'Non');

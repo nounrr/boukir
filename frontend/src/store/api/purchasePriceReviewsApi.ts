@@ -1,0 +1,39 @@
+import { apiSlice } from './apiSlice';
+
+export type PurchaseReviewPrices = {
+  sale_price: number; sale_price_2: number; cost_price: number; wholesale_price: number;
+};
+export type PurchasePriceReview = PurchaseReviewPrices & {
+  id: number; revision: number; bon_commande_id: number; numero: string;
+  date_creation: string; fournisseur_nom: string | null; product_id: number; variant_id: number | null;
+  designation: string; reference: string | null; variant_label: string | null; image_url: string | null; base_unit: string;
+  previous_purchase_price: number; purchase_price: number; percentage: number;
+  previous_sale_price: number; previous_sale_price_2: number; previous_cost_price: number; previous_wholesale_price: number;
+  status: 'pending' | 'applied' | 'dismissed' | 'cancelled' | 'superseded';
+  created_at: string; decided_at: string | null; decided_by_name: string | null;
+};
+export type PurchaseReviewDecision = { id: number; revision: number; prices: PurchaseReviewPrices };
+export const purchasePriceReviewsApi = apiSlice.injectEndpoints({
+  endpoints: builder => ({
+    getPurchasePriceReviewAccess: builder.query<{ allowed: boolean; can_validate: boolean }, void>({
+      query: () => '/purchase-price-reviews/access', providesTags: ['PurchasePriceReview'],
+    }),
+    getPurchasePriceReviews: builder.query<{
+      data: PurchasePriceReview[]; total: number; page: number; limit: number;
+    }, { status: 'pending' | 'history'; page: number; limit: number; search: string }>({
+      query: params => ({ url: '/purchase-price-reviews', params }), providesTags: ['PurchasePriceReview'],
+    }),
+    applyPurchasePriceReviews: builder.mutation<{ success: boolean; count: number }, { items: PurchaseReviewDecision[] }>({
+      query: body => ({ url: '/purchase-price-reviews/apply', method: 'POST', body }),
+      invalidatesTags: (_result, error) => error ? [] : ['PurchasePriceReview', 'Product', 'Commande', 'Bon'],
+    }),
+    dismissPurchasePriceReviews: builder.mutation<{ success: boolean; count: number }, { items: { id: number; revision: number }[] }>({
+      query: body => ({ url: '/purchase-price-reviews/dismiss', method: 'POST', body }),
+      invalidatesTags: (_result, error) => error ? [] : ['PurchasePriceReview'],
+    }),
+  }),
+});
+export const {
+  useGetPurchasePriceReviewAccessQuery, useGetPurchasePriceReviewsQuery,
+  useApplyPurchasePriceReviewsMutation, useDismissPurchasePriceReviewsMutation,
+} = purchasePriceReviewsApi;

@@ -180,6 +180,8 @@ export interface Category {
   ai_image_cost_estimated?: boolean | number;
   ai_image_model?: string | null;
   ai_image_quality?: string | null;
+  /** Real products whose photos were used for the last AI image (returned by generate-image). */
+  ai_image_source_products?: { id: number; designation: string }[];
   parent_id?: number | null;
   sort_order?: number | null;
   created_by?: number;
@@ -218,6 +220,7 @@ export interface ProductVariant {
     prix_vente_pourcentage?: number;
     prix_vente: number;
     prix_vente_2?: number;
+  readonly prix_vente_3?: number;
     stock_quantity: number;
   image_url?: string | null;
   gallery?: Array<{
@@ -360,6 +363,7 @@ export interface Product {
   prix_vente_pourcentage: number;
   prix_vente: number;
   prix_vente_2?: number;
+  readonly prix_vente_3?: number;
   est_service: boolean;
   rappel_non_calcule?: boolean;
   non_stockable?: boolean;
@@ -420,6 +424,7 @@ export interface CreateProductData {
   prix_gros_pourcentage?: number;
   prix_vente_pourcentage?: number;
   prix_vente_2?: number;
+  readonly prix_vente_3?: number;
   est_service?: boolean;
   rappel_non_calcule?: boolean;
   non_stockable?: boolean;
@@ -559,6 +564,8 @@ export interface CreateContactData {
 
 // Types pour les véhicules
 export interface Vehicule {
+  /** Legacy creation date sent by some endpoints (else created_at). */
+  date_creation?: string;
   id: number;
   nom: string;
   marque?: string;
@@ -608,6 +615,8 @@ export interface CreateVehiculeData {
 
 // Types pour les bons
 export interface Bon {
+  /** Sortie / avoir sold to a supplier (bons « vendre au fournisseur »). */
+  vendre_au_fournisseur?: boolean | number | null;
   id: number;
   numero?: string;
   type: 'Commande' | 'Sortie' | 'Comptant' | 'Charge' | 'AvoirCharge' | 'Avoir' | 'AvoirFournisseur' | 'AvoirComptant' | 'Devis' | 'Vehicule' | 'Ecommerce' | 'AvoirEcommerce';
@@ -702,7 +711,7 @@ export interface Payment {
   contact_id: number | null; // ID du client ou fournisseur
   payment?: number;
   remise_account_id?: number | null;
-  remise_account_type?: 'client-remise' | 'client_abonne' | null;
+  remise_account_type?: 'client-remise' | 'client_abonne' | 'direct-client' | null;
   remise_account_name?: string | null;
   bon_id?: number;
   bon_type?: string | null; // Type du bon (pour éviter collisions d'IDs entre tables)
@@ -742,7 +751,7 @@ export interface CreatePaymentData {
   contact_id: number | null;
   payment?: number;
   remise_account_id?: number | null;
-  remise_account_type?: 'client-remise' | 'client_abonne' | null;
+  remise_account_type?: 'client-remise' | 'client_abonne' | 'direct-client' | null;
   remise_account_name?: string | null;
   bon_id?: number;
   bon_type?: string | null;

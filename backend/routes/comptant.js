@@ -1,3 +1,4 @@
+import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { ensureComptantPaymentCompletionSchema, trackComptantPaymentCompletion } from '../utils/comptantPaymentCompletion.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
@@ -1012,7 +1013,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       const recomputed = (Array.isArray(items) ? items : []).reduce(
         (s, r) => s + (Number(r?.quantite || 0) * Number(r?.prix_unitaire || 0)),
         0
-      );
+      ) + (req.freeBon?.total || 0);
       await connection.execute('UPDATE bons_comptant SET montant_total = ? WHERE id = ?', [recomputed, comptantId]);
       montantTotalForPayments = recomputed;
     }
@@ -1083,6 +1084,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
   await saveBonGerantNumber(connection, 'bons_comptant', comptantId, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Comptant',comptantId,req);
     await connection.commit();
   const numero = `COM${String(comptantId).padStart(2, '0')}`;
   res.status(201).json({ message: 'Bon comptant créé avec succès', id: comptantId, numero });
@@ -1190,7 +1192,7 @@ router.put('/:id', async (req, res) => {
       });
 
       items = sanitizedItems;
-      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      montant_total = sanitizedItems.reduce((s, r) => s + (Number(r.total) || 0), 0) + (req.freeBon?.total || 0);
       montant_ignorer = oldBon.montant_ignorer;
       mode_paiement = oldBon.mode_paiement;
       date_creation = oldBon.date_creation;
@@ -1430,7 +1432,7 @@ router.put('/:id', async (req, res) => {
       const recomputed = (Array.isArray(items) ? items : []).reduce(
         (s, r) => s + (Number(r?.quantite || 0) * Number(r?.prix_unitaire || 0)),
         0
-      );
+      ) + (req.freeBon?.total || 0);
       await connection.execute('UPDATE bons_comptant SET montant_total = ? WHERE id = ?', [recomputed, id]);
     }
 
@@ -1487,6 +1489,7 @@ router.put('/:id', async (req, res) => {
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'bons_comptant', id, req.body?.numero_gerant, req.user);
+    await saveBonFreeLines(connection,'Comptant',id,req);
     await connection.commit();
     res.json({ message: 'Bon comptant mis à jour avec succès' });
   } catch (error) {
@@ -1541,6 +1544,7 @@ router.delete('/:id', async (req, res) => {
     await connection.execute('DELETE FROM comptant_items WHERE bon_comptant_id = ?', [id]);
     await connection.execute('DELETE FROM bons_comptant WHERE id = ?', [id]);
 
+    await saveBonFreeLines(connection,'Comptant',id,req);
     await connection.commit();
     res.json({ success: true, id: Number(id) });
   } catch (error) {
@@ -1782,6 +1786,7 @@ router.post('/:id/mark-avoir', async (req, res) => {
     await connection.execute('UPDATE bons_comptant SET statut = "Avoir", updated_at = NOW() WHERE id = ?', [id]);
     await connection.execute('DELETE FROM payments WHERE payment_group_id = ?', [comptantRemisePaymentGroupId(id)]);
 
+    await copyBonFreeLines(connection,'Comptant',id,'Avoir',avoirId);
     await connection.commit();
   return res.json({ success: true, avoir_id: avoirId, numero: finalNumero });
   } catch (error) {

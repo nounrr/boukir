@@ -1,3 +1,5 @@
+import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
+import { formatClientHistoryPurchasePrice } from '../utils/clientHistoryPurchasePrice';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button } from './ui/button';
@@ -8,6 +10,7 @@ import { showSuccess } from '../utils/notifications';
 import BonModificationNote from './BonModificationNote';
 
 export type HistoryCorrectionItem = {
+  line_mode?: string;
   id: number;
   designation?: string;
   product_id: number;
@@ -15,6 +18,8 @@ export type HistoryCorrectionItem = {
   product_snapshot_id?: number | null;
   quantite: number | string;
   prix_unitaire: number | string;
+  prix_achat?: number | string | null;
+  prix_achat_unite?: number | string | null;
 };
 
 export type HistoryCorrectionDocument = {
@@ -40,6 +45,7 @@ export default function ClientHistoryCorrectionDialog({ document, kind, clientId
   const [correctBon, { isLoading: savingBon }] = useCorrectClientBonLinesMutation();
   const [correctPayment, { isLoading: savingPayment }] = useCorrectClientPaymentAmountMutation();
   const [error, setError] = useState('');
+  const showPurchasePrice = useCanViewInternalPrices();
   const initialAmount = Number(document.montant_total ?? document.montant ?? 0);
   const [amount, setAmount] = useState(String(initialAmount));
   const [lines, setLines] = useState(() => (document.items ?? []).map(item => ({
@@ -72,7 +78,7 @@ export default function ClientHistoryCorrectionDialog({ document, kind, clientId
           expectedStatus: document.statut === 'Validé' ? 'Validé' : 'En attente',
         }).unwrap();
       } else {
-        const edits = lines.map(line => ({
+        const edits = lines.filter(line=>line.line_mode!=='detail').map(line => ({
           id: line.id,
           expectedQuantity: Number(line.quantite),
           expectedUnitPrice: Number(line.prix_unitaire),
@@ -100,12 +106,12 @@ export default function ClientHistoryCorrectionDialog({ document, kind, clientId
   const inputClass = 'mt-1 block w-full rounded-md border-gray-300 text-right text-sm tabular-nums focus:border-blue-500 focus:ring-blue-500';
   return (
     <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
-      <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto rounded-xl">
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-3xl overflow-y-auto rounded-xl">
         <DialogHeader>
           <DialogTitle>{title} {document.numero || '#' + document.id}</DialogTitle>
           <DialogDescription>
             {payment ? 'Saisissez le montant du paiement. Son statut est conservé.'
-              : 'Modifiez la quantité ou le prix unitaire des lignes. Le statut Validé est conservé.'}
+              : 'Modifiez la quantité ou le prix unitaire des lignes. Le statut Validé est conservé.' + (showPurchasePrice ? ' Le prix d’achat est affiché en lecture seule, par unité du bon.' : '')}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4" onClick={event => event.stopPropagation()}>
@@ -122,23 +128,30 @@ export default function ClientHistoryCorrectionDialog({ document, kind, clientId
           ) : (
             <div className="divide-y divide-gray-100 rounded-lg border border-gray-200">
               {lines.map(line => (
-                <div key={line.id} className="grid gap-3 p-3 sm:grid-cols-[1fr_6rem_8rem] sm:items-center">
+                <div key={line.id} className={`grid gap-3 p-3 sm:items-center ${showPurchasePrice ? 'sm:grid-cols-[minmax(0,1fr)_8rem_6rem_8rem]' : 'sm:grid-cols-[1fr_6rem_8rem]'}`}>
                   <div>
                     <div className="text-sm font-medium text-gray-900">{line.designation || 'Produit #' + line.product_id}</div>
                     <div className="text-xs text-gray-600">
-                      Ligne #{line.id}{line.variant_id ? ' · Variante #' + line.variant_id : ''}
+                      {line.line_mode==='detail'?'Ligne libre':'Ligne #'+line.id}{line.variant_id ? ' · Variante #' + line.variant_id : ''}
                       {line.product_snapshot_id ? ' · Lot #' + line.product_snapshot_id : ''}
+                      {line.line_mode==='detail' && <span className="block">Ligne libre : modifiable depuis la page Bons.</span>}
                     </div>
                   </div>
+                  {showPurchasePrice && <label className="text-xs font-medium text-gray-700">
+                    Prix d’achat (DH)
+                    <input className={inputClass + ' bg-gray-100 text-gray-700'} aria-label={"Prix d’achat ligne " + line.id}
+                      value={formatClientHistoryPurchasePrice(line)} readOnly tabIndex={-1} />
+                    <span className="mt-1 block font-normal text-gray-500">Lecture seule</span>
+                  </label>}
                   <label className="text-xs font-medium text-gray-700">
                     Quantité
                     <input className={inputClass} aria-label={'Quantité ligne ' + line.id} inputMode="decimal" value={line.quantity}
-                      disabled={saving} onChange={event => editLine(line.id, 'quantity', event.target.value)} />
+                      disabled={saving || line.line_mode==='detail'} onChange={event => editLine(line.id, 'quantity', event.target.value)} />
                   </label>
                   <label className="text-xs font-medium text-gray-700">
                     Prix unitaire (DH)
                     <input className={inputClass} aria-label={'Prix unitaire ligne ' + line.id} inputMode="decimal" value={line.unitPrice}
-                      disabled={saving} onChange={event => editLine(line.id, 'unitPrice', event.target.value)} />
+                      disabled={saving || line.line_mode==='detail'} onChange={event => editLine(line.id, 'unitPrice', event.target.value)} />
                   </label>
                 </div>
               ))}
