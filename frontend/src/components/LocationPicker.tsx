@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { KEY, loadGoogleMaps } from './GoogleMapPreview';
 
 type LatLng = { lat: number; lng: number };
 type MapsEvent = { latLng?: { lat: () => number; lng: () => number } | null };
@@ -20,6 +19,45 @@ type PickerMaps = {
     };
   };
 };
+
+const KEY = String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+let loading: Promise<PickerMaps> | null = null;
+
+/**
+ * Loads the Maps JavaScript API, or reuses it when another map of the back office already loaded it (or is loading
+ * it): the script is never added twice.
+ */
+function loadGoogleMaps(): Promise<PickerMaps> {
+  const w = window as unknown as { google?: PickerMaps; __boukirPickerMapsReady?: () => void };
+  if (w.google?.maps?.Map) return Promise.resolve(w.google);
+  if (loading) return loading;
+  loading = new Promise<PickerMaps>((resolve, reject) => {
+    const done = (ok: boolean) => {
+      if (ok && w.google?.maps?.Map) return resolve(w.google);
+      loading = null;
+      reject(new Error('Google Maps indisponible'));
+    };
+    if (document.querySelector('script[src*="maps.googleapis.com/maps/api/js"]')) {
+      // Another map is loading the script: wait for it (20 s at most).
+      let tries = 0;
+      const timer = window.setInterval(() => {
+        tries += 1;
+        if (w.google?.maps?.Map || tries > 80) {
+          window.clearInterval(timer);
+          done(Boolean(w.google?.maps?.Map));
+        }
+      }, 250);
+      return;
+    }
+    w.__boukirPickerMapsReady = () => done(true);
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(KEY)}&v=weekly&language=fr&region=MA&loading=async&callback=__boukirPickerMapsReady`;
+    script.async = true;
+    script.onerror = () => done(false);
+    document.head.appendChild(script);
+  });
+  return loading;
+}
 
 /** Tanger, where the depot is: the map opens there when the bon has neither a point nor an address Google knows. */
 const DEFAULT_CENTER: LatLng = { lat: 35.7595, lng: -5.834 };
@@ -63,8 +101,7 @@ export default function LocationPicker({ value, address, onPick, height = 320 }:
     let alive = true;
     const el = box.current;
     loadGoogleMaps()
-      .then(async (g) => {
-        const google = g as unknown as PickerMaps;
+      .then(async (google) => {
         let center = initial.current.value;
         if (!center && initial.current.address) {
           const found = await new google.maps.Geocoder().geocode({ address: initial.current.address, region: 'MA' }).catch(() => null);

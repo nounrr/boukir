@@ -13,11 +13,11 @@ type GoogleMaps = {
   };
 };
 
-export const KEY = String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+const KEY = String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
 let loading: Promise<GoogleMaps> | null = null;
 
 /** Loads the Maps JavaScript API once for the whole back office. */
-export function loadGoogleMaps(): Promise<GoogleMaps> {
+function loadGoogleMaps(): Promise<GoogleMaps> {
   const w = window as unknown as { google?: GoogleMaps; __boukirMapsReady?: () => void };
   if (w.google?.maps?.Map) return Promise.resolve(w.google);
   if (loading) return loading;
