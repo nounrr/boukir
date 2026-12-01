@@ -19,7 +19,12 @@ function pathKm(trail: DeliveryRunTracking['trail']) {
   }
   return km;
 }
-const trackingUrl = (token: string) => `${window.location.origin}/suivi-livraison/${token}`;
+/**
+ * The customer opens the link on the public website: the back office's own domain asks for the staff's client
+ * certificate, which customers do not have.
+ */
+const ECOM_URL = String(import.meta.env.VITE_ECOM_PUBLIC_URL || 'https://boukirdiamond.com').replace(/\/+$/, '');
+const trackingUrl = (token: string) => `${ECOM_URL}/fr/suivi-livraison/${token}`;
 
 /** The direction follows a run: truck path since departure (to the return when finished), live position, bons. */
 export default function DeliveryRunTracker({ runId, inProgress, onClose }: { runId: number; inProgress: boolean; onClose: () => void }) {

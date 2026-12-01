@@ -9,6 +9,7 @@ type Tracking =
       state: 'on_the_way';
       numero: string;
       started_at: string;
+      started_minutes?: number | null;
       vehicule: string | null;
       chauffeur: string | null;
       position: { latitude: number; longitude: number; vitesse_kmh: number | null; recorded_at: string; live: boolean } | null;
@@ -116,7 +117,7 @@ export default function DeliveryTrackingPage() {
             )}
             {points.length > 0 && <GpsMap points={points} frameKey="client" height={380} />}
             <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
-              <p className="flex items-center gap-2"><Truck size={15} className="text-slate-400" /> En route depuis {clock(new Date(data.started_at))}{data.vehicule ? ` · ${data.vehicule}` : ''}{data.chauffeur ? ` · livreur : ${data.chauffeur}` : ''}</p>
+              <p className="flex items-center gap-2"><Truck size={15} className="text-slate-400" /> {data.started_minutes != null ? `En route depuis ${data.started_minutes < 60 ? `${data.started_minutes} min` : `${Math.floor(data.started_minutes / 60)} h ${String(data.started_minutes % 60).padStart(2, '0')}`}` : 'En route'}{data.vehicule ? ` · ${data.vehicule}` : ''}{data.chauffeur ? ` · livreur : ${data.chauffeur}` : ''}</p>
               <p className="mt-1 flex items-center gap-2"><MapPin size={15} className="text-slate-400" /> Mise à jour automatique{checkedAt ? ` · ${clock(checkedAt)}` : ''}</p>
               {error && <p className="mt-1 text-xs text-amber-700">{error}</p>}
             </section>

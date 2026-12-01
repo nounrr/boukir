@@ -218,7 +218,7 @@ export async function publicTracking(db, token, { catalog, secret } = {}) {
   if (!itemId) throw err('Lien de suivi invalide.', 404);
   const [[item]] = await db.query(
     `SELECT i.id, i.outcome, q.bon_type, q.bon_id, q.numero, r.id AS run_id, r.status, r.vehicule_id, r.vehicule_nom,
-            r.chauffeur_nom, r.started_at
+            r.chauffeur_nom, r.started_at, TIMESTAMPDIFF(MINUTE, r.started_at, NOW()) AS started_minutes
        FROM delivery_run_items i
        JOIN delivery_queue q ON q.id = i.queue_id
        JOIN delivery_runs r ON r.id = i.run_id
@@ -240,6 +240,8 @@ export async function publicTracking(db, token, { catalog, secret } = {}) {
     state: 'on_the_way',
     numero: item.numero,
     started_at: item.started_at,
+    // Counted by the database: its clock and the stored departure share one time zone.
+    started_minutes: item.started_minutes == null ? null : Math.max(0, Number(item.started_minutes)),
     vehicule: item.vehicule_nom ?? null,
     chauffeur: firstName(item.chauffeur_nom),
     position,
