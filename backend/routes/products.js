@@ -874,6 +874,15 @@ async function runProductSearch(query) {
     const conditions = ['COALESCE(p.is_deleted, 0) = 0'];
     const params = [];
 
+    const publication = String(query.ecom_published ?? '').trim().toLowerCase();
+    if (publication === '1' || publication === 'true') {
+      conditions.push('COALESCE(p.ecom_published, 0) = ?');
+      params.push(1);
+    } else if (publication === '0' || publication === 'false') {
+      conditions.push('COALESCE(p.ecom_published, 0) = ?');
+      params.push(0);
+    }
+
     const normalizedSearchValues = [query.q, query.q2]
       .map((rawSearchValue) => (
         normalizeSearchText(String(rawSearchValue ?? '').trim().slice(0, 100))

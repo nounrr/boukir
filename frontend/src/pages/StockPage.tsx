@@ -72,6 +72,7 @@ const StockPage: React.FC = () => {
   const [searchTerm2, setSearchTerm2] = useState('');
   const [priceTerm, setPriceTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
+  const [publicationFilter, setPublicationFilter] = useState<'' | '1' | '0'>('');
   const [orderingCategory, setOrderingCategory] = useState<number | null>(null);
   const [missingImageOnly, setMissingImageOnly] = useState(false);
   const [missingCategoryOnly, setMissingCategoryOnly] = useState(false);
@@ -97,6 +98,7 @@ const StockPage: React.FC = () => {
     q2: searchTerm2 || undefined,
     price: priceTerm || undefined,
     category_id: filterCategory || undefined,
+    ecom_published: publicationFilter || undefined,
     missing_image: missingImageOnly || undefined,
     missing_category: missingCategoryOnly || undefined,
     missing_brand: missingBrandOnly || undefined,
@@ -619,6 +621,7 @@ const StockPage: React.FC = () => {
       if (searchTerm2) params.set('q2', searchTerm2);
       if (priceTerm) params.set('price', priceTerm);
       if (filterCategory) params.set('category_id', String(filterCategory));
+      if (publicationFilter) params.set('ecom_published', publicationFilter);
       if (missingImageOnly) params.set('missing_image', 'true');
       if (missingCategoryOnly) params.set('missing_category', 'true');
       if (missingBrandOnly) params.set('missing_brand', 'true');
@@ -665,6 +668,7 @@ const StockPage: React.FC = () => {
       if (searchTerm2) params.set('q2', searchTerm2);
       if (priceTerm) params.set('price', priceTerm);
       if (filterCategory) params.set('category_id', String(filterCategory));
+      if (publicationFilter) params.set('ecom_published', publicationFilter);
       if (missingImageOnly) params.set('missing_image', 'true');
       if (missingCategoryOnly) params.set('missing_category', 'true');
       if (missingBrandOnly) params.set('missing_brand', 'true');
@@ -704,7 +708,7 @@ const StockPage: React.FC = () => {
   // Réinitialiser la page quand on change les filtres
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, searchTerm2, priceTerm, filterCategory, missingImageOnly, missingCategoryOnly, missingBrandOnly, unvalidatedNameOnly, activeTab, itemsPerPage, sortMode]);
+  }, [searchTerm, searchTerm2, priceTerm, filterCategory, publicationFilter, missingImageOnly, missingCategoryOnly, missingBrandOnly, unvalidatedNameOnly, activeTab, itemsPerPage, sortMode]);
 
   const handleSearch = () => {
     setCurrentPage(1);
@@ -1427,6 +1431,19 @@ const StockPage: React.FC = () => {
           minSearchLength={0}
           options={categoryFilterOptions}
         />
+        <select
+          value={publicationFilter}
+          onChange={(event) => {
+            setPublicationFilter(event.target.value as typeof publicationFilter);
+            setCurrentPage(1);
+          }}
+          aria-label="Publication e-commerce"
+          className="px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+        >
+          <option value="">E-commerce : tous</option>
+          <option value="1">Publiés en e-commerce</option>
+          <option value="0">Non publiés en e-commerce</option>
+        </select>
         <select
           value={sortMode}
           onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
