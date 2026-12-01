@@ -6,7 +6,8 @@
 //   npm run categories:covers                       -> preview: writes the covers to
 //                                                      uploads/_category-covers-preview/ (site unchanged)
 //   npm run categories:covers -- --apply            -> sets them as the category images
-//   options: --only-missing (categories without an image only), --ids=73,156
+//   options: --only-missing (categories without an image only), --ids=73,156,
+//            --include-unpublished (also use photos of products not yet published on the site)
 //   npm run categories:covers -- --revert=<file>    -> puts back the images listed in a backup file
 //
 // With --apply, the previous image of every category is saved in uploads/_category-covers-backups/.
@@ -18,6 +19,7 @@ import { UPLOADS_DIR, applyCategoryCover, buildCategoryCover } from '../utils/ca
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const onlyMissing = args.includes('--only-missing');
+const coverOptions = { includeUnpublished: args.includes('--include-unpublished') };
 const idsArg = args.find((a) => a.startsWith('--ids='));
 const revertArg = args.find((a) => a.startsWith('--revert='));
 const onlyIds = idsArg ? new Set(idsArg.slice(6).split(',').map(Number).filter(Boolean)) : null;
@@ -44,7 +46,7 @@ async function main() {
   for (const category of targets) {
     try {
       if (apply) {
-        const result = await applyCategoryCover(category.id);
+        const result = await applyCategoryCover(category.id, null, coverOptions);
         if (!result || result.skipped) {
           skipped += 1;
           console.log(`- ${category.id} ${category.nom}: no product photo, kept as it is`);
@@ -53,7 +55,7 @@ async function main() {
         backup.push({ id: category.id, nom: category.nom, previous_image_url: result.previous_image_url });
         console.log(`+ ${category.id} ${category.nom}: ${result.products} products, ${result.brands} brands`);
       } else {
-        const cover = await buildCategoryCover(category.id);
+        const cover = await buildCategoryCover(category.id, coverOptions);
         if (!cover) {
           skipped += 1;
           console.log(`- ${category.id} ${category.nom}: no product photo, kept as it is`);

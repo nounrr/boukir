@@ -40,16 +40,18 @@ async function withDescendants(categoryId) {
 /**
  * Cover of a category from our catalogue: up to 4 published product photos of the category and its
  * sub-categories (one per sub-category first, in stock first) and the logos of its most present brands.
+ * With includeUnpublished, products not (yet) shown on the site count too: a new category whose products
+ * are still being prepared gets a cover from them.
  * @returns {Promise<{ buffer: Buffer, products: number, brands: number } | null>} null when the category has no product photo
  */
-export async function buildCategoryCover(categoryId) {
+export async function buildCategoryCover(categoryId, { includeUnpublished = false } = {}) {
   const ids = await withDescendants(categoryId);
   const marks = ids.map(() => '?').join(',');
   const [rows] = await pool.query(`
     SELECT p.id, p.image_url, p.categorie_id, p.brand_id, b.image_url AS brand_logo
     FROM products p
     LEFT JOIN brands b ON b.id = p.brand_id
-    WHERE p.ecom_published = 1
+    WHERE ${includeUnpublished ? '1 = 1' : 'p.ecom_published = 1'}
       AND COALESCE(p.is_deleted, 0) = 0
       AND COALESCE(p.est_service, 0) = 0
       AND (p.categorie_id IN (${marks})
@@ -102,10 +104,10 @@ export async function buildCategoryCover(categoryId) {
  * Builds the cover and sets it as the category image (database), keeping the previous URL.
  * @returns {Promise<{ image_url: string, previous_image_url: string | null, products: number, brands: number } | null>}
  */
-export async function applyCategoryCover(categoryId, userId = null) {
+export async function applyCategoryCover(categoryId, userId = null, options = {}) {
   const [[category]] = await pool.query('SELECT id, image_url FROM categories WHERE id = ?', [categoryId]);
   if (!category) return null;
-  const cover = await buildCategoryCover(categoryId);
+  const cover = await buildCategoryCover(categoryId, options);
   if (!cover) return { image_url: category.image_url, previous_image_url: category.image_url, products: 0, brands: 0, skipped: true };
   await fs.mkdir(COVERS_DIR, { recursive: true });
   const filename = `cover-${categoryId}-${randomUUID()}.jpg`;
