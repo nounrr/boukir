@@ -2412,6 +2412,17 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
     exclude_charge: true,
   });
   const [loadPrintData, { isFetching: isPrintFetching }] = useLazyGetClientsQuery();
+  const { currentData: statsData, isFetching: isStatsFetching, isError: isStatsError } = useGetClientsQuery({
+    page: 1,
+    limit: 999999,
+    clientSubTab,
+    search: debouncedSearch || undefined,
+    sortBy: effectiveSortBy,
+    sortDir,
+    dateFrom: dateFrom || undefined,
+    dateTo: dateTo || undefined,
+    exclude_charge: true,
+  });
 
   const clients = data?.data ?? [];
   const activeReminderClient = reminderClient
@@ -2519,10 +2530,21 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
     }
   };
 
-  const totalCumuleClients = clients.reduce(
-    (acc: number, c: any) => acc + (Number(c?.total_cumule) || 0),
-    0
-  );
+  const clientStats = useMemo(() => (statsData?.data ?? []).reduce(
+    (stats, client) => {
+      const balance = Number(client.total_cumule) || 0;
+      stats.totalCumule += balance;
+      if (Number(client.client_taoufik) === 1) {
+        stats.taoufikCount += 1;
+        stats.taoufikBalance += balance;
+      }
+      return stats;
+    },
+    { totalCumule: 0, taoufikCount: 0, taoufikBalance: 0 }
+  ), [statsData]);
+  const statsReady = Boolean(statsData) && !isStatsFetching && !isStatsError;
+  const statsPlaceholder = isStatsError ? 'Indisponible' : '…';
+  const totalCumuleClients = clientStats.totalCumule;
 
   const selectedListRows = useMemo(
     () => clients.filter((client: Contact) => selectedListIds.has(Number(client.id))),
@@ -3038,10 +3060,18 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
       </div>
 
       {/* Stats globales */}
-      <div className="grid grid-cols-1 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-busy={isStatsFetching}>
         <div className="bg-yellow-50 rounded-xl border border-yellow-200 px-4 py-3">
           <p className="text-xs text-gray-400 mb-1">Solde cumulé (tous les clients)</p>
-          <p className={`font-bold text-sm ${totalCumuleClients > 0 ? 'text-red-600' : totalCumuleClients < 0 ? 'text-green-600' : 'text-gray-500'}`}>{fmt(totalCumuleClients)}</p>
+          <p className={`font-bold text-sm ${totalCumuleClients > 0 ? 'text-red-600' : totalCumuleClients < 0 ? 'text-green-600' : 'text-gray-500'}`}>{statsReady ? fmt(totalCumuleClients) : statsPlaceholder}</p>
+        </div>
+        <div className="bg-purple-50 rounded-xl border border-purple-200 px-4 py-3">
+          <p className="text-xs text-purple-700 mb-1">Nombre de clients Taoufik</p>
+          <p className="font-bold text-sm text-purple-900">{statsReady ? clientStats.taoufikCount : statsPlaceholder}</p>
+        </div>
+        <div className="bg-purple-50 rounded-xl border border-purple-200 px-4 py-3">
+          <p className="text-xs text-purple-700 mb-1">Solde cumulé des clients Taoufik</p>
+          <p className={`font-bold text-sm ${clientStats.taoufikBalance > 0 ? 'text-red-600' : clientStats.taoufikBalance < 0 ? 'text-green-600' : 'text-gray-500'}`}>{statsReady ? fmt(clientStats.taoufikBalance) : statsPlaceholder}</p>
         </div>
       </div>
 

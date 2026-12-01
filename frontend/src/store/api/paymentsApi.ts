@@ -6,6 +6,7 @@ type PaymentsPagedArgs = {
   page: number;
   limit: number;
   search?: string;
+  cheque_reference?: string;
   date?: string;
   mode?: string;
   status?: string;

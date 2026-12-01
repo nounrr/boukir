@@ -5,6 +5,7 @@ import Sidebar from './Sidebar';
 import MobileBottomNav from './MobileBottomNav';
 import StockQuickSearch from '../StockQuickSearch';
 import PlafondQuickAuthorization from '../PlafondQuickAuthorization';
+import { ServiceRequestActivityProvider } from '../ServiceRequestActivityProvider';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -46,6 +47,7 @@ const Layout: React.FC<LayoutProps> = ({ children, manualAccessCheck, tabletComp
     : (sidebarHidden ? 'md:ml-0' : sidebarOpen ? 'md:ml-64' : 'md:ml-16');
 
   return (
+    <ServiceRequestActivityProvider>
     <div className="min-h-screen bg-gray-50 flex flex-col overflow-x-hidden">
       <Header onToggleSidebar={toggleSidebar} sidebarOpen={sidebarOpen && !sidebarHidden} manualAccessCheck={manualAccessCheck} />
 
@@ -78,6 +80,7 @@ const Layout: React.FC<LayoutProps> = ({ children, manualAccessCheck, tabletComp
       <PlafondQuickAuthorization />
       <MobileBottomNav tabletCompact={tabletCompact} />
     </div>
+    </ServiceRequestActivityProvider>
   );
 };
 

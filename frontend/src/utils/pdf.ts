@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { createRoot } from 'react-dom/client';
 import React from 'react';
+import { waitForPrintImages } from './waitForPrintImages';
 
 /**
  * Generate a PDF Blob from a React element rendered offscreen.
@@ -27,6 +28,7 @@ export async function generatePDFBlobFromElement(element: React.ReactElement, wi
 
   // Wait for render
   await new Promise(resolve => setTimeout(resolve, 300));
+  await waitForPrintImages(container);
 
   // Hide print-hidden elements
   const hiddenEls = Array.from(container.querySelectorAll('.print-hidden')) as HTMLElement[];

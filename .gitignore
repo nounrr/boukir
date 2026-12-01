@@ -49,3 +49,6 @@ backend/scripts/*.manifest.json
 
 # SDK constructeur volumineux : conserver uniquement en local
 /sdk wdlink/
+
+# Brouillons de déploiement et copies de production (peuvent contenir des secrets)
+output/

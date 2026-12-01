@@ -53,6 +53,7 @@ export interface SalePriceCorrectionRequest {
   reference: string | null;
   variant_name: string | null;
   image_url: string | null;
+  purchase_price: number | null;
   action: 'apply' | 'confirm';
   apply_to_all_variants: boolean;
   prix_vente: number;

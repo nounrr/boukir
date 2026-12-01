@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { hasPlafondAuthorization } from '../../frontend/src/utils/bonCreditAuthorization.ts';
+import { hasPlafondAuthorization, projectBonCreditBalance } from '../../frontend/src/utils/bonCreditAuthorization.ts';
 
 const source = fs.readFileSync(new URL('../../frontend/src/components/BonFormModal.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('BonFormModal.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -16,12 +16,12 @@ visit(ast);
 assert.ok(declaration, 'test the actual form precheck used by product, quantity and price inputs');
 const js = ts.transpileModule(`const ${declaration.getText(ast)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
-function preview({ latest = {}, cached = {}, balance = 3072, role = 'Employé', fail = false } = {}) {
+function preview({ latest = {}, cached = {}, balance = 3072, role = 'Employé', fail = false, existing = null, limit = 6000 } = {}) {
   const errors = [];
   let reads = 0;
   const check = vm.runInNewContext(`${js};checkClientCreditLimitRealTime;`, {
     loadClientForExistingBon: async id => ({ id, nom_complet: 'Client test' }),
-    getContactCreditLimit: () => ({ amount: 6000, label: 'plafond', details: 'Plafond : 6000 DH' }),
+    getContactCreditLimit: () => ({ amount: limit, label: 'plafond', details: `Plafond : ${limit} DH` }),
     getContactTotalCumule: () => balance,
     user: { id: 31, role },
     myBonAuthorizations: cached,
@@ -31,6 +31,9 @@ function preview({ latest = {}, cached = {}, balance = 3072, role = 'Employé', 
       return latest;
     } }),
     hasPlafondAuthorization,
+    projectBonCreditBalance,
+    isEditMode: Boolean(existing?.id),
+    initialValues: existing,
     showError: message => errors.push(message),
     console: { warn() {} },
   });
@@ -90,4 +93,24 @@ test('quota lookup rejects missing/invalid clients and malformed balances', () =
   assert.equal(hasPlafondAuthorization({ bon_plafond_autorisations: NaN }, 798), false);
   assert.equal(hasPlafondAuthorization({ plafond_par_client: { 798: -1 } }, 798), false);
   assert.equal(hasPlafondAuthorization(undefined, 798), false);
+});
+
+test('editing client 486 replaces its existing 32888 DH rather than counting it twice', async () => {
+  const existing = { id: 10, client_id: 486, statut: 'Validé', montant_total: 32888 };
+  const edited = { type: 'Sortie', client_id: '486', items: [{ quantite: 1, prix_unitaire: 33888 }] };
+  const form = preview({ existing, balance: 60000, limit: 70000 });
+  assert.equal(projectBonCreditBalance(60000, 33888, 486, 'Sortie', existing), 61000);
+  assert.equal(await form.check(edited), true);
+  assert.equal(form.reads(), 0);
+  assert.deepEqual(form.errors, []);
+  assert.equal(await form.check({ ...edited, items: [{ quantite: 1, prix_unitaire: 32888 }] }), true);
+  assert.equal(await form.check({ ...edited, items: [{ quantite: 1, prix_unitaire: 45000 }] }), false);
+});
+
+test('changing client, creating a new bon and reactivating an excluded bon never deduct another debt', () => {
+  const existing = { id: 10, client_id: 486, statut: 'Validé', montant_total: 32888 };
+  assert.equal(projectBonCreditBalance(60000, 1000, 487, 'Sortie', existing), 61000);
+  assert.equal(projectBonCreditBalance(60000, 1000, 486, 'Sortie'), 61000);
+  assert.equal(projectBonCreditBalance(60000, 1000, 486, 'Sortie', { ...existing, statut: 'Annulé' }), 61000);
+  assert.equal(projectBonCreditBalance(60000, 1000, 486, 'Comptant', existing), 61000);
 });

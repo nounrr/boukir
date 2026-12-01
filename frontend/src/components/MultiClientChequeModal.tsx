@@ -45,19 +45,25 @@ export default function MultiClientChequeModal({ clients, onClose, onSave }: Pro
   const totalCents = cents(total);
   const difference = Number.isFinite(totalCents) ? totalCents - allocatedCents : 0;
 
+  const allocate = (lines: Allocation[], amount = totalCents) => {
+    const parts = distributeCheque(amount, lines.map(line => line.due));
+    return lines.map((line, index) => ({ ...line, amount: money(parts[index]) }));
+  };
+
   const addClient = () => {
     if (!canAdd || selectedClientIds.has(nextId)) return;
     const client = clients.find(entry => Number(entry.id) === nextId);
     if (!client) return;
-    const remaining = Number.isFinite(totalCents) && totalCents > 0 ? Math.max(0, totalCents - allocatedCents) : due;
-    setAllocations(prev => [...prev, { contactId: nextId, name: client.nom_complet, due, amount: money(Math.min(due, remaining)) }]);
+    setAllocations(prev => {
+      const lines = [...prev, { contactId: nextId, name: client.nom_complet, due, amount: money(due) }];
+      return totalCents > 0 ? allocate(lines) : lines;
+    });
     setNextClient('');
     setError('');
   };
 
   const distribute = () => {
-    const parts = distributeCheque(totalCents, allocations.map(line => line.due));
-    setAllocations((prev) => prev.map((line, index) => ({ ...line, amount: money(parts[index]) })));
+    setAllocations(prev => allocate(prev));
     setError('');
   };
 
@@ -110,6 +116,7 @@ export default function MultiClientChequeModal({ clients, onClose, onSave }: Pro
           <div>
             <h2 className="text-lg font-semibold text-gray-900">Chèque pour plusieurs clients</h2>
             <p className="text-sm text-gray-600">Chaque client recevra un paiement avec la même référence de chèque.</p>
+            <p className="text-sm text-gray-600">Le montant est réparti automatiquement selon les soldes. Vous pouvez ajuster les parts.</p>
           </div>
           <button type="button" onClick={onClose} disabled={saving} className="text-gray-500 hover:text-gray-800" aria-label="Fermer">✕</button>
         </div>
@@ -119,7 +126,12 @@ export default function MultiClientChequeModal({ clients, onClose, onSave }: Pro
               <input value={reference} onChange={(event) => setReference(event.target.value)} required className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2" />
             </label>
             <label className="text-sm font-medium text-gray-700">Montant du chèque (DH) *
-              <input type="number" min="0.01" step="0.01" value={total} onChange={(event) => setTotal(event.target.value)} required className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2" />
+              <input type="number" min="0.01" step="0.01" value={total} onChange={(event) => {
+                const value = event.target.value;
+                setTotal(value);
+                setAllocations(prev => allocate(prev, cents(value)));
+                setError('');
+              }} required className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2" />
             </label>
             <label className="text-sm font-medium text-gray-700">Date et heure du paiement *
               <input type="datetime-local" value={date} onChange={(event) => setDate(event.target.value)} required className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2" />
@@ -165,7 +177,7 @@ export default function MultiClientChequeModal({ clients, onClose, onSave }: Pro
                 <div key={line.contactId} className="grid grid-cols-[minmax(0,1fr)_120px_34px] items-center gap-2 rounded-md border border-gray-200 p-2 text-sm">
                   <div className="min-w-0"><strong className="block truncate">{line.name}</strong><span className="text-gray-500">Solde à payer : {money(line.due)} DH</span></div>
                   <input type="number" min="0.01" max={money(line.due)} step="0.01" aria-label={`Montant pour ${line.name}`} value={line.amount} onChange={(event) => setAllocations((prev) => prev.map((item) => item.contactId === line.contactId ? { ...item, amount: event.target.value } : item))} className="w-full rounded-md border border-gray-300 px-2 py-2 text-right" />
-                  <button type="button" aria-label={`Retirer ${line.name}`} onClick={() => setAllocations((prev) => prev.filter((item) => item.contactId !== line.contactId))} className="text-lg text-red-600">×</button>
+                  <button type="button" aria-label={`Retirer ${line.name}`} onClick={() => setAllocations((prev) => allocate(prev.filter((item) => item.contactId !== line.contactId)))} className="text-lg text-red-600">×</button>
                 </div>
               ))}
               <div className="flex justify-between border-t pt-2 text-sm"><span>Réparti : <strong>{money(allocatedCents)} DH</strong></span><span className={difference === 0 ? 'text-green-700' : 'text-red-700'}>Écart : {money(difference)} DH</span></div>

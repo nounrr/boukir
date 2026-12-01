@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { waitForPrintImages } from '../utils/waitForPrintImages';
+import { printWhenImagesReady } from '../../../shared/documentBranding.js';
 import { Printer, Download } from 'lucide-react';
 import PaymentPrintTemplate from './PaymentPrintTemplate';
 import { useGetPaymentPrintBalanceQuery } from '../store/api/paymentsApi';
@@ -41,6 +43,7 @@ const PaymentPrintModal: React.FC<PaymentPrintModalProps> = ({
       hiddenEls = Array.from(printRef.current.querySelectorAll('.print-hidden')) as HTMLElement[];
       previousDisplay = hiddenEls.map(el => el.style.display);
       hiddenEls.forEach(el => { el.style.display = 'none'; });
+      await waitForPrintImages(printRef.current);
       const canvas = await html2canvas(printRef.current, {
         scale: 1.5, // Réduit pour fichiers plus légers
         useCORS: true,
@@ -131,11 +134,10 @@ const PaymentPrintModal: React.FC<PaymentPrintModalProps> = ({
       </html>
     `);
     printWindow.document.close();
-    setTimeout(() => {
-      printWindow.focus();
-      printWindow.print();
+    void printWhenImagesReady(printWindow).then(() => {
+      if (printWindow.closed) return;
       printWindow.close();
-    }, 1000);
+    });
   };
 
   return (

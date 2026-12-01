@@ -4,7 +4,9 @@
 @tailwind utilities;
 /* stylelint-enable at-rule-no-unknown */
 .logo-large {
-  width: 200% !important;
+  width: auto !important;
+  max-width: 100%;
+  object-fit: contain;
 }
 
 /* Forces all text inside a colored bon row to be BLACK + BOLD, except elements

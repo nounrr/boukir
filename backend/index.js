@@ -1,3 +1,4 @@
+import ecommerceOrderNotificationsRouter from './routes/ecommerce/orderNotifications.js';
 import facturesRouter from './routes/factures.js';
 import { ensureFactureSchema } from './utils/factures.js';
 import express from 'express';
@@ -430,6 +431,7 @@ app.use('/api/ecommerce/promo', optionalAuth, ecommercePromoRouter); // E-commer
 app.use('/api/ecommerce/pickup-locations', optionalAuth, ecommercePickupLocationsRouter); // E-commerce pickup locations (public)
 app.use('/api/ecommerce/cart', ecommerceCartRouter); // E-commerce cart (requires auth)
 app.use('/api/ecommerce/wishlist', ecommerceWishlistRouter); // E-commerce wishlist (requires auth)
+app.use('/api/ecommerce/order-notifications', ecommerceOrderNotificationsRouter);
 app.use('/api/ecommerce/orders', optionalAuth, ecommerceOrdersRouter); // E-commerce orders (supports guest checkout)
 app.use('/api/ecommerce/payments/cmi', optionalAuth, ecommerceCmiPaymentsRouter); // Paiement carte CMI (propriétaire ou jeton)
 

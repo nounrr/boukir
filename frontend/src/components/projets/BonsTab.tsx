@@ -1,3 +1,4 @@
+import { calculateSalePrice3 } from '../../../../shared/salePrice3.js';
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Pencil, Plus, Printer, Receipt, Trash2, Truck } from 'lucide-react';
 import SituationTab from './SituationTab';
@@ -119,8 +120,8 @@ const BonsTab: React.FC<{ projetId: number; projetNom: string; type: ProjetBonTy
           notes: [`${list.length} bon(s) · Total : ${formatMoney(total)}`],
           tables: list.map(bon => ({
             title: `${reference(bon)} · ${formatDay(bon.date_bon)}${bon.observations ? ` — ${bon.observations}` : ''}`,
-            columns: [{ label: 'Désignation' }, { label: 'Unité' }, { label: 'Qté', numeric: true }, { label: 'PA', numeric: true }, { label: 'CR', numeric: true }, { label: 'PV', numeric: true }, { label: 'PV2', numeric: true }, { label: 'P.U. bon', numeric: true }, { label: 'Total', numeric: true }],
-            rows: bon.items.map(item => [item.designation, item.unite || '—', formatQty(item.quantite), formatMoney(item.prix_achat), formatMoney(item.cout_revient), formatMoney(item.prix_vente), formatMoney(item.prix_vente_2), formatMoney(item.prix_unitaire), formatMoney(item.total ?? 0)]),
+            columns: [{ label: 'Désignation' }, { label: 'Unité' }, { label: 'Qté', numeric: true }, { label: 'PA', numeric: true }, { label: 'CR', numeric: true }, { label: 'PV', numeric: true }, { label: 'PV2', numeric: true }, { label: 'PV3', numeric: true }, { label: 'P.U. bon', numeric: true }, { label: 'Total', numeric: true }],
+            rows: bon.items.map(item => [item.designation, item.unite || '—', formatQty(item.quantite), formatMoney(item.prix_achat), formatMoney(item.cout_revient), formatMoney(item.prix_vente), formatMoney(item.prix_vente_2), formatMoney(calculateSalePrice3(item.prix_vente_2)), formatMoney(item.prix_unitaire), formatMoney(item.total ?? 0)]),
             totals: [['Total du bon', '', '', '', '', '', '', '', formatMoney(bon.montant_total)]],
           })),
         }} />}
@@ -159,6 +160,7 @@ const BonsTab: React.FC<{ projetId: number; projetNom: string; type: ProjetBonTy
                           <th className="py-2 text-right">CR</th>
                           <th className="py-2 text-right">PV</th>
                           <th className="py-2 text-right">PV2</th>
+                          <th className="py-2 text-right">PV3</th>
                           <th className="py-2 text-right">P.U. bon</th>
                           <th className="py-2 text-right">Total</th>
                         </tr>
@@ -173,6 +175,7 @@ const BonsTab: React.FC<{ projetId: number; projetNom: string; type: ProjetBonTy
                             <td className="py-2 text-right tabular-nums text-slate-600">{formatMoney(item.cout_revient)}</td>
                             <td className="py-2 text-right tabular-nums text-slate-600">{formatMoney(item.prix_vente)}</td>
                             <td className="py-2 text-right tabular-nums text-slate-600">{formatMoney(item.prix_vente_2)}</td>
+                            <td className="py-2 text-right tabular-nums text-slate-600">{formatMoney(calculateSalePrice3(item.prix_vente_2))}</td>
                             <td className="py-2 text-right tabular-nums">{formatMoney(item.prix_unitaire)}</td>
                             <td className="py-2 text-right font-medium tabular-nums">{formatMoney(item.total ?? 0)}</td>
                           </tr>

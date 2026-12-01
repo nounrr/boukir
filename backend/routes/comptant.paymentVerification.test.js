@@ -38,16 +38,21 @@ test('Comptant payments require verification except when the PDG completes settl
       if (sql.includes('FROM bons_comptant WHERE id = ? FOR UPDATE')) {
         return [params[0] === bon.id ? [{ ...bon }] : []];
       }
+      if (sql.startsWith('UPDATE paiement_boncomptant_nonpaye') && sql.includes('SET montant = ?')) {
+        const [montant, date_paiement, note, mode_paiement, updated_by, paymentId] = params;
+        Object.assign(payments.get(paymentId), { montant, date_paiement, note, mode_paiement, updated_by });
+        return [{ affectedRows: 1 }];
+      }
       if (sql.includes('SUM(montant)')) {
-        const total = [...payments.values()].reduce((sum, payment) => sum + payment.montant, 0);
+        const total = [...payments.values()].filter(payment => !sql.includes('AND id <> ?') || payment.id !== params[1]).reduce((sum, payment) => sum + payment.montant, 0);
         return [[{ total }]];
       }
       if (sql.includes('INSERT INTO paiement_boncomptant_nonpaye')) {
         const id = payments.size + 1;
-        payments.set(id, { id, bon_comptant_id: params[0], montant: params[1], created_by: params[4] });
+        payments.set(id, { id, bon_comptant_id: params[0], montant: params[1], created_by: params[4], mode_paiement: params[5] });
         return [{ insertId: id }];
       }
-      if (sql.includes('FROM paiement_boncomptant_nonpaye') && sql.includes('WHERE id = ? LIMIT 1')) {
+      if (sql.startsWith('SELECT') && sql.includes('FROM paiement_boncomptant_nonpaye') && (sql.includes('WHERE id = ? LIMIT 1') || sql.includes('WHERE id = ? AND bon_comptant_id = ?'))) {
         return [[payments.get(params[0])]];
       }
       if (sql.includes('SET reglement_complete_par = NULL')) {
@@ -97,18 +102,38 @@ test('Comptant payments require verification except when the PDG completes settl
     },
   );
   const verify = (id) => request('/7/paiements/verification', id, 'POST');
-  const pay = (montant) => request('/7/paiements', 1, 'POST', { montant, date_paiement: '2026-11-10 10:00:00', created_by: 999 });
+  const pay = (montant) => request('/7/paiements', 1, 'POST', { montant, mode_paiement: 'Virement', date_paiement: '2026-11-10 10:00:00', created_by: 999 });
 
   const access = '/paiements/verification-access';
   assert.deepEqual(await (await request(access, 1)).json(), { allowed: false });
   assert.deepEqual(await (await request(access, 2)).json(), { allowed: true });
   assert.deepEqual(await (await request(access, 3)).json(), { allowed: true });
 
+  for (const mode of [undefined, null, '', ' ', 'invalid']) {
+    const rejectedBon = await request('/', 1, 'POST', {
+      date_creation: '2026-11-10 10:00:00', montant_total: 100, created_by: 1, mode_paiement: mode,
+    });
+    assert.equal(rejectedBon.status, 400);
+    assert.match((await rejectedBon.json()).message, /mode de paiement/i);
+    for (const [method, path] of [['POST', '/7/paiements'], ['PUT', '/7/paiements/1']]) {
+      const rejected = await request(path, 1, method, { montant: 40, date_paiement: '2026-11-10 10:00:00', mode_paiement: mode });
+      assert.equal(rejected.status, 400);
+      assert.match((await rejected.json()).message, /mode de paiement/i);
+      assert.equal(payments.size, 0);
+    }
+  }
   const partial = await pay(40);
   assert.equal(partial.status, 201);
+  assert.equal(payments.get(1).mode_paiement, 'Virement');
   assert.equal((await partial.json()).bon.reste, 60);
   assert.equal((await verify(3)).status, 409);
 
+  const edited = await request('/7/paiements/1', 1, 'PUT', {
+    montant: 40, date_paiement: '2026-11-10 11:00:00', mode_paiement: 'TPE',
+  });
+  assert.equal(edited.status, 200);
+  assert.equal((await edited.json()).mode_paiement, 'TPE');
+  assert.equal(payments.get(1).mode_paiement, 'TPE');
   const full = await pay(60);
   assert.equal(full.status, 201);
   assert.deepEqual((await full.json()).bon, { id: 7, montant_total: 100, montant_paye: 100, reste: 0, non_paye: 1 });
@@ -141,13 +166,13 @@ test('Comptant payments require verification except when the PDG completes settl
   assert.equal((await deleted.json()).bon.reste, 60);
   assert.equal(bon.non_paye, 1);
   assert.equal((await verify(3)).status, 409);
-  const pdgPartial = await request('/7/paiements', 3, 'POST', { montant: 20, date_paiement: '2026-11-11 10:00:00' });
+  const pdgPartial = await request('/7/paiements', 3, 'POST', { montant: 20, mode_paiement: 'TPE', date_paiement: '2026-11-11 10:00:00' });
   assert.equal(pdgPartial.status, 201);
   assert.equal((await pdgPartial.json()).bon.non_paye, 1);
   assert.equal(bon.reste, 40);
   assert.equal(bon.reglement_complete_par, null, 'reopened balance clears previous completion');
 
-  const pdgFull = await request('/7/paiements', 3, 'POST', { montant: 40, date_paiement: '2026-11-11 10:01:00' });
+  const pdgFull = await request('/7/paiements', 3, 'POST', { montant: 40, mode_paiement: 'Espèces', date_paiement: '2026-11-11 10:01:00' });
   assert.equal(pdgFull.status, 201);
   assert.equal((await pdgFull.json()).bon.non_paye, 0);
   assert.equal(bon.reste, 0);

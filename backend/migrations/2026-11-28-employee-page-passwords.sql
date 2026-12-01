@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS employee_page_passwords (
+  employee_id INT NOT NULL PRIMARY KEY,
+  password_hash VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  updated_by INT NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS employee_page_password_attempts (
+  employee_id INT NOT NULL PRIMARY KEY,
+  attempt_count INT NOT NULL DEFAULT 0,
+  reset_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

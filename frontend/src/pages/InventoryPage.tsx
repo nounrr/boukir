@@ -1,4 +1,3 @@
-import InventoryCountPanel from '../components/inventory/InventoryCountPanel';
 import { filterInternalPriceFields } from '../utils/internalPrices';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import { BarChart3, CalendarDays, ChevronLeft, ChevronRight, DollarSign, Download, Package, Search, TrendingUp, X } from 'lucide-react';
@@ -441,7 +440,7 @@ const InventoryPage: React.FC = () => {
       <div className="flex flex-col gap-4">
         <header className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-950">Inventaire</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-950">Inventaire du stock</h1>
             <p className="mt-1 text-sm text-slate-600">Consultez, comparez et exportez les états de stock enregistrés.</p>
           </div>
           <div className={`mt-2 inline-flex w-fit items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold sm:mt-0 ${filterDate ? 'border-indigo-200 bg-indigo-50 text-indigo-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`}>
@@ -449,8 +448,6 @@ const InventoryPage: React.FC = () => {
             {filterDate ? `Date : ${filterDate}` : 'Toutes les dates'}
           </div>
         </header>
-
-        <InventoryCountPanel canManage={canCreate} />
 
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm" aria-labelledby="inventory-filter-title">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { parseCountName,parseCountQuantity,parseCountEntry,hashCountToken,validCountToken,appendCountEntry,buildCountSearch,groupCountSummary,createCountSession } from './inventoryCounting.js';
+import { parseCountCin,parseCountName,parseCountQuantity,parseCountEntry,hashCountToken,validCountToken,appendCountEntry,buildCountSearch,groupCountSummary,createCountSession } from './inventoryCounting.js';
 import { createInventoryCountRouters } from '../routes/inventoryCounting.js';
 
 const token='a'.repeat(43), session={id:1,title:'Comptage test',token_hash:hashCountToken(token),is_closed:0};
@@ -13,6 +13,10 @@ function fixture() {
   if(sql.includes('FROM inventory_count_sessions WHERE token_hash'))return [params[0]===currentHash?[{...session,is_closed:closed?1:0}]:[]];
   if(sql.includes('FROM inventory_count_sessions WHERE id = ? AND token_hash'))return [params[1]===currentHash?[{id:1,is_closed:closed?1:0}]:[]];
   if(sql.includes('FROM inventory_count_entries WHERE session_id = ? AND request_key'))return [entries.filter(row=>row.request_key===params[1])];
+  if(sql.includes('FROM inventory_count_entries WHERE session_id = ? AND participant_key = ?')) return [entries.filter(row => row.session_id === params[0] && row.participant_key === params[1]).slice().reverse().map(row => ({ id: row.id, entity_key: row.entity_key, product_id: row.product_id, variant_id: row.variant_id, quantity: row.quantity, reference: row.reference, designation: row.product_label, variant_name: row.variant_label, name: row.participant_name }))];
+  if(sql.includes('SELECT id FROM inventory_count_entries')) return [entries.filter(row => row.session_id === params[0] && row.id === params[1] && row.participant_key === params[2])];
+  if(sql.startsWith('UPDATE inventory_count_entries SET quantity')) { const row = entries.find(row => row.id === params[1] && row.session_id === params[2] && row.participant_key === params[3]); if(row)row.quantity=params[0];return [{affectedRows:row?1:0}]; }
+  if(sql.startsWith('DELETE FROM inventory_count_entries')) { const index=entries.findIndex(row=>row.id===params[0] && row.session_id===params[1] && row.participant_key===params[2]); if(index>=0)entries.splice(index,1);return [{affectedRows:index>=0?1:0}]; }
   if(sql.includes('FROM products p WHERE p.id'))return [Number(params[0])===7?[{product_id:7,variant_id:null,designation:'Produit',reference:'P7'}]:[]];
   if(sql.includes('FROM product_variants pv JOIN products'))return [Number(params[0])===7&&Number(params[1])===3?[{product_id:7,variant_id:3,designation:'Produit',variant_name:'Rouge',reference:'V3'}]:[]];
   if(sql.startsWith('INSERT INTO inventory_count_entries')){
@@ -85,4 +89,66 @@ test('HTTP special link bypasses login only for bounded public counting, staff m
  assert.equal((await rotate('Employé')).status,403);
  assert.equal((await rotate('ManagerPlus')).status,200);
  assert.equal((await fetch(`${url}/public/${token}`)).status,404);
+});
+
+test('final report exports every counted entity regardless of search/page and respects price access', async t => {
+ const rows = Array.from({ length: 62 }, (_, i) => ({ entity_key: `p:${i+1}`, product_id: i+1, variant_id: null,
+  designation: `Produit ${i+1}`, reference: String(i+1), name: 'Ali', quantity: '12.500', entry_count: 3 }));
+ rows.push({ ...rows[0], name: 'Sara', quantity: '1.250', entry_count: 1 });
+ let priceQueries = 0;
+ const db = { query: async (sql) => {
+  if (sql.startsWith('CREATE')) return [[]];
+  if (sql.includes('LEFT JOIN inventory_count_entries')) return [[{ id: 5, title: 'Comptage complet', is_closed: 0 }]];
+  if (sql.includes('SUM(quantity) AS quantity')) { assert.doesNotMatch(sql, /LIMIT|LIKE/); return [rows]; }
+  if (sql.includes('SELECT DISTINCT entity_key')) {
+   if (sql.includes('product_snapshot')) priceQueries++;
+   return [rows.map(row => ({ entity_key: row.entity_key, image_url: '/uploads/test.jpg', base_unit: 'u',
+    prix_achat: '0.000000', prix_achat_source: 'snapshot', prix_achat_source_id: 99 }))];
+  }
+  throw new Error('Unexpected SQL: '+sql);
+ } };
+ const { adminRouter } = createInventoryCountRouters(db), app=express();
+ app.use((req,_res,next)=>{req.user={id:1,role:req.headers['x-role'],_currentUserValidated:true};next();});
+ app.use('/admin',adminRouter);
+ const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+ t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
+ const url=`http://127.0.0.1:${server.address().port}/admin/sessions/5/final?q=missing&page=2`;
+ const privileged=await fetch(url,{headers:{'x-role':'PDG'}}); assert.equal(privileged.status,200);
+ const body=await privileged.json();assert.equal(body.items.length,62);assert.equal(body.items[0].quantity,13.75);assert.equal(body.items[0].participants.length,2);assert.equal(body.items[0].entry_count,4);
+ assert.equal(body.items[0].prix_achat,0);assert.equal(body.items[0].image_url,'/uploads/test.jpg');
+ const readonly=await (await fetch(url,{headers:{'x-role':'Employé'}})).json();
+ assert.equal(readonly.items.length,62);assert.equal('prix_achat' in readonly.items[0],false);assert.equal(priceQueries,1);
+});
+
+test('CIN normalizes identity independently of name, and rejects malformed identities', () => {
+ assert.equal(parseCountCin(' ab12345 ').key, parseCountCin('AB12345').key);
+ assert.notEqual(parseCountCin('AB12345').key, parseCountCin('AB12346').key);
+ assert.equal(parseCountEntry(body({ cin: 'AB12345' })).participant.key, parseCountEntry(body({ cin: 'ab12345', name: 'Autre nom' })).participant.key);
+ for(const cin of ['', null, {}, 'A', 'AB 123', 'AB/123', 'X'.repeat(21)]) assert.throws(() => parseCountCin(cin));
+});
+
+test('returning by CIN restores full personal history, edits/deletes only owned entries and updates totals', async t => {
+ const f=fixture(), {publicRouter, adminRouter}=createInventoryCountRouters(f.db), app=express();
+ app.use(express.json());app.use('/public',publicRouter);
+ app.use((req,_res,next)=>{ req.user={id:1,role:'PDG',_currentUserValidated:true};next(); });app.use('/admin',adminRouter);
+ const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+ t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
+ const base=`http://127.0.0.1:${server.address().port}`;
+ const send=(path,method,body)=>fetch(`${base}/public/${token}${path}`,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const first=await (await send('/entries','POST',body({cin:'AB12345'}))).json();
+ await send('/entries','POST',body({cin:'AB12345',quantity:'1.25',variant_id:3,request_key:'request-key-second'}));
+ const other=await (await send('/entries','POST',body({cin:'CD98765',request_key:'request-key-other'}))).json();
+ let history=await (await send('/history','POST',{cin:' ab12345 '})).json();
+ assert.equal(history.entries.length,2);assert.ok(history.entries.every(row=>row.name==='Ali Test'));
+ assert.ok(history.entries.every(row=>!('participant_key' in row))); // no identity hashes in public responses
+ assert.equal((await send(`/entries/${other.id}`,'PATCH',{cin:'AB12345',quantity:'9'})).status,404);
+ assert.equal((await send(`/entries/${other.id}`,'DELETE',{cin:'AB12345'})).status,404);
+ assert.equal((await send(`/entries/${first.id}`,'PATCH',{cin:'AB12345',quantity:'-1'})).status,400);
+ const edited=await send(`/entries/${first.id}`,'PATCH',{cin:'AB12345',quantity:'0'});assert.equal(edited.status,200);
+ history=await (await send('/history','POST',{cin:'AB12345'})).json();assert.equal(history.entries.find(row=>row.id===first.id).quantity,0);
+ assert.equal((await send(`/entries/${first.id}`,'DELETE',{cin:'AB12345'})).status,200);
+ history=await (await send('/history','POST',{cin:'AB12345'})).json();assert.equal(history.entries.length,1);
+ const stats=await (await fetch(`${base}/admin/sessions`)).json();assert.equal(stats.sessions[0].total_quantity,3.75);assert.equal(stats.sessions[0].entry_count,2);
+ f.close();
+ assert.equal((await send(`/entries/${other.id}`,'DELETE',{cin:'CD98765'})).status,410);
 });

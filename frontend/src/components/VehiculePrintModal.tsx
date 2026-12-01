@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { waitForPrintImages } from '../utils/waitForPrintImages';
+import { printWhenImagesReady } from '../../../shared/documentBranding.js';
 import { Download, Printer } from 'lucide-react';
 import type { Vehicule } from '../types';
 import VehiculePrintTemplate from './VehiculePrintTemplate';
@@ -46,6 +48,7 @@ const VehiculePrintModal: React.FC<VehiculePrintModalProps> = ({ isOpen, onClose
     if (!printRef.current) return;
     setIsGenerating(true);
     try {
+      await waitForPrintImages(printRef.current);
       const canvas = await html2canvas(printRef.current, { scale: 1.5, backgroundColor: '#ffffff', useCORS: true, allowTaint: true });
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: size.toLowerCase() as 'a4' | 'a5', compress: true });
       const pdfW = pdf.internal.pageSize.getWidth();
@@ -85,10 +88,7 @@ const VehiculePrintModal: React.FC<VehiculePrintModalProps> = ({ isOpen, onClose
         wrapper.innerHTML = printRef.current!.innerHTML;
         w.document.body.appendChild(wrapper);
 
-        w.focus();
-        w.print();
-        // Close after a short delay
-        setTimeout(() => { try { w.close(); } catch {} }, 300);
+        void printWhenImagesReady(w).then(() => { if (!w.closed) w.close(); });
       } catch {
         // no-op
       }

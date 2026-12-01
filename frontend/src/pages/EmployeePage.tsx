@@ -1,3 +1,5 @@
+import { verifyPagePassword } from '../utils/pagePassword';
+import PagePasswordHelp from '../components/auth/PagePasswordHelp';
 import React, { useState } from 'react';
 import {
   useGetEmployeesQueryServer as useGetEmployeesQuery,
@@ -18,6 +20,7 @@ import { Plus, Edit, Trash2, Search, Eye, EyeOff, FileText, Banknote, Wallet, Ch
 // merged imports above
 // imports merged above
 import { Link, useNavigate } from 'react-router-dom';
+import PagePasswordSettings from '../components/auth/PagePasswordSettings';
 import { useFormik } from 'formik';
 import * as Yup from 'yup';
 import { showError, showSuccess, showConfirmation } from '../utils/notifications';
@@ -434,6 +437,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
   const [isPasswordVerified, setIsPasswordVerified] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [showPasswordError, setShowPasswordError] = useState(false);
+  const [pagePasswordError, setPagePasswordError] = useState('');
   
   const { data: employees = [], isLoading } = useGetEmployeesQuery(undefined, { skip: !canAccessEmployeePage(user, 'view') });
   const [createEmployee] = useCreateEmployeeMutation();
@@ -608,19 +612,11 @@ const EmployeePage: React.FC = () => { // NOSONAR
   // Vérification du mot de passe pour accéder à la page
   const handlePasswordVerification = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPagePasswordError('');
     
     try {
       // Vérifier le mot de passe avec le backend
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          cin: user?.cin,
-          password: passwordInput,
-        }),
-      });
+      const response = await verifyPagePassword(passwordInput);
 
       if (response.ok) {
         setIsPasswordVerified(true);
@@ -630,6 +626,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
         setShowPasswordError(true);
       }
     } catch (error) {
+      setPagePasswordError(error instanceof Error ? error.message : 'Vérification impossible.');
       console.error('Erreur de vérification:', error);
       setShowPasswordError(true);
     }
@@ -657,6 +654,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
           <p className="text-gray-600 text-center mb-6">
             Veuillez entrer le mot de passe pour accéder à cette page
           </p>
+          <PagePasswordHelp />
           <form onSubmit={handlePasswordVerification}>
             <div className="mb-4">
               <label htmlFor="password-verify" className="block text-sm font-medium text-gray-700 mb-2">
@@ -676,7 +674,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
               />
               {showPasswordError && (
                 <p className="mt-2 text-sm text-red-600">
-                  Mot de passe incorrect. Veuillez réessayer.
+                  {pagePasswordError || 'Mot de passe d’accès incorrect. Veuillez réessayer.'}
                 </p>
               )}
             </div>
@@ -1178,7 +1176,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                         }}
                       />
                       {' '}
-                      <span>Changer le mot de passe</span>
+                      <span>Changer le mot de passe du compte</span>
                     </label>
                     {changePassword ? (
                       <div>
@@ -1265,6 +1263,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                 </button>
               </div>
             </form>
+            {isPdg && editingEmployee && <PagePasswordSettings key={editingEmployee.id} employeeId={editingEmployee.id} />}
           </div>
         </div>
       )}

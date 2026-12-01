@@ -1,5 +1,7 @@
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
+import { BOUKIR_DOCUMENT_LOGO_URL } from '../../../shared/documentBranding.js';
+import { waitForPrintImages } from './waitForPrintImages';
 
 type ProductTicketInput = {
   name: string;
@@ -58,7 +60,7 @@ export const printProductTicket = async ({ name, reference, variantName }: Produ
       .product-ticket-pdf__name {
         position: absolute;
         top: 0;
-        left: 4px;
+        left: 46px;
         right: 4px;
         height: 57px;
         display: flex;
@@ -102,6 +104,7 @@ export const printProductTicket = async ({ name, reference, variantName }: Produ
       }
     </style>
     <div class="product-ticket-pdf">
+      <img src="${BOUKIR_DOCUMENT_LOGO_URL}" alt="Boukir Diamond Construction" style="position:absolute;left:4px;top:10px;height:32px;width:auto;" />
       <div class="product-ticket-pdf__name">${escapeHtml(fullName)}</div>
       <div class="product-ticket-pdf__ref">
         <span class="product-ticket-pdf__ref-label">REF</span>
@@ -114,6 +117,7 @@ export const printProductTicket = async ({ name, reference, variantName }: Produ
 
   try {
     await document.fonts?.ready;
+    await waitForPrintImages(container);
 
     const canvas = await html2canvas(container.querySelector('.product-ticket-pdf') as HTMLElement, {
       scale: 4,

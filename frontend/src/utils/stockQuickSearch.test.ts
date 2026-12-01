@@ -40,6 +40,7 @@ test('resolveStockDisplayPrices follows latest PA and FIFO PV hierarchy', () => 
   assert.equal(prices.coutRevient, 6.25);
   assert.equal(prices.prixVente, 11);
   assert.equal(prices.prixVente2, 10);
+  assert.equal(prices.prixVente3, 9.7);
 });
 
 test('inactive snapshots are not selected and missing price is an em dash', () => {
@@ -49,5 +50,6 @@ test('inactive snapshots are not selected and missing price is an em dash', () =
   ]);
   assert.equal(prices.prixAchat, null);
   assert.equal(prices.prixVente, 10);
+  assert.equal(prices.prixVente3, null);
   assert.equal(formatStockPrice(null), '—');
 });

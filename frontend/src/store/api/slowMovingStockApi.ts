@@ -17,6 +17,9 @@ export interface SlowMovingStockRow {
   variant_reference: string | null;
   image_url: string | null;
   stock_current: number;
+  purchase_price: number;
+  stock_purchase_value: number;
+  base_unit: string | null;
   sold_quantity: number;
   last_sale_at: string | null;
   last_stock_at: string | null;
@@ -29,6 +32,7 @@ export interface SlowMovingStockResponse {
     skuCount: number;
     productCount: number;
     totalStock: number;
+    totalPurchaseValue: number;
     zeroSalesCount: number;
   };
   meta: {
@@ -43,7 +47,7 @@ export const slowMovingStockApi = api.injectEndpoints({
   endpoints: (builder) => ({
     getSlowMovingStock: builder.query<
       SlowMovingStockResponse,
-      { page?: number; limit?: number; q?: string }
+      { page?: number; limit?: number; q?: string; minPurchasePrice?: string; maxPurchasePrice?: string; purchaseAgeMonths?: string; purchasedBefore?: string }
     >({
       query: (params) => ({ url: '/slow-moving-stock', params }),
       providesTags: ['SlowMovingStock'],

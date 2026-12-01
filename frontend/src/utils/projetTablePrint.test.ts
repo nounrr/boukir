@@ -12,7 +12,8 @@ test('project table reports escape all user content and preserve zero and negati
       totals: [['Total', '-125,50 DH']],
     }],
   }, new Date('2026-10-24T10:00:00Z'));
-  assert.ok(!html.includes('<img'));
+  assert.ok(!html.includes('<img src=x'));
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
   assert.ok(!html.includes('<script>'));
   assert.ok(!html.includes('<b>Produit</b>'));
   assert.ok(html.includes('&lt;b&gt;Produit&lt;/b&gt;'));

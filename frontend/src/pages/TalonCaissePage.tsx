@@ -1,3 +1,4 @@
+import { documentLogoHtml, printWhenImagesReady } from '../../../shared/documentBranding.js';
 import React, { useState, useMemo } from 'react';
 import {
   Search,
@@ -362,6 +363,7 @@ const TalonCaissePage = () => {
                       </head>
                       <body>
                         <div class="header">
+                        ${documentLogoHtml()}
                           <h1>💳 RAPPORT TALON CAISSE</h1>
                           <p>Date: ${new Date().toLocaleDateString('fr-FR')}</p>
                         </div>
@@ -380,7 +382,7 @@ const TalonCaissePage = () => {
                   const printWindow = window.open('', '_blank');
                   if (printWindow) {
                     printWindow.document.body.innerHTML = printContent;
-                    printWindow.print();
+                    void printWhenImagesReady(printWindow);
                   }
                 } catch (err: any) {
                   showError(err?.data?.message || err?.message || 'Erreur lors de la préparation de l\'impression');

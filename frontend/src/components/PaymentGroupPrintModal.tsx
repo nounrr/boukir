@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { waitForPrintImages } from '../utils/waitForPrintImages';
+import { printWhenImagesReady } from '../../../shared/documentBranding.js';
 import { Printer, Download } from 'lucide-react';
 import CompanyHeader from './CompanyHeader';
 import { useGetPaymentPrintBalanceQuery } from '../store/api/paymentsApi';
@@ -172,6 +174,7 @@ const PaymentGroupPrintModal: React.FC<PaymentGroupPrintModalProps> = ({
       hiddenEls = Array.from(printRef.current.querySelectorAll('.print-hidden')) as HTMLElement[];
       previousDisplay = hiddenEls.map(el => el.style.display);
       hiddenEls.forEach(el => { el.style.display = 'none'; });
+      await waitForPrintImages(printRef.current);
       const canvas = await html2canvas(printRef.current, {
         scale: 1.5,
         useCORS: true,
@@ -251,11 +254,10 @@ const PaymentGroupPrintModal: React.FC<PaymentGroupPrintModalProps> = ({
       </html>
     `);
     printWindow.document.close();
-    setTimeout(() => {
-      printWindow.focus();
-      printWindow.print();
+    void printWhenImagesReady(printWindow).then(() => {
+      if (printWindow.closed) return;
       printWindow.close();
-    }, 1000);
+    });
   };
 
   return (
@@ -311,7 +313,7 @@ const PaymentGroupPrintModal: React.FC<PaymentGroupPrintModalProps> = ({
                   <style>{`
                     .payment-print-page th,
                     .payment-print-page td { padding: 4px 6px !important; line-height: 1.2; }
-                    .payment-print-page .logo-large { max-height: 42px !important; }
+                    .payment-print-page .logo-large { max-height: 64px !important; }
                     .payment-print-page .titles h1 { font-size: 15px !important; margin-bottom: 1px !important; }
                     .payment-print-page .titles h2 { font-size: 12px !important; margin-bottom: 1px !important; }
                     .payment-print-page .titles p { font-size: 10px !important; line-height: 1.15 !important; }

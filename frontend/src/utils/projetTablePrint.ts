@@ -1,3 +1,5 @@
+import { documentLogoHtml, printWhenImagesReady } from '../../../shared/documentBranding.js';
+
 export type ProjetPrintCell = string | number | null | undefined;
 
 export interface ProjetPrintTable {
@@ -73,7 +75,7 @@ export function buildProjetTablePrintHtml(options: ProjetTablePrintOptions, gene
       @media print { body { background: white; } .toolbar { display: none; } .sheet { width: 100%; margin: 0; padding: 0; } }
     </style></head><body>
     <div class="toolbar"><button type="button" onclick="window.print()">Imprimer / Enregistrer en PDF</button><span>Choisissez votre imprimante ou « Enregistrer en PDF ».</span></div>
-    <main class="sheet"><header><h1 class="project">${escapeHtml(projectName)}</h1></header>
+    <main class="sheet"><header>${documentLogoHtml()}<h1 class="project">${escapeHtml(projectName)}</h1></header>
     <div class="document-info"><div class="notes">${notes.filter(Boolean).map(note => `<p class="note">${escapeHtml(note)}</p>`).join('')}</div>
     <div class="document-box"><h2>${escapeHtml(title)}</h2>
       <p class="meta">Édité le ${escapeHtml(generatedAt.toLocaleString('fr-MA'))}</p>
@@ -89,6 +91,6 @@ export function printProjetTable(options: ProjetTablePrintOptions): boolean {
   popup.document.close();
   popup.focus();
   // L'aperçu reste ouvert pour permettre une nouvelle impression ou l'enregistrement PDF.
-  popup.setTimeout(() => { if (!popup.closed) popup.print(); }, 250);
+  void printWhenImagesReady(popup);
   return true;
 }

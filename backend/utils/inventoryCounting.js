@@ -41,6 +41,12 @@ export function parseCountName(value) {
  if (name.length < 2 || name.length > 100) throw countError('Indiquez votre nom complet (2 à 100 caractères).');
  return { name, key: hashCountToken(name.toLocaleLowerCase('fr')) };
 }
+export function parseCountCin(value) {
+ if (typeof value !== 'string' || value.length > 40) throw countError('Indiquez un CIN valide (3 à 20 lettres ou chiffres).');
+ const cin = value.normalize('NFKC').trim().toUpperCase();
+ if (!/^[A-Z0-9]{3,20}$/.test(cin)) throw countError('Indiquez un CIN valide (3 à 20 lettres ou chiffres).');
+ return { cin, key: hashCountToken('cin:' + cin) };
+}
 export function parseCountQuantity(value) {
  if (typeof value !== 'string' && typeof value !== 'number') throw countError('Quantité invalide.');
  const text = String(value).trim().replace(',', '.');
@@ -49,6 +55,7 @@ export function parseCountQuantity(value) {
 }
 export function parseCountEntry(body) {
  const participant = parseCountName(body?.name);
+ if (body?.cin !== undefined) participant.key = parseCountCin(body.cin).key;
  const productId = positiveCountId(body?.product_id);
  const variantId = body?.variant_id == null ? null : positiveCountId(body.variant_id);
  const quantity = parseCountQuantity(body?.quantity);
@@ -137,4 +144,24 @@ export function groupCountSummary(rows) {
   item.participants.push({ name: row.name, quantity, entry_count: count });
  }
  return [...items.values()];
+}
+
+export async function changePublicCountEntry(db, session, id, body, remove = false) {
+ const key = parseCountCin(body?.cin).key;
+ const entryId = positiveCountId(id);
+ const quantity = remove ? null : parseCountQuantity(body?.quantity);
+ const connection = await db.getConnection();
+ try {
+  await connection.beginTransaction();
+  const [[current]] = await connection.query('SELECT id, is_closed FROM inventory_count_sessions WHERE id = ? AND token_hash = ? FOR UPDATE', [session.id, session.token_hash]);
+  if (!current) throw countError('Lien de comptage indisponible.', 404);
+  if (Number(current.is_closed) === 1) throw countError('Ce comptage est clôturé.', 410);
+  const [[entry]] = await connection.query('SELECT id FROM inventory_count_entries WHERE session_id = ? AND id = ? AND participant_key = ? FOR UPDATE', [session.id, entryId, key]);
+  if (!entry) throw countError('Saisie introuvable pour ce CIN.', 404);
+  if (remove) await connection.query('DELETE FROM inventory_count_entries WHERE id = ? AND session_id = ? AND participant_key = ?', [entryId, session.id, key]);
+  else await connection.query('UPDATE inventory_count_entries SET quantity = ? WHERE id = ? AND session_id = ? AND participant_key = ?', [quantity, entryId, session.id, key]);
+  await connection.commit();
+  return { ok: true, id: entryId, ...(remove ? {} : { quantity: Number(quantity) }) };
+ } catch (error) { await connection.rollback(); throw error; }
+ finally { connection.release(); }
 }

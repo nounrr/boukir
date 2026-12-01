@@ -1,3 +1,4 @@
+import { ecommerceStatusLabel } from '../utils/ecommerceOrderWorkflow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, CalendarRange, Check, Coins, Filter, ListFilter, Save, Trash2, X } from 'lucide-react';
 
@@ -56,6 +57,7 @@ export function BonsAdvancedFilters({
   tableSnapshot,
   onRestoreTable,
   amountSupported = true,
+  statusOptions = STATUSES,
 }: {
   state: FilterState;
   onApply: (next: FilterState) => void;
@@ -65,6 +67,7 @@ export function BonsAdvancedFilters({
   onRestoreTable?: (table: any) => void;
   /** Le e-commerce ne gère pas période / montant côté serveur. */
   amountSupported?: boolean;
+  statusOptions?: string[];
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<FilterState>(state);
@@ -130,12 +133,12 @@ export function BonsAdvancedFilters({
 
           <p className="ap-section-title mb-1.5">Statut</p>
           <div className="mb-4 flex flex-wrap gap-1.5">
-            {STATUSES.map((s) => {
+            {statusOptions.map((s) => {
               const on = draft.statuses.includes(s);
               return (
                 <button key={s} type="button" aria-pressed={on} onClick={() => toggleStatus(s)}
                   className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${on ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`}>
-                  {on && <Check size={12} />}{s}
+                  {on && <Check size={12} />}{ecommerceStatusLabel(s)}
                 </button>
               );
             })}
@@ -214,7 +217,7 @@ export function ActiveFilterChips({ state, onApply }: { state: FilterState; onAp
     const list: { key: string; label: string; clear: () => FilterState }[] = [];
     const a = state.advanced;
     if (state.search) list.push({ key: 'search', label: `Recherche : « ${state.search} »`, clear: () => ({ ...state, search: '' }) });
-    state.statuses.forEach((s) => list.push({ key: `st-${s}`, label: `Statut : ${s}`, clear: () => ({ ...state, statuses: state.statuses.filter((x) => x !== s) }) }));
+    state.statuses.forEach((s) => list.push({ key: `st-${s}`, label: `Statut : ${ecommerceStatusLabel(s)}`, clear: () => ({ ...state, statuses: state.statuses.filter((x) => x !== s) }) }));
     if (a.dateFrom || a.dateTo) {
       const label = a.dateFrom && a.dateTo ? `Du ${fmtDay(a.dateFrom)} au ${fmtDay(a.dateTo)}` : a.dateFrom ? `Depuis le ${fmtDay(a.dateFrom)}` : `Jusqu'au ${fmtDay(a.dateTo)}`;
       list.push({ key: 'date', label, clear: () => ({ ...state, advanced: { ...a, dateFrom: '', dateTo: '' } }) });

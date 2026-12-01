@@ -1,3 +1,6 @@
+import { calculateSalePrice3 } from '../../shared/salePrice3.js';
+import { readFileSync } from 'node:fs';
+import { BOUKIR_DOCUMENT_LOGO_URL } from '../../shared/documentBranding.js';
 // Server-side stock PDF generation (pdfmake), with snapshot-aware values and
 // Arabic text support. Mirrors the display logic of the frontend StockPage so the
 // downloaded PDF matches what users see on screen.
@@ -18,6 +21,7 @@ const fontDescriptors = {
 };
 
 const printer = new PdfPrinter(fontDescriptors);
+const documentLogo = 'data:image/png;base64,' + readFileSync(new URL(BOUKIR_DOCUMENT_LOGO_URL)).toString('base64');
 
 const formatNum = (n) => String(parseFloat(Number(n || 0).toFixed(2)));
 const T = (v) => prepareArabicText(v == null ? '' : String(v));
@@ -152,7 +156,7 @@ export function buildDocDefinition(products, opts = {}) {
 
   const header = [
     'Ref', 'Designation', 'Cat.', 'Qte', 'Unite',
-    'PA', 'CR', 'Gros', 'PV', 'PV2', 'Type', 'Snapshot',
+    'PA', 'CR', 'Gros', 'PV', 'PV2', 'PV3', 'Type', 'Snapshot',
   ].filter(visibleColumn).map((h) => ({ text: h, style: 'th' }));
 
   const body = [header];
@@ -181,6 +185,7 @@ export function buildDocDefinition(products, opts = {}) {
       { text: formatNum(dp.prix_gros), style: 'tdNum' },
       { text: formatNum(dp.prix_vente), style: 'tdNum' },
       { text: formatNum(Number(product.prix_vente_2 || 0)), style: 'tdNum' },
+      { text: formatNum(calculateSalePrice3(product.prix_vente_2)), style: 'tdNum' },
       { text: type, style: 'tdNormal' },
       { text: getSnapshotPdfLabel(product), style: 'tdNormal' },
     ].filter(visibleColumn));
@@ -189,12 +194,13 @@ export function buildDocDefinition(products, opts = {}) {
   return {
     pageOrientation: 'landscape',
     pageSize: 'A4',
-    pageMargins: [16, 56, 16, 28],
+    pageMargins: [16, 76, 16, 28],
     defaultStyle: { font: 'Amiri', fontSize: 7.2 },
     header: () => ({
       margin: [16, 12, 16, 0],
       columns: [
-        { text: `Stock - ${tabLabel}`, bold: true, fontSize: 13 },
+        { image: documentLogo, fit: [64, 54], width: 76 },
+        { text: `Stock - ${tabLabel}`, bold: true, fontSize: 13, margin: [0, 15, 0, 0] },
         { text: `Date: ${date}`, alignment: 'right', fontSize: 8, color: '#475569' },
       ],
     }),
@@ -209,7 +215,7 @@ export function buildDocDefinition(products, opts = {}) {
       {
         table: {
           headerRows: 1,
-          widths: [42, 178, 70, 34, 32, 40, 40, 40, 40, 36, 50, 70].filter(visibleColumn),
+          widths: [42, 165, 65, 32, 30, 38, 38, 38, 38, 36, 36, 45, 65].filter(visibleColumn),
           body,
         },
         layout: {

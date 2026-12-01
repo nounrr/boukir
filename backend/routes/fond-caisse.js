@@ -318,6 +318,15 @@ async function ensureMontantIgnorerColumns(db = pool) {
   }
 
   try {
+    const [modeCols] = await db.query("SHOW COLUMNS FROM paiement_boncomptant_nonpaye LIKE 'mode_paiement'");
+    if (!modeCols.length) {
+      await db.query("ALTER TABLE paiement_boncomptant_nonpaye ADD COLUMN mode_paiement VARCHAR(30) NULL AFTER date_paiement");
+    }
+  } catch (error) {
+    if (!['ER_NO_SUCH_TABLE', 'ER_DUP_FIELDNAME'].includes(error?.code)) throw error;
+  }
+
+  try {
     const [paymentBonCols] = await db.query("SHOW COLUMNS FROM paiement_boncomptant_nonpaye LIKE 'statut'");
     if (!Array.isArray(paymentBonCols) || paymentBonCols.length === 0) {
       await db.query("ALTER TABLE paiement_boncomptant_nonpaye ADD COLUMN statut VARCHAR(50) NOT NULL DEFAULT 'Validé' AFTER note");
@@ -850,7 +859,7 @@ async function getCaisseMovementsByDay(dateFrom, dateTo) {
            AND LOWER(COALESCE(p.statut, '')) NOT LIKE 'annul%'
            AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
            AND LOWER(COALESCE(bc.statut, '')) <> 'avoir'
-           AND COALESCE(bc.mode_paiement, 'Espèces') NOT IN ('Virement', 'TPE')
+           AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') COLLATE utf8mb4_unicode_ci NOT IN ('Virement', 'TPE')
            ${afterLatestCaisseStartSql(bonComptantPaymentCaisseDateSql('p'))}
            AND ${bonComptantPaymentNetSql('p', 'bc')} > 0
          GROUP BY DATE(${bonComptantPaymentCaisseDateSql('p')})
@@ -1210,7 +1219,7 @@ router.get('/days/:date', async (req, res) => {
             CONCAT('COM', ${paddedReferenceIdSql('COALESCE(p.bon_comptant_id, p.id)')}) AS reference,
             COALESCE(bc.client_nom, '') AS actor,
             p.statut AS statut,
-            bc.mode_paiement,
+            COALESCE(p.mode_paiement, bc.mode_paiement) AS mode_paiement,
             COALESCE(p.note, 'Paiement d un bon comptant non paye') AS description
           FROM paiement_boncomptant_nonpaye p
           LEFT JOIN bons_comptant bc ON bc.id = p.bon_comptant_id
@@ -1218,7 +1227,7 @@ router.get('/days/:date', async (req, res) => {
             AND LOWER(COALESCE(p.statut, '')) NOT LIKE 'annul%'
             AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
             AND LOWER(COALESCE(bc.statut, '')) <> 'avoir'
-            AND COALESCE(bc.mode_paiement, 'Espèces') NOT IN ('Virement', 'TPE')
+            AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') COLLATE utf8mb4_unicode_ci NOT IN ('Virement', 'TPE')
             ${afterLatestCaisseStartSql(bonComptantPaymentCaisseDateSql('p'))}
             AND ${bonComptantPaymentNetSql('p', 'bc')} > 0
         `,
@@ -1556,7 +1565,7 @@ router.get('/mouvements', async (req, res) => {
              AND LOWER(COALESCE(p.statut, '')) NOT LIKE 'annul%'
              AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
              AND LOWER(COALESCE(bc.statut, '')) <> 'avoir'
-             AND COALESCE(bc.mode_paiement, 'Espèces') NOT IN ('Virement', 'TPE')
+             AND COALESCE(p.mode_paiement, bc.mode_paiement, 'Espèces') COLLATE utf8mb4_unicode_ci NOT IN ('Virement', 'TPE')
              ${afterLatestCaisseStartSql(bonComptantPaymentCaisseDateSql('p'))}
              AND ${bonComptantPaymentNetSql('p', 'bc')} > 0
            GROUP BY DATE(${bonComptantPaymentCaisseDateSql('p')})

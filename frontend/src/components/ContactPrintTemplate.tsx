@@ -317,14 +317,13 @@ const ContactPrintTemplate: React.FC<ContactPrintTemplateProps> = ({
         /* Avoid clipping: keep page width stable even with padding */
         .contact-print-page { box-sizing: border-box; }
 
-        /* Some printers/browsers ignore margins; don't force a top margin via @page.
-           Instead, keep a small right gutter while preserving the fixed mm width. */
+        /* Keep identical horizontal gutters in previews, PDF captures and print. */
+        .contact-print-page { padding-left: 6mm; padding-right: 6mm; }
         @media print {
           @page { margin: 0; }
           html, body { margin: 0 !important; padding: 0 !important; }
           .contact-print-page {
-            /* Extra right padding as a safety gutter (doesn't increase width thanks to border-box) */
-            padding-right: 12mm !important;
+            padding-right: 6mm !important;
             padding-left: 6mm !important;
           }
         }

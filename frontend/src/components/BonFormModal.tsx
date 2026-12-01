@@ -1,5 +1,6 @@
+import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
-import { hasPlafondAuthorization } from '../utils/bonCreditAuthorization';
+import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
 import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
 import { snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
@@ -69,7 +70,7 @@ interface SearchableSelectProps {
 
 const renderSearchableOptionLabel = (label: string) => {
   const parts = String(label || '').split(
-    /(\|\s*(?:PA|PV|PV2):\s*[-+]?\d+(?:[.,]\d+)?\s*DH|\(\s*[-+]?\d+(?:[.,]\d+)?\s*\)|\|\s*(?:Bon|Snap)\s*#\d+|\|\s*Ref produit:\s*[^|]+|\[Lots fusionn[^\]]+\])/g
+    /(\|\s*(?:PA|PV|PV2|PV3):\s*[-+]?\d+(?:[.,]\d+)?\s*DH|\(\s*[-+]?\d+(?:[.,]\d+)?\s*\)|\|\s*(?:Bon|Snap)\s*#\d+|\|\s*Ref produit:\s*[^|]+|\[Lots fusionn[^\]]+\])/g
   ).filter(Boolean);
 
   return parts.map((part, index) => {
@@ -80,6 +81,9 @@ const renderSearchableOptionLabel = (label: string) => {
     }
     if (/^\|\s*PV:/i.test(clean)) {
       return <span key={key} className="mx-1 inline-flex rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700">{clean.replace(/^\|\s*/, '')}</span>;
+    }
+    if (/^\|\s*PV3:/i.test(clean)) {
+      return <span key={key} className="mx-1 inline-flex rounded bg-violet-50 px-1.5 py-0.5 font-semibold text-violet-700">{clean.replace(/^\|\s*/, '')}</span>;
     }
     if (/^\|\s*PV2:/i.test(clean)) {
       return <span key={key} className="mx-1 inline-flex rounded bg-cyan-50 px-1.5 py-0.5 font-semibold text-cyan-700">{clean.replace(/^\|\s*/, '')}</span>;
@@ -376,6 +380,10 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
 /* ---------------------------- Validation du bon ---------------------------- */
 const bonValidationSchema = Yup.object({
+  mode_paiement: Yup.string().when('type', {
+    is: 'Comptant',
+    then: schema => schema.oneOf(['Espèces', 'Virement', 'TPE'], 'Mode de paiement invalide').required('Veuillez choisir un mode de paiement'),
+  }),
   date_bon: Yup.string().required('Date du bon requise'),
   vehicule_id: Yup.number().nullable(),
   livraisons: Yup.array()
@@ -663,7 +671,7 @@ const formatPrixVente2Option = (value: any) => {
   const formatted = Number.isInteger(price)
     ? String(price)
     : price.toFixed(2).replace(/\.?0+$/, '');
-  return price > 0 ? `PV2: ${formatted} DH` : '';
+  return price > 0 ? `PV2: ${formatted} DH | PV3: ${formatSeriesPrice(calculateSalePrice3(price))} DH` : '';
 };
 
 const formatSeriesPrice = (value: any) => {
@@ -990,6 +998,7 @@ const EditableComptantPaymentRow: React.FC<{
   const [montant, setMontant] = useState(String(payment?.montant ?? ''));
   const [datePaiement, setDatePaiement] = useState(formatMySQLToDateTimeInput(payment?.date_paiement) || '');
   const [note, setNote] = useState(String(payment?.note || ''));
+  const [modePaiement, setModePaiement] = useState(String(payment?.mode_paiement || ''));
   const [updateComptantPayment, { isLoading }] = useUpdateComptantPaymentMutation();
 
   useEffect(() => {
@@ -997,12 +1006,14 @@ const EditableComptantPaymentRow: React.FC<{
     setMontant(String(payment?.montant ?? ''));
     setDatePaiement(formatMySQLToDateTimeInput(payment?.date_paiement) || '');
     setNote(String(payment?.note || ''));
-  }, [isEditing, payment?.date_paiement, payment?.montant, payment?.note]);
+    setModePaiement(String(payment?.mode_paiement || ''));
+  }, [isEditing, payment?.date_paiement, payment?.montant, payment?.note, payment?.mode_paiement]);
 
   const cancelEdit = () => {
     setMontant(String(payment?.montant ?? ''));
     setDatePaiement(formatMySQLToDateTimeInput(payment?.date_paiement) || '');
     setNote(String(payment?.note || ''));
+    setModePaiement(String(payment?.mode_paiement || ''));
     setIsEditing(false);
   };
 
@@ -1010,6 +1021,10 @@ const EditableComptantPaymentRow: React.FC<{
     const normalizedAmount = Number(String(montant || '').replace(',', '.'));
     if (!(normalizedAmount > 0)) {
       showError('Montant de paiement invalide.');
+      return;
+    }
+    if (!modePaiement) {
+      showError('Veuillez choisir un mode de paiement.');
       return;
     }
     if (!datePaiement) {
@@ -1021,6 +1036,7 @@ const EditableComptantPaymentRow: React.FC<{
       await updateComptantPayment({
         id: bonId,
         paymentId: Number(payment.id),
+        mode_paiement: modePaiement,
         montant: normalizedAmount,
         date_paiement: formatDateInputToMySQL(datePaiement),
         note: note.trim() || null,
@@ -1057,6 +1073,15 @@ const EditableComptantPaymentRow: React.FC<{
           </label>
         </div>
         <label className="block space-y-1">
+          <span className="text-xs font-medium text-gray-600">Mode de paiement</span>
+          <select value={modePaiement} onChange={event => setModePaiement(event.target.value)} required className="w-full rounded border border-gray-300 px-2 py-1.5">
+            <option value="" disabled>Choisir un mode de paiement</option>
+            <option value="Espèces">Espèces</option>
+            <option value="Virement">Virement</option>
+            <option value="TPE">TPE</option>
+          </select>
+        </label>
+        <label className="block space-y-1">
           <span className="text-xs font-medium text-gray-600">Note</span>
           <input
             type="text"
@@ -1081,6 +1106,7 @@ const EditableComptantPaymentRow: React.FC<{
     <div className="flex items-start justify-between gap-3 rounded border border-gray-200 px-3 py-2 text-sm">
       <div className="min-w-0">
         <div className="font-medium text-gray-800">{formatDateTimeWithHour(payment.date_paiement)}</div>
+        <div className="text-xs text-gray-600">{payment.mode_paiement || 'Mode non renseigné'}</div>
         <div className="text-xs text-gray-500 break-words">{payment.note || 'Sans note'}</div>
       </div>
       <div className="flex shrink-0 items-center gap-3">
@@ -1733,16 +1759,18 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   const supportsCompactPriceHistory = [
     'Commande', 'Sortie', 'Comptant', 'Avoir', 'AvoirComptant', 'AvoirFournisseur',
   ].includes(currentModalType);
-  const { data: compactPriceHistory } = useGetBonPriceHistoryQuery(
+  const { currentData: compactPriceHistory } = useGetBonPriceHistoryQuery(
     {
       type: currentModalType as any,
       contactId: priceHistoryContactId,
       partyKind: priceHistoryPartyKind,
+      validatedOnly: isEditMode,
     },
     {
       skip: !isOpen
         || !supportsCompactPriceHistory
         || (!isGlobalComptantHistory && !priceHistoryContactId),
+      refetchOnMountOrArgChange: true,
     }
   );
   const sortiesHistory = compactPriceHistory?.sorties || [];
@@ -2333,12 +2361,14 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
       || (priceSource ? getCatalogPrixVente(priceSource, variantId, snapshotProducts as any[]) : 0);
     const basePv2 = Number(item.catalog_prix_vente_2)
       || (priceSource ? getCatalogPrixVente2(priceSource, variantId, snapshotProducts as any[]) : 0);
-    if (!Number.isFinite(basePv2) || basePv2 <= 0) return null;
     const unitPv = Number(unit?.prix_vente);
     const pv1 = !variant && Number.isFinite(unitPv) && unitPv > 0
       ? unitPv
       : scaleDecimal(basePv1, factor);
-    const pv2 = scaleDecimal(basePv2, basePv1 > 0 ? pv1 / basePv1 : factor);
+    const unitPv2 = unit?.prix_vente_2 == null || unit.prix_vente_2 === '' ? null : Number(unit.prix_vente_2);
+    const pv2 = !variant && Number(unit?.is_default) !== 1 && unitPv2 != null && Number.isFinite(unitPv2) && unitPv2 >= 0
+      ? unitPv2
+      : scaleDecimal(basePv2, factor);
     return Number.isFinite(pv2) && pv2 > 0 ? { pv1, pv2 } : null;
   };
 
@@ -2714,7 +2744,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
         montant_ht: initialValues.montant_ht || 0,
         montant_total: initialValues.montant_total || 0,
         montant_ignorer: Number((initialValues as any).montant_ignorer || 0),
-        mode_paiement: (initialValues as any).mode_paiement || 'Espèces',
+        mode_paiement: (initialValues as any).mode_paiement || '',
         client_nom: initialValues.client_nom || '',
         client_adresse: initialValues.client_adresse || '',
         client_societe: initialValues.client_societe || initialValues.societe || '',
@@ -2762,7 +2792,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
       montant_ht: 0,
       montant_total: 0,
       montant_ignorer: 0,
-      mode_paiement: 'Espèces',
+      mode_paiement: '',
       isNotCalculated: false,
       payer_partiellement: isRequiredUnpaidComptant,
       reste: 0,
@@ -3528,7 +3558,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
   client_id: (requestType === 'AvoirComptant' || requestType === 'AvoirEcommerce' || ((requestType === 'Sortie' || requestType === 'Avoir') && values.vendre_au_fournisseur)) ? undefined : (values.client_id ? parseInt(values.client_id) : undefined),
   client_nom: (requestType === 'Comptant' || requestType === 'AvoirComptant' || requestType === 'Devis') ? (values.client_nom || null) : undefined,
   montant_ignorer: requestType === 'Comptant' ? (Number(values.montant_ignorer || 0) || 0) : undefined,
-  mode_paiement: requestType === 'Comptant' ? (values.mode_paiement || 'Espèces') : undefined,
+  mode_paiement: requestType === 'Comptant' ? values.mode_paiement : undefined,
   reste: (requestType === 'Comptant' && values.payer_partiellement) ? (values.reste || 0) : 0,
   non_paye: requestType === 'Comptant' ? !!values.payer_partiellement : undefined,
       fournisseur_id: values.fournisseur_id ? parseInt(values.fournisseur_id) : undefined,
@@ -3847,6 +3877,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       cleanBonData.paiements_non_payes = montantPayeSaisi > 0
         ? [{
             montant: Number(montantPayeSaisi.toFixed(2)),
+            mode_paiement: values.mode_paiement,
             date_paiement: cleanBonData.date_creation,
             note: isEditMode
               ? 'Paiement ajouté depuis modification du bon comptant non payé'
@@ -4633,16 +4664,17 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       const priceField = values.type === 'Commande' ? 'prix_achat' : 'prix_unitaire';
       const u = Number(item[priceField] || 0);
       return sum + q * u;
-    }, 0);
+    }, 0) + Number(values.montant_ignorer || 0);
 
     const soldeCumule = getContactTotalCumule(client);
     const limite = creditLimit.amount;
-    const nouveauSolde = soldeCumule + montantBon;
+    const nouveauSolde = projectBonCreditBalance(soldeCumule, montantBon, values.client_id,
+      values.type, isEditMode ? initialValues : null);
 
     // A grant can be issued while this form is open. Recheck the connected
     // employee's current global/client quota before refusing the modification.
     // Final confirmation and atomic consumption remain in the backend save.
-    if ((soldeCumule > limite || nouveauSolde > limite) && user?.role !== 'PDG') {
+    if (nouveauSolde > limite && user?.role !== 'PDG') {
       try {
         const authorizations = await refetchMyBonAuthorizations().unwrap();
         if (hasPlafondAuthorization(authorizations, values.client_id)) return true;
@@ -4653,7 +4685,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
     }
 
     // Si client déjà au-dessus de la limite
-    if (soldeCumule > limite) {
+    if (soldeCumule > limite && nouveauSolde > limite) {
       if (user?.role === 'PDG') {
         // PDG : juste un rappel discret (pas de popup répétitive)
         console.warn(`⚠️ Client ${client.nom_complet} déjà au-dessus de la limite (${soldeCumule.toFixed(2)} DH / ${limite.toFixed(2)} DH)`);
@@ -5358,10 +5390,12 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                       disabled={isQtyOnlyEdit}
                       className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none shadow-sm"
                     >
+                      <option value="" disabled>Choisir un mode de paiement</option>
                       <option value="Espèces">Espèces</option>
                       <option value="Virement">Virement</option>
                       <option value="TPE">TPE</option>
                     </Field>
+                    <ErrorMessage name="mode_paiement" component="div" className="mt-1 text-xs text-red-600" />
                     {['Virement', 'TPE'].includes(values.mode_paiement) && (
                       <div className="mt-1 text-xs text-gray-600">Ce paiement n’est pas inclus dans le fond de caisse.</div>
                     )}
@@ -5882,7 +5916,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                   const detailedChargeEntries = (values.type === 'Charge' || values.type === 'AvoirCharge')
                     ? values.items.map((row: any, index: number) => ({ row, index })).filter(({ row }: { row: any }) => row?.line_mode === 'detail')
                     : [];
-                  const emptyColSpan = (showBonPrices ? 9 : 7) + (showRemiseColumn ? 1 : 0) + (showProfitColumn ? 1 : 0) + (showCommandeSpecialColumns ? 3 : 0) + (showSnapshotBarreColumn ? 1 : 0) + (isPDG ? 2 : 0);
+                  const emptyColSpan = (showBonPrices ? 9 : 7) + (showRemiseColumn ? 1 : 0) + (showProfitColumn ? 1 : 0) + (showCommandeSpecialColumns ? 3 : 0) + (showSnapshotBarreColumn ? 1 : 0) + (isPDG ? 3 : 0);
 
                   return (
                     <>
@@ -5976,6 +6010,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                 <th className="w-[110px] bg-amber-50 px-2 py-2 text-left text-xs font-medium uppercase tracking-wider text-amber-700" title="Prix catalogue indépendant du prix du bon">
                                   Prix vente 2 produit
                                 </th>
+                                <th className="w-[110px] bg-violet-50 px-2 py-2 text-left text-xs font-medium uppercase tracking-wider text-violet-700">Prix vente 3 produit</th>
                               </>
                             )}
                             <th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[76px]">
@@ -7309,12 +7344,14 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                       ? hasUnitPvOverride ? Number(unitPv) : scaleDecimal(basePV, factor)
                                       : Number(item.prix_unitaire) || 0;
                                     const fallbackPV2 = Number(item.catalog_prix_vente_2) || 0;
-                                    const salePriceFactor = basePV > 0 ? displayPV / basePV : factor;
-                                    const displayPV2 = scaleDecimal(basePV2 || fallbackPV2, salePriceFactor);
+                                    const unitPv2 = unitObj?.prix_vente_2;
+                                    const displayPV2 = !variant && Number(unitObj?.is_default) !== 1 && unitPv2 != null && unitPv2 !== ''
+                                      ? Number(unitPv2)
+                                      : scaleDecimal(basePV2 || fallbackPV2, factor);
 
                                     return (
                                       <div>
-                                        {`${showInternalPrices ? `PA ${formatSeriesPrice(displayPA)} DH | CR ${formatSeriesPrice(displayCR)} DH | ` : ''}PV ${formatSeriesPrice(displayPV)} DH | PV2 ${formatSeriesPrice(displayPV2)} DH`}
+                                        {`${showInternalPrices ? `PA ${formatSeriesPrice(displayPA)} DH | CR ${formatSeriesPrice(displayCR)} DH | ` : ''}PV ${formatSeriesPrice(displayPV)} DH | PV2 ${formatSeriesPrice(displayPV2)} DH | PV3 ${formatSeriesPrice(calculateSalePrice3(displayPV2))} DH`}
                                       </div>
                                     );
                                   })()}
@@ -7640,6 +7677,9 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         readOnly={isProjectMode}
                                         title={isProjectMode ? 'Prix vente 2 du catalogue (lecture seule dans un projet)' : 'Corrige le prix vente 2 du produit, de la variante et des snapshots liés. Ne modifie pas le prix du bon.'}
                                       />
+                                    </td>
+                                    <td className="px-2 py-2 text-sm tabular-nums text-violet-700" title="PV3 = PV2 − 3 %">
+                                      {values.items[index].product_id ? `${formatFull(calculateSalePrice3(values.items[index].catalog_prix_vente_2))} DH` : '—'}
                                     </td>
                                   </>
                                 )}

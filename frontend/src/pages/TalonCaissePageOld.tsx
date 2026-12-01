@@ -1,3 +1,4 @@
+import { documentLogoHtml, printWhenImagesReady } from '../../../shared/documentBranding.js';
 import React, { useMemo, useState } from 'react';
 import {
   Calendar,
@@ -409,6 +410,7 @@ const TalonCaissePage = () => {
                   </head>
                   <body>
                     <div class="header">
+                        ${documentLogoHtml()}
                       <h1>💳 RAPPORT TALON CAISSE</h1>
                       <p>Date: ${new Date().toLocaleDateString('fr-FR')}</p>
                     </div>
@@ -424,7 +426,7 @@ const TalonCaissePage = () => {
               const printWindow = window.open('', '_blank');
               if (printWindow) {
                 printWindow.document.body.innerHTML = printContent;
-                printWindow.print();
+                void printWhenImagesReady(printWindow);
               }
             }}
             className="flex items-center gap-2 px-4 py-2 bg-orange-600 text-white rounded-md hover:bg-orange-700 transition-colors"

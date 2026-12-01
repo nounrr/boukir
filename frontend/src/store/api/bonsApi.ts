@@ -273,7 +273,7 @@ export const bonsApi = api.injectEndpoints({
         return [
           { type: actualTagType, id: 'LIST' },
           { type: 'Bon', id: 'LIST' },
-          ...(type === 'Commande' ? [{ type: 'Product' as const }] : []),
+          ...(type === 'Commande' ? [{ type: 'Product' as const }, { type: 'PurchasePriceReview' as const }] : []),
           ...(!_error && (type === 'Sortie' || type === 'Comptant')
             ? [{ type: 'Employee' as const, id: 'ME_BON_AUTHORIZATIONS' }]
             : []),
@@ -332,7 +332,8 @@ export const bonsApi = api.injectEndpoints({
           await queryFulfilled;
           if (!type) return;
           dispatch(
-            api.util.updateQueryData('getBonsByType', type, (draft: any[]) => {
+            // getBonsByType is defined in this same injectEndpoints call, so the base api does not type it yet.
+            (api.util.updateQueryData as any)('getBonsByType', type, (draft: any[]) => {
               const idx = draft.findIndex((b: any) => Number(b?.id) === Number(id));
               if (idx === -1) return;
               draft[idx] = {
@@ -363,6 +364,7 @@ export const bonsApi = api.injectEndpoints({
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
           { type: 'Product', id: 'LIST' },
+          'PurchasePriceReview',
           { type: 'Employee', id: 'ME_BON_AUTHORIZATIONS' },
           'Contact',
         ];
@@ -583,6 +585,7 @@ export const bonsApi = api.injectEndpoints({
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
           { type: 'Product', id: 'LIST' },
+          'PurchasePriceReview',
           'Contact',
         ];
       },
@@ -628,14 +631,15 @@ export const bonsApi = api.injectEndpoints({
 
     getBonPriceHistory: builder.query<
       BonPriceHistoryResponse,
-      { type: AnyBonType; contactId?: number; partyKind?: 'client' | 'supplier' }
+      { type: AnyBonType; contactId?: number; partyKind?: 'client' | 'supplier'; validatedOnly?: boolean }
     >({
-      query: ({ type, contactId, partyKind }) => ({
+      query: ({ type, contactId, partyKind, validatedOnly }) => ({
         url: '/bons/price-history',
         params: {
           type,
           ...(contactId ? { contactId } : {}),
           ...(partyKind ? { partyKind } : {}),
+          ...(validatedOnly ? { validatedOnly: true } : {}),
         },
       }),
       providesTags: (_result, _error, { type }) => [
@@ -705,6 +709,7 @@ export const bonsApi = api.injectEndpoints({
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
           { type: 'Product', id: 'LIST' },
+          'PurchasePriceReview',
           'Contact', // Solde cumulé dépend du statut des bons
           ...(!_error && (type === 'Sortie' || type === 'Comptant')
             ? [{ type: 'Employee' as const, id: 'ME_BON_AUTHORIZATIONS' }]
@@ -713,6 +718,17 @@ export const bonsApi = api.injectEndpoints({
       },
     }),
 
+    getEcommerceBonOrder: builder.query<any, number>({
+      query: id => `/ecommerce/orders/${id}`,
+      providesTags: (_result, _error, id) => [{ type: 'Ecommerce', id }],
+    }),
+    getEcommercePickupLocations: builder.query<any, void>({
+      query: () => '/ecommerce/pickup-locations',
+    }),
+    editEcommerceBonOrder: builder.mutation<any, { id: number; data: any }>({
+      query: ({ id, data }) => ({ url: `/ecommerce/orders/${id}`, method: 'PUT', body: data }),
+      invalidatesTags: (_result, error, { id }) => error ? [] : [{ type: 'Ecommerce', id }, { type: 'Ecommerce', id: 'LIST' }, { type: 'Bon', id: 'LIST' }, 'Product', 'Contact'],
+    }),
     // E-commerce: update order status (admin)
     updateEcommerceOrderStatus: builder.mutation<
       any,
@@ -928,3 +944,5 @@ export const {
 // Explicit re-export (avoids occasional TS server cache issues)
 export const useUpdateEcommerceOrderStatusMutation = bonsApi.useUpdateEcommerceOrderStatusMutation;
 export const useUpdateEcommerceOrderRemisesMutation = bonsApi.useUpdateEcommerceOrderRemisesMutation;
+
+export const { useGetEcommerceBonOrderQuery, useGetEcommercePickupLocationsQuery, useEditEcommerceBonOrderMutation } = bonsApi;

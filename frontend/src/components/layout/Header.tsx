@@ -1,3 +1,4 @@
+import EcommerceOrderNotificationBell from '../EcommerceOrderNotificationBell';
 import React from 'react';
 import { useAppDispatch, useAuth } from '../../hooks/redux';
 import { logout } from '../../store/slices/authSlice';
@@ -15,6 +16,7 @@ import NotificationBell from '../NotificationBell';
 import CashRegisterBell from '../CashRegisterBell';
 import PwaInstallButton from '../PwaInstallButton';
 import ThemeToggle from '../ThemeToggle';
+import ServiceRequestNotificationBell from '../ServiceRequestNotificationBell';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
@@ -63,6 +65,8 @@ const Header: React.FC<HeaderProps> = ({ onToggleSidebar, sidebarOpen, manualAcc
         <div className="flex items-center space-x-2 md:space-x-4">
           <PwaInstallButton />
           <ThemeToggle />
+          <ServiceRequestNotificationBell />
+          <EcommerceOrderNotificationBell />
           {/* Version mobile compacte */}
           <div className="sm:hidden flex items-center space-x-1">
             <CashRegisterBell />

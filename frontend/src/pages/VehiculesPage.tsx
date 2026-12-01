@@ -1,3 +1,4 @@
+import { documentLogoHtml, printWhenImagesReady } from '../../../shared/documentBranding.js';
 import React, { useState, useMemo } from 'react';
 import { 
   Plus, Edit, Trash2, Search, Truck, Calendar, Wrench, Car, Eye, 
@@ -238,6 +239,7 @@ const VehiculesPage = () => {
                     </head>
                     <body>
                       <div class="header">
+                        ${documentLogoHtml()}
                         <h1>🚛 RAPPORT GLOBAL VÉHICULES</h1>
                         <p>Date: ${new Date().toLocaleDateString('fr-FR')}</p>
                       </div>
@@ -253,7 +255,7 @@ const VehiculesPage = () => {
                 const printWindow = window.open('', '_blank');
                 if (printWindow) {
                   printWindow.document.body.innerHTML = printContent;
-                  printWindow.print();
+                  void printWhenImagesReady(printWindow);
                 }
               }}
               className="flex items-center gap-2 px-4 py-2 bg-orange-600 text-white rounded-md hover:bg-orange-700 transition-colors"

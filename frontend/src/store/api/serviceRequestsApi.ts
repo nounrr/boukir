@@ -232,7 +232,18 @@ export interface ServiceIntervention {
 
 export interface AdminInterventionResponse {
   intervention: ServiceIntervention | null;
-  history?: Array<{ id: number; event_type: string; old_status: string | null; new_status: string | null; actor_name: string; created_at: string }>;
+  history?: Array<{
+    id: number;
+    event_type: string;
+    old_status: string | null;
+    new_status: string | null;
+    old_value?: unknown;
+    new_value?: unknown;
+    metadata?: unknown;
+    actor_type?: 'EMPLOYEE' | 'MAALEM' | string;
+    actor_name: string;
+    created_at: string;
+  }>;
   photos?: Array<{ id: number; phase: 'BEFORE' | 'DURING' | 'AFTER'; original_name: string; mime_type: string; file_size: number; created_at: string }>;
 }
 

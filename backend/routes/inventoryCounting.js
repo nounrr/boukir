@@ -2,8 +2,10 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { verifyToken, requireRoles } from '../middleware/auth.js';
 import { randomBytes } from 'node:crypto';
+import { canViewInternalPrices } from '../utils/internalPricePermissions.js';
+import { enrichCountItems } from '../utils/inventoryCountValuation.js';
 import { ensureInventoryCountSchema, findPublicCountSession, publicCountSession, appendCountEntry,
- buildCountSearch, createCountSession, mapCountSession, positiveCountId, countError, hashCountToken, countLink, groupCountSummary } from '../utils/inventoryCounting.js';
+ parseCountCin, changePublicCountEntry, buildCountSearch, createCountSession, mapCountSession, positiveCountId, countError, hashCountToken, countLink, groupCountSummary } from '../utils/inventoryCounting.js';
 
 function pagination(query, limit = 50) {
  const page = Number(query.page || 1);
@@ -33,6 +35,19 @@ export function createInventoryCountRouters(db = pool) {
  });
  publicRouter.post('/:token/entries', async (req, res, next) => {
   try { const result = await appendCountEntry(db, req.countSession, req.body); res.status(result.replayed ? 200 : 201).json(result); }
+  catch (error) { next(error); }
+ });
+ publicRouter.post('/:token/history', async (req, res, next) => {
+  try {
+   const { key } = parseCountCin(req.body?.cin);
+   const [rows] = await db.query(`SELECT id, entity_key, product_id, variant_id, product_label AS designation,
+    variant_label AS variant_name, reference, participant_name AS name, quantity, created_at
+    FROM inventory_count_entries WHERE session_id = ? AND participant_key = ? ORDER BY id DESC`, [req.countSession.id, key]);
+   res.json({ entries: rows.map(row => ({ ...row, id: Number(row.id), product_id: Number(row.product_id), variant_id: row.variant_id == null ? null : Number(row.variant_id), quantity: Number(row.quantity) })) });
+  } catch (error) { next(error); }
+ });
+ for (const method of ['patch', 'delete']) publicRouter[method]('/:token/entries/:id', async (req, res, next) => {
+  try { res.json(await changePublicCountEntry(db, req.countSession, req.params.id, req.body, method === 'delete')); }
   catch (error) { next(error); }
  });
  publicRouter.use((_req, res) => res.status(404).json({ message: 'Lien de comptage indisponible.' }));
@@ -98,7 +113,22 @@ export function createInventoryCountRouters(db = pool) {
     rows = data;
    }
    const grouped = new Map(groupCountSummary(rows).map(item => [item.entity_key, item]));
-   res.set('Cache-Control', 'no-store').json({ items: keys.map(row => grouped.get(row.entity_key)).filter(Boolean), pagination: { page, limit, total: Number(count.total) } });
+   const items = await enrichCountItems(db, id, keys.map(row => grouped.get(row.entity_key)).filter(Boolean), canViewInternalPrices(req.user));
+   res.set('Cache-Control', 'no-store').json({ items, pagination: { page, limit, total: Number(count.total) } });
+  } catch (error) { next(error); }
+ });
+ adminRouter.get('/sessions/:id/final', async (req, res, next) => {
+  try {
+   const id = positiveCountId(req.params.id);
+   const session = await sessionById(id);
+   const [rows] = await db.query(`SELECT entity_key, MAX(product_id) AS product_id,
+    MAX(variant_id) AS variant_id, MAX(product_label) AS designation,
+    MAX(variant_label) AS variant_name, MAX(reference) AS reference,
+    MAX(participant_name) AS name, SUM(quantity) AS quantity, COUNT(*) AS entry_count
+    FROM inventory_count_entries WHERE session_id = ? GROUP BY entity_key, participant_key
+    ORDER BY MAX(product_label), MAX(variant_label), entity_key`, [id]);
+   const items = await enrichCountItems(db, id, groupCountSummary(rows), canViewInternalPrices(req.user));
+   res.set('Cache-Control', 'no-store').json({ session, items, generated_at: new Date().toISOString() });
   } catch (error) { next(error); }
  });
  adminRouter.get('/sessions/:id/entries', async (req, res, next) => {

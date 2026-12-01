@@ -1,3 +1,4 @@
+import { completeEcommerceDelivery } from '../utils/ecommerceOrderDelivery.js';
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import { verifyCurrentUserWithSchedule } from '../middleware/auth.js';
@@ -167,7 +168,9 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
         await connection.query('UPDATE delivery_queue SET status = ?, run_id = NULL WHERE id = ?', [result.outcome === 'delivered' ? 'delivered' : 'waiting', result.queue_id]);
         const item = items.find(i => i.id === result.queue_id);
         const config = catalog.find(c => c.type === item.bon_type);
-        if (result.outcome === 'delivered' && config?.cols.has('livre')) {
+        if (result.outcome === 'delivered' && item.bon_type === 'Ecommerce') {
+          await completeEcommerceDelivery(connection, item.bon_id, req.user.id);
+        } else if (result.outcome === 'delivered' && config?.cols.has('livre')) {
           await connection.query(`UPDATE ${config.table} SET livre = 1 WHERE id = ?`, [item.bon_id]);
         }
       }

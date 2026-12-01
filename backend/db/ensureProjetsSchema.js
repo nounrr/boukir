@@ -1,8 +1,10 @@
+import { PROJET_USER_PASSWORDS_SQL } from '../utils/projetPasswords.js';
 import pool from './pool.js';
 
 // Module "Projets" réservé au PDG. Ces tables sont volontairement isolées :
 // aucune écriture sur le stock, la caisse ou les statistiques de l'application.
 export const PROJETS_SCHEMA_STATEMENTS = [
+  PROJET_USER_PASSWORDS_SQL,
   `CREATE TABLE IF NOT EXISTS projets_settings (
     id TINYINT NOT NULL,
     password_hash VARCHAR(255) NOT NULL,

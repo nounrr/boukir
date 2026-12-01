@@ -1,3 +1,4 @@
+import { arrivalDelay, DEFAULT_ARRIVAL_TIME } from './pointageArrival.js';
 import { pointageLocalDay } from './pointageRequirements.js';
 
 export function isCalendarDate(value) {
@@ -12,7 +13,7 @@ function utcTime(value) {
 }
 const flag = value => value === true || Number(value) === 1;
 
-export function summarizePresenceDay(events, day, today, now = new Date()) {
+export function summarizePresenceDay(events, day, today, now = new Date(), arrivalReference = DEFAULT_ARRIVAL_TIME) {
   const sorted = events.map(event => ({ ...event, timestamp: utcTime(event.occurred_at_utc) }))
     .filter(event => Number.isFinite(event.timestamp))
     .sort((a, b) => a.timestamp - b.timestamp || Number(a.id) - Number(b.id));
@@ -34,6 +35,7 @@ export function summarizePresenceDay(events, day, today, now = new Date()) {
   if (open && day < today) anomalies.add('sortie_manquante');
   const finalExit = open ? null : lastExit;
   return {
+    ...arrivalDelay(firstEntry?.local_time, arrivalReference),
     statut: !firstEntry ? 'absent' : open ? 'present' : 'termine',
     entree: firstEntry?.local_time || null, sortie: finalExit?.local_time || null,
     temps_travail_minutes: Math.floor(seconds / 60), temps_en_cours: ongoing,
@@ -43,7 +45,7 @@ export function summarizePresenceDay(events, day, today, now = new Date()) {
   };
 }
 
-export function buildDailyPresence({ month, employees, periods, events, absences = [], now = new Date(), timezone = 'Africa/Casablanca' }) {
+export function buildDailyPresence({ month, employees, periods, events, absences = [], now = new Date(), timezone = 'Africa/Casablanca', arrivalReference = DEFAULT_ARRIVAL_TIME }) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mois invalide');
   const today = pointageLocalDay(now, timezone);
   const employeeById = new Map(employees.map(employee => [Number(employee.id), employee]));
@@ -88,11 +90,11 @@ export function buildDailyPresence({ month, employees, periods, events, absences
     return {
       key, employe_id: Number(id), nom_complet: employee.nom_complet || null, cin: employee.cin || '', role: employee.role || null,
       date_pointage: day, obligatoire: requiredOn(employee, day),
-      ...summarizePresenceDay(groupedEvents.get(key) || [], day, today, now),
+      ...summarizePresenceDay(groupedEvents.get(key) || [], day, today, now, arrivalReference),
       absence_saisie: manual ? { id: Number(manual.id), type_absence: manual.type_absence, motif: manual.motif || null } : null,
     };
   });
   rows.sort((a, b) => b.date_pointage.localeCompare(a.date_pointage)
     || (a.nom_complet || a.cin).localeCompare(b.nom_complet || b.cin, 'fr') || a.employe_id - b.employe_id);
-  return { data: rows, today, timezone, unassigned_count: unassigned };
+  return { data: rows, today, timezone, heure_entree_reference: arrivalReference, unassigned_count: unassigned };
 }

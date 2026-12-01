@@ -1,3 +1,4 @@
+import { emitServiceRequestActivityChanged } from '../utils/serviceRequestRealtime.js';
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
@@ -538,6 +539,7 @@ function createServiceRequest({
     }
     await connection.commit();
     committed = true;
+    emitServiceRequestActivityChanged();
     await dispatchOperationalNotificationsSafely(deliveries);
 
     return res.status(201).json({

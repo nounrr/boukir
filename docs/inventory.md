@@ -160,10 +160,15 @@ Besoin d'aide pour activer l'enregistrement en DB directement dans le code ? Je 
 
 ## Comptage partagé par lien
 
-Dans `/inventaire`, le bloc **Comptages par lien** permet au PDG ou ManagerPlus
+La page `/inventaire` reste dédiée aux instantanés du stock complet, à leur
+consultation et aux imports/exports. Les comptages partagés ont leur propre page.
+
+La page dédiée `/comptage-inventaire`, accessible par **Comptage inventaire**
+dans le menu du Back-office (ordinateur et mobile), contient le bloc
+**Comptages par lien**. Il permet au PDG ou ManagerPlus
  de créer un comptage et de copier son lien spécial. Cette page e-commerce
  `/fr/comptage/<jeton>` ne figure dans aucun menu, ne demande pas de compte et
- demande d’abord le nom complet. Le lien doit être partagé aux personnes qui
+ demande d’abord le CIN et, à la première visite, le nom complet. Le lien doit être partagé aux personnes qui
  participent au comptage ; son remplacement invalide immédiatement l’ancien.
  Le lien brut est affiché uniquement lors de sa génération, son empreinte est
  conservée en base. Une clôture bloque les saisies tout en conservant les données.
@@ -172,8 +177,9 @@ La recherche inclut les produits et variantes actifs, indépendamment du stock
  ou de leur publication dans la boutique. Les quantités acceptent zéro et trois
  décimales, avec point ou virgule. Chaque enregistrement volontaire s’ajoute aux
  précédents, y compris pour le même produit et la même personne. Une nouvelle
- tentative réseau du même enregistrement ne le duplique pas. Les noms déclarés
- sont regroupés après normalisation des espaces et de la casse.
+ tentative réseau du même enregistrement ne le duplique pas. Les nouvelles saisies sont regroupées par empreinte du CIN normalisé.
+ Le CIN brut n’est pas conservé en base. Les anciennes saisies sans CIN restent
+ regroupées par nom et ne peuvent pas être rattachées automatiquement à un CIN.
 
 Le tableau présente les totaux par produit ou variante et les quantités par
  personne. L’historique conserve chaque saisie avec sa date. Les produits et
@@ -181,9 +187,12 @@ Le tableau présente les totaux par produit ou variante et les quantités par
 
 Les tables `inventory_count_sessions` et `inventory_count_entries` sont créées
  automatiquement au premier accès. Les routes publiques sont limitées à la
- lecture du titre, la recherche du catalogue sans prix/stock et l’ajout de saisies :
+ lecture du titre, la recherche du catalogue sans prix/stock et la gestion des saisies du CIN fourni :
  `GET /api/inventory-count/public/:token`, `GET .../:token/products`,
- `POST .../:token/entries`. La consultation des résultats reste authentifiée
+ `POST .../:token/entries`, `POST .../:token/history` (CIN dans le corps),
+ `PATCH .../:token/entries/:id` et `DELETE .../:token/entries/:id`.
+ Ces deux dernières opérations exigent le CIN propriétaire de la saisie,
+ dans la même session et avec un lien encore actif. La consultation des résultats globaux reste authentifiée
  sous `/api/inventory-count/sessions`. La page est exclue de l’indexation et
  utilise une politique `no-referrer`. En production, désactiver les journaux
  d’accès Nginx pour cette page et le préfixe API public afin de ne pas conserver
@@ -195,3 +204,48 @@ Validation : `node --test backend/utils/inventoryCounting.test.js
  Avec une connexion MySQL configurée, `node backend/scripts/test-inventory-count-mysql.mjs`
  vérifie les vraies requêtes sur des tables temporaires, sans écrire dans les
  données de production.
+
+### Images, prix d’achat et PDF final
+
+Le tableau de comptage affiche la photo de la variante, à défaut celle du produit,
+et le prix d’achat pour les comptes autorisés aux prix internes. La source est
+le dernier snapshot du produit et de la même variante (date puis identifiant),
+sinon la dernière ligne de bon de commande, sinon `products.prix_achat`.
+Un prix à zéro reste un prix valide. Le prix du bon de commande est converti
+vers l’unité de base du produit avec son facteur d’unité.
+
+« Télécharger le PDF final » récupère toutes les lignes cumulées de la session,
+indépendamment de la recherche et de la pagination. Chaque produit ou variante
+a une ligne avec image, référence, quantité finale, unité et, pour les comptes
+autorisés, prix d’achat et valorisation. Le document indique si le comptage est
+encore ouvert ; l’export ne clôture ni ne modifie les saisies.
+
+Le bouton « Imprimer le comptage » ouvre également ce récapitulatif complet dans
+une fenêtre imprimable, avec les colonnes Image, Référence, Produit / variante,
+Quantité, Prix achat, Montant et Montant cumulé. Un total
+d’achat cumulé termine le tableau. Les images sont chargées avant l’ouverture
+de la boîte d’impression et les en-têtes se répètent sur les pages imprimées.
+
+La colonne « Montant » vaut quantité totale × prix d’achat. À sa droite,
+« Montant cumulé » additionne les montants des lignes précédentes et de la ligne
+courante, sans remise à zéro au changement de page. Le calcul additionne les
+montants arrondis au centime. Un astérisque signale un cumul partiel si un prix
+d’achat est absent ; un prix à zéro reste pris en compte comme prix connu.
+Cette présentation est commune au tableau d’aperçu, à l’impression et au PDF.
+ L’aperçu charge le récapitulatif complet, puis filtre et pagine localement.
+ Le cumul est calculé dans l’ordre du document complet, même après une recherche
+ ou un changement de page. Les exports utilisent les mêmes données que cet aperçu
+ et incluent toujours toutes les lignes. Les contributeurs et l’accès aux saisies
+ restent disponibles dans la cellule Produit / variante.
+
+### Reprise par CIN et historique personnel
+
+Après une sortie ou un rechargement de la page e-commerce, saisir le même CIN
+ charge toutes les saisies de cette personne pour le comptage en cours et
+ retrouve son nom. Le nom est demandé uniquement si aucune saisie n’existe encore.
+ Chaque saisie peut être modifiée (quantité, y compris zéro) ou supprimée
+ après confirmation dans l’interface. Les totaux globaux et les prochains exports
+ reflètent ces changements. Les mutations verrouillent la session en transaction,
+ comme les ajouts : clôture ou remplacement du lien bloque également ces actions.
+ Le lien et le CIN constituent l’accès à l’historique personnel ; aucun compte
+ boutique ni copie locale persistante du CIN n’est nécessaire.

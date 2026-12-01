@@ -809,6 +809,12 @@ router.get('/price-history', async (req, res) => {
     const type = String(req.query.type || '');
     const partyKind = String(req.query.partyKind || 'client') === 'supplier' ? 'supplier' : 'client';
     const contactId = clampInt(req.query.contactId, 0, 0, 2147483647);
+    const validatedOnly = req.query.validatedOnly === 'true';
+    const compactHistory = (rows, limit = 1, separateStatuses = true) => compactPriceHistoryRows(
+      validatedOnly ? rows.filter((row) => historyStatusClass(row.statut) === 'confirmed') : rows,
+      limit,
+      separateStatuses
+    );
     const result = { sorties: [], comptants: [], commandes: [], avoirsFournisseur: [] };
 
     if (type === 'Comptant' || type === 'AvoirComptant') {
@@ -823,7 +829,7 @@ router.get('/price-history', async (req, res) => {
         ORDER BY b.date_creation DESC, b.id DESC, i.id DESC
       `);
       const relevantRows = rows.filter((row) => ['confirmed', 'pending'].includes(historyStatusClass(row.statut)));
-      result.comptants = compactPriceHistoryRows(relevantRows, 4, false);
+      result.comptants = compactHistory(relevantRows, 4, false);
       return res.json(result);
     }
 
@@ -857,8 +863,8 @@ router.get('/price-history', async (req, res) => {
         `, [contactId]));
       }
       const responses = await Promise.all(queries);
-      result.commandes = compactPriceHistoryRows(responses[0][0]);
-      if (responses[1]) result.avoirsFournisseur = compactPriceHistoryRows(responses[1][0]);
+      result.commandes = compactHistory(responses[0][0]);
+      if (responses[1]) result.avoirsFournisseur = compactHistory(responses[1][0]);
       return res.json(result);
     }
 
@@ -874,7 +880,7 @@ router.get('/price-history', async (req, res) => {
           WHERE b.fournisseur_id = ? AND b.vendre_au_fournisseur = 1
           ORDER BY b.date_creation DESC, b.id DESC, i.id DESC
         `, [contactId]);
-        result.sorties = compactPriceHistoryRows(rows);
+        result.sorties = compactHistory(rows);
         return res.json(result);
       }
 
@@ -900,8 +906,8 @@ router.get('/price-history', async (req, res) => {
           ORDER BY b.date_creation DESC, b.id DESC, i.id DESC
         `, [contactId]),
       ]);
-      result.sorties = compactPriceHistoryRows(sortieResponse[0]);
-      result.comptants = compactPriceHistoryRows(comptantResponse[0]);
+      result.sorties = compactHistory(sortieResponse[0]);
+      result.comptants = compactHistory(comptantResponse[0]);
       return res.json(result);
     }
 
@@ -1184,6 +1190,9 @@ router.patch('/:type/:id/livre', async (req, res) => {
       return res.status(400).json({ message: 'Le champ livre doit être un booléen' });
     }
 
+    if (type === 'Ecommerce') {
+      return res.status(409).json({ message: 'Pour un bon e-commerce, utilisez les étapes de statut : confirmation, préparation, livraison puis livré.' });
+    }
     await pool.query(`UPDATE ${cfg.table} SET livre = ? WHERE id = ?`, [livre ? 1 : 0, id]);
     const [rows] = await pool.query(`SELECT id, livre FROM ${cfg.table} WHERE id = ? LIMIT 1`, [id]);
     if (!rows.length) {

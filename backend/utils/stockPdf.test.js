@@ -22,13 +22,14 @@ test('employee stock PDF omits purchase, cost and wholesale columns, including s
     variants: [{ id: 2, variant_name: 'Variante', prix_achat: 103, cout_revient: 113, prix_gros: 123, prix_vente: 153 }],
   }];
   const table = buildDocDefinition(products, { showInternalPrices: false }).content[0].table;
-  assert.deepEqual(table.body[0].map((cell) => cell.text), ['Ref', 'Designation', 'Cat.', 'Qte', 'Unite', 'PV', 'PV2', 'Type', 'Snapshot']);
+  assert.deepEqual(table.body[0].map((cell) => cell.text), ['Ref', 'Designation', 'Cat.', 'Qte', 'Unite', 'PV', 'PV2', 'PV3', 'Type', 'Snapshot']);
   assert.equal(table.body.length, 3);
   for (const row of table.body) assert.equal(row.length, table.widths.length);
   assert.equal(table.body[1][5].text, '152');
+  assert.equal(Number(table.body[1][7].text.replace(',', '.')), 156.17);
   const text = table.body.flat().map((cell) => cell.text);
   for (const price of ['101', '102', '103', '111', '112', '113', '121', '122', '123']) assert.ok(!text.includes(price));
   const managerTable = buildDocDefinition(products, { showInternalPrices: true }).content[0].table;
-  assert.equal(managerTable.body[0].length, 12);
+  assert.equal(managerTable.body[0].length, 13);
   assert.equal(managerTable.body[1][5].text, '102');
 });

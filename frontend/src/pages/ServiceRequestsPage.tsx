@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowLeft, Bell, CalendarDays, CheckCircle2, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleDot,
   Clock3, LockKeyhole, ExternalLink, FileText, Filter, HardHat, Loader2, MapPin, MessageCircle, Paperclip, Phone, RefreshCw, RotateCcw,
@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../hooks/redux';
 import { ServiceInterventionPanel } from '../components/service-requests/ServiceInterventionPanel';
+import { ServiceRequestMaalemFollowup } from '../components/ServiceRequestMaalemFollowup';
 import { serviceRequestDashboardKpiFilters } from './serviceRequestDashboardPresets';
 import {
   type BackofficeServiceRequest,
@@ -312,6 +313,8 @@ function RequestRow({ request }: { request: BackofficeServiceRequest }) {
 
 export function ServiceRequestDetailPage() {
   const id = Number(useParams().id);
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
   const { token } = useAuth();
   const { data, isLoading, error, refetch } = useGetBackofficeServiceRequestQuery(id, { skip: !Number.isInteger(id) });
   const { data: options } = useGetServiceRequestFiltersQuery();
@@ -323,11 +326,11 @@ export function ServiceRequestDetailPage() {
   const [addAttachments, attachmentState] = useAddServiceRequestAttachmentsMutation();
   const request = data?.request;
   const [feedback, setFeedback] = useState('');
-  const [activeTab, setActiveTab] = useState<'info' | 'organize' | 'followup'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'organize' | 'maalem' | 'followup'>('info');
   const [organizationStep, setOrganizationStep] = useState<'confirmation' | 'assignment' | 'appointment' | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const [clientAgreed, setClientAgreed] = useState(false);
-  useEffect(() => { setActiveTab('info'); setOrganizationStep(null); setReviewed(false); setClientAgreed(false); setSelectedMaalemId(null); }, [id]);
+  useEffect(() => { setActiveTab(requestedTab === 'maalem' ? 'maalem' : 'info'); setOrganizationStep(null); setReviewed(false); setClientAgreed(false); setSelectedMaalemId(null); }, [id, requestedTab]);
   const [qualification, setQualification] = useState<Record<string, string | number>>({});
   const [note, setNote] = useState({ visibility: 'INTERNAL' as 'INTERNAL' | 'SHARED', body: '' });
   const [contact, setContact] = useState({ channel: 'WHATSAPP', contacted_at: new Date().toISOString().slice(0, 16), result: '', internal_observation: '' });
@@ -411,7 +414,7 @@ export function ServiceRequestDetailPage() {
         <dl><Fact label="Prochaine action" value={terminal ? statusLabels[request.status] : !confirmed ? 'Confirmer avec le client' : !request.current_assignment_id ? 'Affecter un Maalem' : !request.planned_date ? 'Convenir du rendez-vous' : 'Suivre l’intervention'} /></dl>
       </div>
       <div role="tablist" aria-label="Détail de la demande" className="flex flex-wrap gap-1 bg-slate-50 p-2">
-        {([{ key: 'info', title: 'Informations', icon: FileText }, { key: 'organize', title: 'Organiser', icon: organizeUnlocked ? CheckCircle2 : LockKeyhole }, { key: 'followup', title: 'Suivi et historique', icon: Clock3 }] as const).map(({ key, title, icon: Icon }) => <button key={key} type="button" id={`request-tab-${key}`} role="tab" aria-selected={activeTab === key} aria-controls={`request-panel-${key}`} disabled={key === 'organize' && !organizeUnlocked} onClick={() => { setActiveTab(key); if (key === 'organize') setOrganizationStep(null); }} onKeyDown={(event) => { if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')); const index = tabs.indexOf(event.currentTarget); const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]; target.focus(); target.click(); }} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-400 ${activeTab === key ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-white'}`}><Icon className="h-4 w-4 shrink-0" />{title}</button>)}
+        {([{ key: 'info', title: 'Informations', icon: FileText }, { key: 'organize', title: 'Organiser', icon: organizeUnlocked ? CheckCircle2 : LockKeyhole }, { key: 'maalem', title: 'Suivi du Maalem', icon: HardHat }, { key: 'followup', title: 'Suivi et historique', icon: Clock3 }] as const).map(({ key, title, icon: Icon }) => <button key={key} type="button" id={`request-tab-${key}`} role="tab" aria-selected={activeTab === key} aria-controls={`request-panel-${key}`} disabled={key === 'organize' && !organizeUnlocked} onClick={() => { setActiveTab(key); if (key === 'organize') setOrganizationStep(null); }} onKeyDown={(event) => { if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')); const index = tabs.indexOf(event.currentTarget); const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]; target.focus(); target.click(); }} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-400 ${activeTab === key ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-white'}`}><Icon className="h-4 w-4 shrink-0" />{title}</button>)}
       </div>
     </section>
     {!organizeUnlocked && activeTab === 'info' && <p className="flex items-center gap-2 text-sm text-slate-500"><LockKeyhole className="h-4 w-4 shrink-0" />Vérifiez les informations puis enregistrez pour organiser la demande.</p>}
@@ -485,6 +488,9 @@ export function ServiceRequestDetailPage() {
 </Panel>{request.current_assignment_id && <button type="button" onClick={() => setOrganizationStep('appointment')} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800">Voir le rendez-vous<ChevronRight className="h-4 w-4" /></button>}</div>}
       {visibleOrganizationStep === 'appointment' && <><div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-white px-4 py-3"><div><p className="text-sm font-semibold text-slate-800">{request.current_assigned_maalem_name || 'Maalem affecté'}</p><p className="mt-1 text-xs text-slate-500">Affectation visible dans son compte</p></div><button type="button" onClick={() => setOrganizationStep('assignment')} className="text-sm font-semibold text-blue-700 underline underline-offset-2">Voir l’affectation</button></div><ServiceInterventionPanel request={request} options={options} onChanged={refetch} /></>}
     </div>
+    <div id="request-panel-maalem" role="tabpanel" aria-labelledby="request-tab-maalem" hidden={activeTab !== 'maalem'}>
+      {activeTab === 'maalem' && <ServiceRequestMaalemFollowup requestId={id} />}
+    </div>
     <div id="request-panel-followup" role="tabpanel" aria-labelledby="request-tab-followup" hidden={activeTab !== 'followup'}>
       <div className="grid items-start gap-5 xl:grid-cols-2"><div className="min-w-0 space-y-5"><Panel title="Notes et instructions" icon={<MessageCircle className="h-5 w-5" />}><div className="space-y-3">{data.notes.map((item) => <div key={item.id} className={`rounded-lg border p-3 ${item.visibility === 'INTERNAL' ? 'border-amber-200 bg-amber-50' : 'border-blue-200 bg-blue-50'}`}><div className="flex justify-between text-xs font-semibold"><span>{item.visibility === 'INTERNAL' ? 'Note interne — privée' : 'Instruction partageable'}</span><span>{dateTime(item.created_at)}</span></div><p className="mt-2 whitespace-pre-wrap text-sm">{item.body}</p><p className="mt-2 text-xs text-slate-500">{item.actor_name}</p></div>)}</div>
           <div className="mt-4 border-t pt-4"><select className={inputClass} value={note.visibility} onChange={(e) => setNote({ ...note, visibility: e.target.value as 'INTERNAL' | 'SHARED' })}><option value="INTERNAL">Note interne (jamais partagée)</option><option value="SHARED">Instruction partageable au Maalem</option></select><textarea className={`${textareaClass} mt-3`} rows={3} placeholder="Ajouter une information…" value={note.body} onChange={(e) => setNote({ ...note, body: e.target.value })} /><button disabled={!note.body.trim() || noteState.isLoading} onClick={() => void action(async () => { await addNote({ id, ...note }).unwrap(); setNote({ ...note, body: '' }); }, 'Note enregistrée.')} className="mt-3 rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Ajouter</button></div>
@@ -522,7 +528,7 @@ export function ServiceRequestDetailPage() {
               <p className="text-xs text-slate-500">Consultation uniquement : aucun avis ne peut être publié depuis le Back-office.</p>
             </div>
           )}
-        </Panel><Panel title="Workflow" icon={<CheckCircle2 className="h-5 w-5" />}><div className="space-y-2">{nextStatuses[request.status].filter((status) => status !== 'confirmed').map((status) => <button key={status} disabled={transitionState.isLoading} onClick={() => { const reason = status === 'cancelled' ? window.prompt("Motif interne obligatoire de l’annulation") : undefined; if (status === 'cancelled' && !reason?.trim()) return; const publicReason = status === 'cancelled' ? window.prompt('Motif partageable avec le client (facultatif)') || undefined : undefined; void action(() => transition({ id, status, reason: reason || undefined, public_reason: publicReason }).unwrap(), `Demande passée au statut « ${statusLabels[status]} ».`); }} className={`flex w-full items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${status === 'cancelled' ? 'bg-red-600 hover:bg-red-700' : status === 'confirmed' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-700 hover:bg-blue-800'}`}>{status === 'cancelled' ? <XCircle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}{statusLabels[status]}</button>)}{nextStatuses[request.status].length === 0 && <p className="text-sm text-gray-500">{['completed', 'closed', 'cancelled'].includes(request.status) ? 'Aucune action administrative supplémentaire.' : 'La confirmation et l’organisation se font dans l’onglet Organiser.'}</p>}</div>{request.cancellation_reason && <div className="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-800"><strong>Motif interne :</strong> {request.cancellation_reason}{request.cancellation_public_reason && <p className="mt-1"><strong>Motif partagé :</strong> {request.cancellation_public_reason}</p>}</div>}</Panel></div></div>
+        </Panel><Panel title="Workflow" icon={<CheckCircle2 className="h-5 w-5" />}><div className="space-y-2">{nextStatuses[request.status].filter((status) => status !== 'confirmed').map((status) => <button key={status} disabled={transitionState.isLoading} onClick={() => { const reason = status === 'cancelled' ? window.prompt("Motif interne obligatoire de l’annulation") : undefined; if (status === 'cancelled' && !reason?.trim()) return; const publicReason = status === 'cancelled' ? window.prompt('Motif partageable avec le client (facultatif)') || undefined : undefined; void action(() => transition({ id, status, reason: reason || undefined, public_reason: publicReason }).unwrap(), `Demande passée au statut « ${statusLabels[status]} ».`); }} className={`flex w-full items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${status === 'cancelled' ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-700 hover:bg-blue-800'}`}>{status === 'cancelled' ? <XCircle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}{statusLabels[status]}</button>)}{nextStatuses[request.status].length === 0 && <p className="text-sm text-gray-500">{['completed', 'closed', 'cancelled'].includes(request.status) ? 'Aucune action administrative supplémentaire.' : 'La confirmation et l’organisation se font dans l’onglet Organiser.'}</p>}</div>{request.cancellation_reason && <div className="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-800"><strong>Motif interne :</strong> {request.cancellation_reason}{request.cancellation_public_reason && <p className="mt-1"><strong>Motif partagé :</strong> {request.cancellation_public_reason}</p>}</div>}</Panel></div></div>
     </div>
   </div>;
 }

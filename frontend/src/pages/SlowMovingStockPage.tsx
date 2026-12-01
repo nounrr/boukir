@@ -21,6 +21,7 @@ import {
 } from '../store/api/slowMovingStockApi';
 
 const numberFormatter = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 });
+const moneyFormatter = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'MAD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
   day: '2-digit',
   month: 'short',
@@ -83,6 +84,12 @@ const SlowMovingStockPage: React.FC = () => {
   const [lookbackMonths, setLookbackMonths] = useState(4);
   const [salesThreshold, setSalesThreshold] = useState(3);
   const [saveError, setSaveError] = useState('');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [purchaseAge, setPurchaseAge] = useState('');
+  const [purchaseBefore, setPurchaseBefore] = useState('');
+  const [filters, setFilters] = useState<{ minPurchasePrice?: string; maxPurchasePrice?: string; purchaseAgeMonths?: string; purchasedBefore?: string }>({});
+  const priceRangeValid = !minPrice || !maxPrice || Number(minPrice) <= Number(maxPrice);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -96,6 +103,7 @@ const SlowMovingStockPage: React.FC = () => {
     page,
     limit,
     q: query || undefined,
+    ...filters,
   });
   const [updateSettings, { isLoading: isSaving }] = useUpdateSlowMovingStockSettingsMutation();
   const loadedLookbackMonths = data?.settings.lookbackMonths;
@@ -138,6 +146,13 @@ const SlowMovingStockPage: React.FC = () => {
   };
 
   const summaryCards = [
+    {
+      label: 'Valeur d’achat totale filtrée',
+      value: moneyFormatter.format(data?.summary.totalPurchaseValue ?? 0),
+      icon: ShoppingCart,
+      tone: 'border-emerald-300 bg-emerald-50 text-emerald-950',
+      iconTone: 'bg-emerald-700 text-white',
+    },
     {
       label: 'Références concernées',
       value: data?.summary.skuCount ?? 0,
@@ -249,7 +264,44 @@ const SlowMovingStockPage: React.FC = () => {
         </p>
       </div>
 
-      <section className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4" aria-label="Résumé du stock à faible rotation">
+      <form className="space-y-3 border border-gray-200 bg-white p-4 shadow-sm" aria-label="Filtres d’achat"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!priceRangeValid) return;
+          setFilters({ minPurchasePrice: minPrice || undefined, maxPurchasePrice: maxPrice || undefined,
+            purchaseAgeMonths: purchaseAge || undefined, purchasedBefore: purchaseBefore || undefined });
+          setPage(1);
+        }}>
+        <h2 className="font-semibold text-gray-900">Filtrer par prix et date d’achat</h2>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <label className="text-sm font-medium text-gray-700">Prix d’achat minimum (DH)
+            <input type="number" min="0" max="1000000000000" step="any" value={minPrice} onChange={(event) => setMinPrice(event.target.value)} placeholder="Sans minimum"
+              className="mt-1 block h-10 w-full rounded-md border-gray-300 text-sm" />
+          </label>
+          <label className="text-sm font-medium text-gray-700">Prix d’achat maximum (DH)
+            <input type="number" min="0" max="1000000000000" step="any" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} placeholder="Sans maximum"
+              className="mt-1 block h-10 w-full rounded-md border-gray-300 text-sm" />
+          </label>
+          <label className="text-sm font-medium text-gray-700">Dernier achat : au moins X mois
+            <input type="number" min="1" max="120" step="1" value={purchaseAge} placeholder="Ex. 4"
+              onChange={(event) => { setPurchaseAge(event.target.value); setPurchaseBefore(''); }}
+              className="mt-1 block h-10 w-full rounded-md border-gray-300 text-sm" />
+          </label>
+          <label className="text-sm font-medium text-gray-700">Ou dernier achat au plus tard le
+            <input type="date" value={purchaseBefore} onChange={(event) => { setPurchaseBefore(event.target.value); setPurchaseAge(''); }}
+              className="mt-1 block h-10 w-full rounded-md border-gray-300 text-sm" />
+          </label>
+        </div>
+        {!priceRangeValid && <p role="alert" className="text-sm text-red-700">Le prix minimum doit être inférieur ou égal au maximum.</p>}
+        <p className="text-xs text-gray-500">Prix du dernier snapshot, sinon prix du catalogue, par unité de base. Valeur = prix d’achat × stock actuel. Le filtre de date exclut les achats récents et les produits sans date d’achat connue.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={!priceRangeValid} className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Appliquer les filtres</button>
+          <button type="button" onClick={() => { setMinPrice(''); setMaxPrice(''); setPurchaseAge(''); setPurchaseBefore(''); setFilters({}); setPage(1); }}
+            className="rounded-md border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700">Réinitialiser</button>
+        </div>
+      </form>
+
+      <section className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-5" aria-label="Résumé du stock à faible rotation">
         {summaryCards.map((card) => {
           const Icon = card.icon;
           return (
@@ -358,9 +410,11 @@ const SlowMovingStockPage: React.FC = () => {
                     <th className="px-4 py-3 font-semibold">Référence</th>
                     <th className="px-4 py-3 font-semibold">Produit</th>
                     <th className="px-4 py-3 text-right font-semibold">Stock</th>
+                    <th className="px-4 py-3 text-right font-semibold">Prix d’achat</th>
+                    <th className="px-4 py-3 text-right font-semibold">Valeur d’achat</th>
                     <th className="px-4 py-3 text-right font-semibold">Ventes</th>
                     <th className="px-4 py-3 font-semibold">Statut</th>
-                    <th className="px-4 py-3 font-semibold">Dernière date en stock</th>
+                    <th className="px-4 py-3 font-semibold">Dernier achat</th>
                     <th className="px-4 py-3 font-semibold">Dernière vente</th>
                   </tr>
                 </thead>
@@ -379,12 +433,15 @@ const SlowMovingStockPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-right align-middle text-lg font-bold tabular-nums text-gray-950">
                         {numberFormatter.format(row.stock_current)}
+                        <span className="ml-1 text-xs font-normal text-gray-500">{row.base_unit || 'u'}</span>
                       </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{moneyFormatter.format(row.purchase_price)}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-emerald-800">{moneyFormatter.format(row.stock_purchase_value)}</td>
                       <td className="px-4 py-3 text-right align-middle text-lg font-bold tabular-nums text-amber-700">
                         {numberFormatter.format(row.sold_quantity)}
                       </td>
                       <td className="px-4 py-3 align-middle"><RotationBadge sold={row.sold_quantity} /></td>
-                      <td className="whitespace-nowrap px-4 py-3 align-middle text-gray-600">{formatDate(row.last_stock_at)}</td>
+                      <td className="whitespace-nowrap px-4 py-3 align-middle text-gray-600">{row.last_stock_at ? formatDate(row.last_stock_at) : 'Date inconnue'}</td>
                       <td className="whitespace-nowrap px-4 py-3 align-middle text-gray-600">{formatDate(row.last_sale_at)}</td>
                     </tr>
                   ))}
@@ -422,10 +479,14 @@ const SlowMovingStockPage: React.FC = () => {
                       <p className="mt-1 text-xl font-bold tabular-nums text-amber-700">{numberFormatter.format(row.sold_quantity)}</p>
                     </div>
                   </div>
+                  <div className="mt-3 flex flex-wrap justify-between gap-2 text-sm">
+                    <span>Prix d’achat / {row.base_unit || 'u'} : <strong>{moneyFormatter.format(row.purchase_price)}</strong></span>
+                    <span className="text-emerald-800">Valeur : <strong>{moneyFormatter.format(row.stock_purchase_value)}</strong></span>
+                  </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <RotationBadge sold={row.sold_quantity} />
                     <div className="text-right text-xs text-gray-500">
-                      <p>Dernière date en stock · {formatDate(row.last_stock_at)}</p>
+                      <p>Dernier achat · {row.last_stock_at ? formatDate(row.last_stock_at) : 'Date inconnue'}</p>
                       <p className="mt-1">Dernière vente · {formatDate(row.last_sale_at)}</p>
                     </div>
                   </div>
@@ -435,6 +496,12 @@ const SlowMovingStockPage: React.FC = () => {
           </>
         )}
 
+        {data && !error && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
+            <span>Total des {data.summary.skuCount} références filtrées · toutes les pages</span>
+            <span>Quantité : <strong>{numberFormatter.format(data.summary.totalStock)}</strong> · Valeur d’achat : <strong>{moneyFormatter.format(data.summary.totalPurchaseValue)}</strong></span>
+          </div>
+        )}
         {data && data.meta.total > 0 && (
           <footer className="flex flex-col gap-3 border-t border-gray-200 bg-gray-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-gray-600">

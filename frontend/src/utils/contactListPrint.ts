@@ -1,4 +1,5 @@
 import type { Contact } from '../types';
+import { documentLogoHtml, printWhenImagesReady } from '../../../shared/documentBranding.js';
 
 type PrintContactListOptions = {
   title: string;
@@ -63,6 +64,7 @@ export const printContactList = ({ title, rows, totalRows, totalCumule, fmt, fil
         </style>
       </head>
       <body>
+        ${documentLogoHtml()}
         <div class="header">
           <div>
             <h1>${escapeHtml(title)}</h1>
@@ -97,9 +99,8 @@ export const printContactList = ({ title, rows, totalRows, totalCumule, fmt, fil
     </html>
   `);
   printWindow.document.close();
-  setTimeout(() => {
-    printWindow.focus();
-    printWindow.print();
+  void printWhenImagesReady(printWindow).then(() => {
+    if (printWindow.closed) return;
     printWindow.close();
-  }, 250);
+  });
 };
