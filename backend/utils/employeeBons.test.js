@@ -9,6 +9,13 @@ test('employee bon access is independent and statuses cannot be forged',()=>{
  assert.ok(PAGE_PERMISSION_GROUPS.some(g=>g.key==='employee_bons'));
  assert.equal(parsePagePermissionUpdate({permissions:{'employee_bons.view':true}},{role:'Employé'}).valid,true);
 });
+test('employee bon accepts calendar dates and keeps the default for older clients',()=>{
+ const input={employe_id:1,montant:10};const user={role:'PDG'};
+ for(const date of ['2026-11-30','2024-02-29','1000-01-01','9999-12-31'])assert.equal(employeeBonInput({...input,date_bon:date},user).createdAt,date+' 00:00:00');
+ for(const date of ['', '2026-02-29','2026-04-31','2026-13-01','2026-00-10','2026-12-00','2026-1-01','2026-12-01T12:00:00Z','0999-12-31',42,{}])assert.throws(()=>employeeBonInput({...input,date_bon:date},user),{statusCode:400,message:'Date du bon invalide.'});
+ assert.equal(employeeBonInput(input,user).createdAt,null);
+});
+
 test('HTTP bon writes the existing salary table once and enforces permission',{skip:process.env.RUN_DB_TESTS!=='1'},async()=>{
  const {default:pool}=await import('../db/pool.js');assert.ok(['localhost','127.0.0.1','::1'].includes(process.env.DB_HOST||'localhost'));
  const c=await pool.getConnection();const saved={query:pool.query,getConnection:pool.getConnection};let server;
@@ -22,8 +29,9 @@ test('HTTP bon writes the existing salary table once and enforces permission',{s
  const post=async(id,body)=>{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','x-id':String(id)},body:JSON.stringify(body)});return {status:r.status,data:await r.json()};};
  assert.equal((await post(3,{employe_id:2,montant:100})).status,403);
  assert.equal((await post(1,{employe_id:4,montant:100})).status,404);
- const first=await post(1,{employe_id:2,montant:100,note:'Test'});assert.equal(first.status,201);assert.equal(first.data.statut,'Validé');
+ const first=await post(1,{employe_id:2,montant:100,note:'Test',date_bon:'2024-02-29'});assert.equal(first.status,201);assert.equal(first.data.statut,'Validé');
  const second=await post(2,{employe_id:2,montant:20,statut:'Validé',created_by:1});assert.equal(second.status,201);assert.equal(second.data.statut,'En attente');
  const [rows]=await c.query('SELECT * FROM employe_salaire ORDER BY id');assert.equal(rows.length,2);assert.equal(rows[1].created_by,2);assert.equal(Number(rows[1].montant),20);
+ const [[dated]]=await c.query("SELECT DATE_FORMAT(created_at,'%Y-%m-%d') AS date_bon FROM employe_salaire WHERE id=?",[first.data.id]);assert.equal(dated.date_bon,'2024-02-29');
  }finally{if(server)await new Promise(r=>server.close(r));Object.assign(pool,saved);await c.query('DROP TEMPORARY TABLE IF EXISTS employe_salaire,employees');c.release();await pool.end();}
 });
