@@ -534,7 +534,7 @@ const ThermalPrintModal: React.FC<ThermalPrintModalProps> = ({
               <br />
               <span>Vente de Matériaux de Construction céramique, et de Marbre</span>
               <br />
-              <span>GSM / WhatsApp : 06 50 02 22 42</span>
+              <span>GSM / WhatsApp : 06 43 46 73 10</span>
               <br />
               <span>
                 {bon ? `#${getBonNumeroDisplay(bon as any)}` : ''}
