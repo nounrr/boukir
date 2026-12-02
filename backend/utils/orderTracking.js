@@ -1,21 +1,20 @@
 /**
  * Where an online order's delivery is, for its customer.
  *
- * An order put in a delivery run travels in that run's vehicle; while the run is in progress, the customer sees
- * the vehicle's last position (GPS box or driver's phone). Nothing is shown before the order leaves or after it is
- * delivered, and a position older than 15 minutes is not shown as live.
- * Privacy: a vehicle often carries several customers' orders, so the map shows it only within 3 km of this
- * customer's delivery point (never when the order has no delivery point); before, only the arrival time is given.
+ * An order put in a delivery run travels in that run's vehicle. From the moment the run starts, the customer sees
+ * the vehicle (GPS box or driver's phone), their own delivery point, and the road left between the two with the
+ * time it takes (utils/roadRoute.js). Nothing is shown before the order leaves, after it is delivered, or when it
+ * is sent by a carrier (our truck says nothing about that parcel). A position older than 15 minutes is still shown
+ * as the last known one, marked not live, and gets no route.
  */
 import { haversineDistanceKm } from './geo.js';
+import { roadRoute } from './roadRoute.js';
 
 const LIVE_MINUTES = 15;
 /** Streets are not straight lines: the road is about 1.3 times the distance as the crow flies. */
 const ROAD_FACTOR = 1.3;
 /** Average speed of a delivery truck in town, stops included. */
 const CITY_KMH = 25;
-/** The vehicle appears on the customer's map within this road distance of the delivery point. */
-export const SHOW_WITHIN_KM = 3;
 
 const round5 = (n) => Math.max(5, Math.round(n / 5) * 5);
 /** "20 to 30 min" rather than a precise minute the estimate cannot promise. */
@@ -47,14 +46,12 @@ export function firstName(full) {
   return name || null;
 }
 
-export async function orderTracking(db, orderId, destination = null) {
-  const [[queue]] = await db.query(
-    "SELECT id, status, run_id FROM delivery_queue WHERE bon_type = 'Ecommerce' AND bon_id = ? LIMIT 1",
-    [orderId],
-  );
+export async function orderTracking(db, orderId, destination = null, { route = roadRoute } = {}) {
+  const [[queue]] = await db.query("SELECT * FROM delivery_queue WHERE bon_type = 'Ecommerce' AND bon_id = ? LIMIT 1", [orderId]);
   if (!queue) return { state: 'none' };
   if (queue.status === 'delivered') return { state: 'delivered' };
   if (queue.status !== 'in_progress' || !queue.run_id) return { state: 'waiting' };
+  if (queue.delivery_mode === 'shipping') return { state: 'shipping', carrier: queue.carrier ?? null };
   const [[run]] = await db.query(
     "SELECT id, vehicule_id, vehicule_nom, chauffeur_nom, started_at FROM delivery_runs WHERE id = ? AND status = 'in_progress' LIMIT 1",
     [queue.run_id],
@@ -66,26 +63,31 @@ export async function orderTracking(db, orderId, destination = null) {
        FROM vehicule_positions WHERE vehicule_id = ? LIMIT 1`,
     [run.vehicule_id],
   );
-  const position =
-    p && Number(p.fresh) === 1
-      ? {
-          latitude: Number(p.latitude),
-          longitude: Number(p.longitude),
-          vitesse_kmh: p.vitesse_kmh == null ? null : Number(p.vitesse_kmh),
-          cap: p.cap == null ? null : Number(p.cap),
-          recorded_at: p.recorded_at,
-        }
-      : null;
-  const arrival = arrivalEstimate(position, destination);
-  const close = !!arrival && arrival.distance_km <= SHOW_WITHIN_KM;
+  const position = p
+    ? {
+        latitude: Number(p.latitude),
+        longitude: Number(p.longitude),
+        vitesse_kmh: p.vitesse_kmh == null ? null : Number(p.vitesse_kmh),
+        cap: p.cap == null ? null : Number(p.cap),
+        recorded_at: p.recorded_at,
+        live: Number(p.fresh) === 1,
+      }
+    : null;
+  const live = position?.live ? position : null;
+  // The road left, from where the truck is now to this customer.
+  const road = live && destination ? await route({ lat: live.latitude, lng: live.longitude }, [destination]).catch(() => null) : null;
+  const estimate = arrivalEstimate(live, destination);
+  const arrival = road && estimate
+    ? { ...estimate, distance_km: road.distance_km, eta_minutes: road.eta_minutes, eta_range: etaRange(road.eta_minutes) }
+    : estimate;
   return {
     state: 'on_the_way',
     started_at: run.started_at,
     vehicule: run.vehicule_nom ?? null,
     chauffeur: firstName(run.chauffeur_nom),
-    position: close ? position : null,
-    // The map is held back while the vehicle is far (it may be delivering other customers first).
-    far: !!position && !close,
+    position,
+    destination: destination ? { lat: Number(destination.lat), lng: Number(destination.lng) } : null,
+    route: road ? { path: road.path, distance_km: road.distance_km, eta_minutes: road.eta_minutes } : null,
     arrival,
   };
 }

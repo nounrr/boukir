@@ -20,12 +20,12 @@ interface PaymentGroupPrintModalProps {
 const companyInfo = {
   DIAMOND: {
     address: 'IKAMAT REDOUAN 1 AZIB HAJ KADDOUR LOCAL 1 ET N2 - TANGER',
-    phones: 'GSM / WhatsApp : 06 50 02 22 42',
+    phones: 'GSM / WhatsApp : 06 43 46 73 10',
     email: 'EMAIL: boukir.diamond23@gmail.com',
   },
   MPC: {
     address: 'ALot Awatif N°179 - TANGER',
-    phones: 'GSM / WhatsApp : 06 50 02 22 42',
+    phones: 'GSM / WhatsApp : 06 43 46 73 10',
     email: 'EMAIL: boukir.diamond23@gmail.com',
   },
 } as const;
@@ -338,7 +338,7 @@ const PaymentGroupPrintModal: React.FC<PaymentGroupPrintModalProps> = ({
                         <div><span className="font-medium">Nom:</span> {contactDisplayName}</div>
                         {contactRef && <div><span className="font-medium">{contactRefLabel}:</span> {contactRef}</div>}
                         {societe && <div><span className="font-medium">Société:</span> {societe}</div>}
-                        <div><span className="font-medium">Service de charge:</span> <strong>06.50.02.22.42</strong></div>
+                        <div><span className="font-medium">Service de charge:</span> <strong>06.43.46.73.10</strong></div>
                       </div>
                     </div>
                   </div>

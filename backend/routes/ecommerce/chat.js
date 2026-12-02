@@ -38,8 +38,8 @@ const STORE = {
   name: 'Boukir Diamond',
   city: 'Tanger',
   address: process.env.STORE_ADDRESS || 'IKAMAT REDOUAN 1 AZIB HAJ KADDOUR LOCAL 1 ET N2 - TANGER',
-  phone: process.env.STORE_PHONE || '0650022242',
-  whatsapp: process.env.STORE_WHATSAPP || '+212650022242',
+  phone: process.env.STORE_PHONE || '0677725602',
+  whatsapp: process.env.STORE_WHATSAPP || '+212677725602',
   email: process.env.STORE_EMAIL || 'boukir.diamond23@gmail.com',
 };
 
