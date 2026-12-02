@@ -60,7 +60,7 @@ test('every duplication destination changes catalogue and displayed lot stock by
       for(const item of items){
         const [[row]]=await connection.query(item.variant_id?'SELECT stock_quantity qty FROM product_variants WHERE id=?':'SELECT quantite qty FROM products WHERE id=?',[item.variant_id||item.product_id]);
         const [[lots]]=await connection.query(`SELECT SUM(ps.quantite) qty FROM product_snapshot ps WHERE ps.product_id=? AND ps.variant_id <=> ? AND NOT EXISTS (SELECT 1 FROM bons_commande bc WHERE bc.id=ps.bon_commande_id AND bc.statut='Annulé')`,[item.product_id,item.variant_id]);
-        values.push({catalogue:Number(row.qty),display:Number(lots.qty)});
+        values.push({catalogue:Number(row.qty),display:Number(lots.qty ?? row.qty)});
       }return values;
     };
     const payload=(type,items,extra={})=>({date_creation:'2026-12-02',client_id:1,fournisseur_id:1,client_nom:'Fixture',mode_paiement:'Espèces',montant_total:items.reduce((sum,i)=>sum+Number(i.total),0),statut:'En attente',created_by:1,items,...extra});
@@ -86,6 +86,19 @@ test('every duplication destination changes catalogue and displayed lot stock by
       const unchanged=await call(sourceType,'GET',undefined,sourceId);
       assert.deepEqual(unchanged.items.map(i=>Number(i.quantite)),copied.map(i=>Number(i.quantite)),'Source quantities stay unchanged');
       console.log('MATRIX_ROW_PASSED',sourceType);
+    }
+    // First incoming lot must preserve the catalogue balance for both products
+    // and variants, including when a duplicate contains two identical lines.
+    for (const target of ['Commande', 'Avoir', 'AvoirComptant']) {
+      const items = await seed();
+      await connection.query('DELETE FROM product_snapshot WHERE product_id IN (?)', [items.map(item => item.product_id)]);
+      const before = await stock(items);
+      await call(target, 'POST', payload(target, [...items, ...items], { allocate_stock_snapshots: true }));
+      const after = await stock(items);
+      for (const [index, item] of items.entries()) {
+        const expected = before[index].display + 2 * item.quantite;
+        assert.deepEqual(after[index], { catalogue: expected, display: expected }, target + ' opening stock');
+      }
     }
     // Partial duplication and cancelled destinations are separate stock cases.
     for(const target of targets){

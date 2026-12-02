@@ -5,6 +5,7 @@ import pool from '../db/pool.js';
 import { forbidRoles, verifyToken } from '../middleware/auth.js';
 import { canManageBon, canValidate } from '../utils/permissions.js';
 import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
+import { preserveDuplicateOpeningStock } from '../utils/duplicateSaleStock.js';
 import { buildCommandeStockDeltaMaps, updateRemainingCommandeSnapshots } from '../utils/commandeStock.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import { syncPurchasePriceReviews, ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
@@ -315,6 +316,7 @@ router.post('/', verifyToken, async (req, res) => {
     // Stock (nouvelle règle): Commande => ajoute au stock dès la création (même "En attente")
     // Sauf si créé directement en "Annulé".
     if (st !== 'Annulé') {
+      if (req.body.allocate_stock_snapshots === true) await preserveDuplicateOpeningStock(connection, normalizedItems);
       const deltas = await buildCommandeStockDeltaMaps(connection, normalizedItems, +1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }

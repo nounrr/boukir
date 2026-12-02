@@ -16,10 +16,37 @@ async function duplicateBaseItems(connection,items,sourceType) {
   });
 }
 
+// Once the first lot exists, Stock displays the sum of lots instead of the
+// catalogue quantity. Keep the opening balance independent of the new bon.
+export async function preserveDuplicateOpeningStock(connection, items) {
+  const identities = new Map();
+  for (const item of items) {
+    if (item.product_id) identities.set(`${item.product_id}:${item.variant_id || 0}`, item);
+  }
+  for (const { product_id, variant_id } of identities.values()) {
+    const variant = variant_id || null;
+    const current = await loadReviewCatalog(connection, product_id, variant, true);
+    if (!current || !current.stockQuantity) continue;
+    const [lots] = await connection.query(`SELECT ps.id FROM product_snapshot ps
+      WHERE ps.product_id=? AND ps.variant_id <=> ? AND ${stockSnapshotEligibilitySql('ps')}
+      LIMIT 1 FOR UPDATE`, [product_id, variant]);
+    if (lots.length) continue;
+    const p = current.reference;
+    await connection.query(`INSERT INTO product_snapshot
+      (product_id,variant_id,prix_achat,prix_vente,prix_vente_2,cout_revient,
+       cout_revient_pourcentage,prix_gros,prix_gros_pourcentage,prix_vente_pourcentage,
+       quantite,en_validation,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,NOW())`,
+      [product_id,variant,p.prix_achat,p.prix_vente,p.prix_vente_2,p.cout_revient,
+       p.cout_revient_pourcentage || 0,p.prix_gros,p.prix_gros_pourcentage || 0,
+       p.prix_vente_pourcentage || 0,current.stockQuantity]);
+  }
+}
+
 // Returns are new incoming stock. Retain a valid source lot (even exhausted),
 // otherwise select a matching lot or create a catalogue-priced return lot.
 export async function allocateDuplicateReturnItems(connection, items, sourceType) {
   items=await duplicateBaseItems(connection,items,sourceType);
+  await preserveDuplicateOpeningStock(connection, items);
   const result = [];
   const chosen = new Map();
   for (const item of items) {

@@ -52,7 +52,7 @@ export async function loadReviewCatalog(db, productId, variantId, lock = false) 
   }
   const reference = { ...p };
   for (const key of [...CATALOG_FIELDS, 'cout_revient_pourcentage', 'prix_gros_pourcentage']) reference[key] = variant?.[key] ?? p[key];
-  return { reference, catalog: Object.fromEntries(CATALOG_FIELDS.map(key => [key, reference[key] == null ? null : Number(reference[key])])) };
+  return { reference, stockQuantity: Number(variant ? variant.stock_quantity : p.quantite) || 0, catalog: Object.fromEntries(CATALOG_FIELDS.map(key => [key, reference[key] == null ? null : Number(reference[key])])) };
 }
 
 // The new bon is excluded even after its snapshots have been inserted/updated.
