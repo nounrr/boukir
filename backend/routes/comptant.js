@@ -1,3 +1,4 @@
+import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { ensureComptantPaymentCompletionSchema, trackComptantPaymentCompletion } from '../utils/comptantPaymentCompletion.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
@@ -853,12 +854,13 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       montant_ignorer = 0,
       mode_paiement,
       statut = 'Brouillon',
-    items = [],
+    items: rawItems = [],
     created_by,
     livraisons,
     paiements_non_payes = []
     } = req.body || {};
 
+    let items = rawItems;
     const isNotCalculated = req.body?.isNotCalculated === true ? true : null;
     const phone = req.body?.phone ?? null;
     const normalizedDateCreation = normalizeSqlDateTime(date_creation);
@@ -915,6 +917,10 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     if (itemValidationError) {
       await connection.rollback();
       return res.status(400).json(itemValidationError);
+    }
+
+    if (req.body?.allocate_stock_snapshots === true && st !== 'Annulé') {
+      items = await allocateDuplicateSaleItems(connection, items);
     }
 
     const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, type: 'Comptant' });

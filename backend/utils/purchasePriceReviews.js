@@ -27,6 +27,7 @@ export function validateReviewPrices(prices, purchasePrice) {
 }
 
 export function sameCatalogPrices(a, b) {
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   return CATALOG_FIELDS.every(key => (a[key] == null && b[key] == null) ||
     (a[key] != null && b[key] != null && Number(a[key]) === Number(b[key])));
 }
@@ -171,7 +172,15 @@ export async function decidePurchasePriceReviews(db, items, actorId, apply) {
     if (bon?.statut!=='Validé') fail('Ce bon n’est plus validé. Actualisez la liste.',409,'PURCHASE_REVIEW_CONFLICT',row.id);
     if (!apply) continue;
     const current=await loadReviewCatalog(db,row.product_id,row.variant_id,true);
-    if (!current || !sameCatalogPrices(current.catalog,parseReviewJson(row.catalog_prices))) fail('La fiche produit a changé depuis cette proposition. Ignorez-la puis vérifiez les prix actuels.',409,'CATALOG_PRICE_CONFLICT',row.id);
+    if (!current) fail('Ce produit ou cette variante n’est plus disponible.',409,'PURCHASE_REVIEW_CONFLICT',row.id);
+    // A deliberate retry must match the catalogue displayed in the conflict dialog.
+    // A further concurrent edit still fails, even after the first acknowledgement.
+    const expectedCatalog = requested.catalog_prices ?? parseReviewJson(row.catalog_prices);
+    if (!sameCatalogPrices(current.catalog,expectedCatalog)) {
+      throw Object.assign(new Error('La fiche produit a changé. Vérifiez les prix actuels avant de confirmer vos nouveaux montants.'), {
+        statusCode:409,code:'CATALOG_PRICE_CONFLICT',review_id:Number(row.id),current_catalog_prices:current.catalog,
+      });
+    }
     const [snapshots]=await db.query(`SELECT ps.id,ps.prix_achat,ps.bon_commande_id FROM product_snapshot ps JOIN bons_commande bc ON bc.id=ps.bon_commande_id
       WHERE ps.product_id=? AND ps.variant_id <=> ? AND ps.en_validation=1 AND bc.statut='Validé' ORDER BY ps.id DESC FOR UPDATE`,[row.product_id,row.variant_id]);
     const source=snapshots.filter(s=>Number(s.bon_commande_id)===Number(row.bon_commande_id));

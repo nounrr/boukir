@@ -273,7 +273,9 @@ export const bonsApi = api.injectEndpoints({
         return [
           { type: actualTagType, id: 'LIST' },
           { type: 'Bon', id: 'LIST' },
-          ...(type === 'Commande' ? [{ type: 'Product' as const }, { type: 'PurchasePriceReview' as const }] : []),
+          ...(!_error && ['Commande', 'Sortie', 'Comptant', 'Avoir', 'AvoirFournisseur', 'AvoirComptant', 'AvoirEcommerce', 'Charge', 'AvoirCharge'].includes(type)
+            ? [{ type: 'Product' as const }] : []),
+          ...(type === 'Commande' ? [{ type: 'PurchasePriceReview' as const }] : []),
           ...(!_error && (type === 'Sortie' || type === 'Comptant')
             ? [{ type: 'Employee' as const, id: 'ME_BON_AUTHORIZATIONS' }]
             : []),
@@ -785,14 +787,14 @@ export const bonsApi = api.injectEndpoints({
         method: 'POST',
         body,
       }),
-      // Invalidate lists so UI refreshes without full reload
+      // Refresh stock queries too: product searches use the general Product tag.
       invalidatesTags: () => [
         { type: 'Devis', id: 'LIST' },
         { type: 'Sortie', id: 'LIST' },
         { type: 'Comptant', id: 'LIST' },
         { type: 'Commande', id: 'LIST' },
         { type: 'Bon', id: 'LIST' },
-        { type: 'Product', id: 'LIST' },
+        { type: 'Product' },
         'Devis',
         'Sortie',
         'Comptant',

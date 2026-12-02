@@ -45,7 +45,7 @@ for (const action of ['apply','dismiss']) {
       await connection.commit();res.json({success:true,count});
     } catch(error) {
       if(connection) await connection.rollback();
-      if(error.statusCode) return res.status(error.statusCode).json({message:error.message,code:error.code,review_id:error.review_id});
+      if(error.statusCode) return res.status(error.statusCode).json({message:error.message,code:error.code,review_id:error.review_id,current_catalog_prices:error.current_catalog_prices});
       next(error);
     } finally {connection?.release();}
   });

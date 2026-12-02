@@ -1,6 +1,9 @@
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
+import { validateBonItems } from '../utils/bonItems.js';
+import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
+import { applyStockDeltas, buildStockDeltaMaps, decrementSnapshotQuantities } from '../utils/stock.js';
 import express from 'express';
 import pool from '../db/pool.js';
 import { forbidRoles } from '../middleware/auth.js';
@@ -423,11 +426,14 @@ router.post('/:id/transform', async (req, res) => {
     const client_id = rawClientId != null && rawClientId !== '' ? Number(rawClientId) : null;
     const fournisseur_id = rawFournisseurId != null && rawFournisseurId !== '' ? Number(rawFournisseurId) : null;
 
+    const [sourceItems] = await connection.execute('SELECT * FROM devis_items WHERE devis_id = ? ORDER BY id', [id]);
+    const itemError = await validateBonItems(connection, sourceItems);
+    if (itemError) {
+      await connection.rollback();
+      return res.status(400).json(itemError);
+    }
     if (req.user?.role === 'Employé' && ['sortie', 'comptant'].includes(target)) {
-      const [saleItems] = await connection.execute('SELECT * FROM devis_items WHERE devis_id = ?', [id]);
-      // The existing transformation copies product/price fields, without variant or unit IDs.
-      const copiedItems = saleItems.map((item) => ({ ...item, variant_id: null, unit_id: null }));
-      const minimumPriceError = await validateEmployeeSalePrices(connection, copiedItems, { role: req.user.role, type: target === 'sortie' ? 'Sortie' : 'Comptant' });
+      const minimumPriceError = await validateEmployeeSalePrices(connection, sourceItems, { role: req.user.role, type: target === 'sortie' ? 'Sortie' : 'Comptant' });
       if (minimumPriceError) {
         await connection.rollback();
         return res.status(400).json(minimumPriceError);
@@ -468,19 +474,21 @@ router.post('/:id/transform', async (req, res) => {
   const numero = `SOR${String(sortieId).padStart(2, '0')}`;
 
       // Copier les items
-      const [items] = await connection.execute('SELECT * FROM devis_items WHERE devis_id = ?', [id]);
+      const items = await allocateDuplicateSaleItems(connection, sourceItems);
       for (const it of items) {
         await connection.execute(`
           INSERT INTO sortie_items (
             bon_sortie_id, product_id, quantite, prix_unitaire,
-            remise_pourcentage, remise_montant, total
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        `, [sortieId, it.product_id, it.quantite, it.prix_unitaire, it.remise_pourcentage, it.remise_montant, it.total]);
+            remise_pourcentage, remise_montant, total, variant_id, unit_id, product_snapshot_id, is_indisponible
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [sortieId, it.product_id, it.quantite, it.prix_unitaire, it.remise_pourcentage, it.remise_montant, it.total, it.variant_id || null, it.unit_id || null, it.product_snapshot_id || null, it.is_indisponible ? 1 : 0]);
       }
 
       // Marquer le devis comme Accepté (si tu veux le forcer ici)
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
+      await applyStockDeltas(connection, buildStockDeltaMaps(items, -1), req.user?.id ?? created_by);
+      await decrementSnapshotQuantities(connection, items);
       await copyBonFreeLines(connection,'Devis',id,'Sortie',sortieId);
       await connection.commit();
       return res.json({
@@ -514,14 +522,14 @@ router.post('/:id/transform', async (req, res) => {
   const numero = `CMD${String(bcId).padStart(2, '0')}`;
 
       // Copier les items
-      const [items] = await connection.execute('SELECT * FROM devis_items WHERE devis_id = ?', [id]);
+      const items = sourceItems;
       for (const it of items) {
         await connection.execute(`
           INSERT INTO commande_items (
             bon_commande_id, product_id, quantite, prix_unitaire,
-            remise_pourcentage, remise_montant, total
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        `, [bcId, it.product_id, it.quantite, it.prix_unitaire, it.remise_pourcentage, it.remise_montant, it.total]);
+            remise_pourcentage, remise_montant, total, variant_id, unit_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [bcId, it.product_id, it.quantite, it.prix_unitaire, it.remise_pourcentage, it.remise_montant, it.total, it.variant_id || null, it.unit_id || null]);
       }
 
       // Marquer le devis comme Accepté (si tu veux)
@@ -567,19 +575,21 @@ router.post('/:id/transform', async (req, res) => {
   const numero = `COM${String(bctId).padStart(2, '0')}`;
 
       // Copier les items
-      const [items] = await connection.execute('SELECT * FROM devis_items WHERE devis_id = ?', [id]);
+      const items = await allocateDuplicateSaleItems(connection, sourceItems);
       for (const it of items) {
         await connection.execute(`
           INSERT INTO comptant_items (
             bon_comptant_id, product_id, quantite, prix_unitaire,
-            remise_pourcentage, remise_montant, total
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        `, [bctId, it.product_id, it.quantite, it.prix_unitaire, it.remise_pourcentage, it.remise_montant, it.total]);
+            remise_pourcentage, remise_montant, total, variant_id, unit_id, product_snapshot_id, is_indisponible
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [bctId, it.product_id, it.quantite, it.prix_unitaire, it.remise_pourcentage, it.remise_montant, it.total, it.variant_id || null, it.unit_id || null, it.product_snapshot_id || null, it.is_indisponible ? 1 : 0]);
       }
 
       // Marquer le devis comme Accepté si souhaité
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
+      await applyStockDeltas(connection, buildStockDeltaMaps(items, -1), req.user?.id ?? created_by);
+      await decrementSnapshotQuantities(connection, items);
       await copyBonFreeLines(connection,'Devis',id,'Comptant',bctId);
       await connection.commit();
       return res.json({

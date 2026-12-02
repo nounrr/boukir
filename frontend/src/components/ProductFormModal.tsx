@@ -1,6 +1,7 @@
 import ProductDetailedStats from './stats/ProductDetailedStats';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { resolveVariantPrices } from '../../../shared/variantPrices.js';
+import { bulkSnapshotPrices, serializeSnapshotPriceValue } from '../utils/bulkSnapshotPrices';
 import { isInternalPriceField } from '../utils/internalPrices';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -339,7 +340,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
       const snapshots = entries.map(([idStr, edits]) => {
         const obj: any = { id: Number(idStr) };
         for (const [k, v] of Object.entries(edits as Record<string, string>)) {
-          obj[k] = v === '' ? 0 : Math.max(0, Number(String(v).replace(',', '.')) || 0);
+          obj[k] = serializeSnapshotPriceValue(k, v);
         }
         return obj;
       });
@@ -965,7 +966,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
               const snapshots = snapshotEntries.map(([idStr, edits]) => {
                 const obj: any = { id: Number(idStr) };
                 for (const [k, v] of Object.entries(edits as Record<string, string>)) {
-                  obj[k] = v === '' ? 0 : Math.max(0, Number(String(v).replace(',', '.')) || 0);
+                  obj[k] = serializeSnapshotPriceValue(k, v);
                 }
                 return obj;
               });
@@ -2483,6 +2484,15 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                         snapshotEdits[s.id]?.[key] !== undefined ? 'border-orange-400 bg-orange-50' : 'border-gray-200 bg-white'
                                       }`}
                                     />
+                                      {key !== 'quantite' && (canEditHistoryCostWholesale || !isHistoryCostWholesaleField(key)) && (
+                                        <button type="button"
+                                          onClick={() => setSnapshotEdits(previous => bulkSnapshotPrices(productSnapshotRowsRaw || [], s, key, previous, canEditHistoryCostWholesale))}
+                                          aria-label={`Appliquer ${label} de l’achat ${s.id} à tout l’historique du produit`}
+                                          title={key === 'prix_vente_3' ? 'Appliquer ce PV3 à tout cet historique via PV2' : 'Appliquer cette valeur à tous les achats de cette fiche, lots épuisés compris'}
+                                          className="mt-1.5 text-xs font-semibold text-indigo-700 hover:text-indigo-900 hover:underline">
+                                          Appliquer à tout l’historique
+                                        </button>
+                                      )}
                                   </div>
                                 ))}
                               </div>
@@ -3219,6 +3229,15 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                                     snapshotEdits[s.id]?.[key] !== undefined ? 'border-orange-400 bg-orange-50' : 'border-gray-200 bg-white'
                                                   }`}
                                                 />
+                                      {key !== 'quantite' && (canEditHistoryCostWholesale || !isHistoryCostWholesaleField(key)) && (
+                                        <button type="button"
+                                          onClick={() => setSnapshotEdits(previous => bulkSnapshotPrices(variantSnapshots || [], s, key, previous, canEditHistoryCostWholesale))}
+                                          aria-label={`Appliquer ${label} de l’achat ${s.id} à tout l’historique de cette variante`}
+                                          title={key === 'prix_vente_3' ? 'Appliquer ce PV3 à tout cet historique via PV2' : 'Appliquer cette valeur à tous les achats de cette fiche, lots épuisés compris'}
+                                          className="mt-1.5 text-xs font-semibold text-indigo-700 hover:text-indigo-900 hover:underline">
+                                          Appliquer à tout l’historique
+                                        </button>
+                                      )}
                                               </div>
                                             ))}
                                           </div>

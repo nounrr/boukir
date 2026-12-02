@@ -4,6 +4,7 @@ import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCr
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
 import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
 import { snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
+import { selectRequiredBonVariant } from '../utils/bonRequiredVariant';
 import PurchasePriceIncreaseAlert from './PurchasePriceIncreaseAlert';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
@@ -4747,6 +4748,8 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
   /* ------------------------------ Appliquer produit ------------------------------ */
 const applyProductToRow = async (rowIndex: number, product: any) => {
   if (!formikRef.current) return;
+  const selection = selectRequiredBonVariant(product);
+  product = selection.product;
   const setFieldValue = formikRef.current.setFieldValue;
   const values = formikRef.current.values;
 
@@ -4792,12 +4795,15 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
   }
 
   setFieldValue(`items.${rowIndex}.product_id`, product.id);
+  setFieldValue(`items.${rowIndex}.variant_id`, selection.variant?.id ?? product.variant_id ?? '');
+  setFieldValue(`items.${rowIndex}.variant_name`, selection.variant?.variant_name ?? product.variant_name ?? '');
+  setFieldValue(`items.${rowIndex}.product_snapshot_id`, product.snapshot_id ?? null);
   if (isProjectMode) setFieldValue(`items.${rowIndex}.unit_id`, '');
   setFieldValue(
     `items.${rowIndex}._product_image_url`,
     product.variant_image_url || product.image_url || ''
   );
-  setFieldValue(`items.${rowIndex}.product_reference`, String(product.reference ?? product.id));
+  setFieldValue(`items.${rowIndex}.product_reference`, String(selection.variant?.reference || product.reference || product.id));
   setFieldValue(`items.${rowIndex}.designation`, product.designation || '');
   setFieldValue(`items.${rowIndex}.prix_achat`, values.type === 'Commande' ? preferredPrice : pa);
   setFieldValue(`items.${rowIndex}.cout_revient`, cr);
@@ -6322,7 +6328,15 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         product = products.find((p: any) => String(p.id) === selectedValue);
                                       }
 
-                                        if (product) {
+                                      if (product) {
+                                        const catalog = (products as any[]).find((entry: any) => String(entry.id) === String(product.id)) || product;
+                                        const selection = selectRequiredBonVariant(product, selectedVariant, catalog);
+                                        product = selection.product;
+                                        selectedVariant = selection.variant;
+                                        if (selection.automatic && useSnapshotSelection) {
+                                          const variantSnapshot = findSnapshotForProductVariant(snapshotProducts as any[], product.id, selectedVariant.id);
+                                          if (variantSnapshot) product = { ...product, ...variantSnapshot };
+                                        }
                                           // Garder les produits des lignes déjà choisies lorsque la recherche
                                           // distante affiche ensuite les résultats d'une autre ligne.
                                           const selectedCatalogProduct = (products as any[]).find(
@@ -6349,9 +6363,10 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         setFieldValue(`items.${index}.product_id`, product.id);
                                         setFieldValue(
                                           `items.${index}.product_reference`,
-                                          String(selectedVariant?.reference ?? product.reference ?? product.id)
+                                          String(selectedVariant?.reference || product.reference || product.id)
                                         );
                                         setFieldValue(`items.${index}.designation`, product.designation || '');
+                                        setFieldValue(`items.${index}.variant_name`, selectedVariant?.variant_name ?? product.variant_name ?? '');
                                         
                                         // Set snapshot reference
                                         // For merged lots: resolve the best FIFO snapshot from _mergedSnapshots or snapshotProducts
