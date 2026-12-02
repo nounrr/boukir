@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import type { DropResult } from '@hello-pangea/dnd';
-import { useGetClientsQuery, useLazyGetClientsQuery, useGetContactHistoryQuery, useGetContactQuery, useDeleteContactMutation, useUpdateContactMutation } from '../store/api/contactsApi';
+import { contactsApi, useGetClientsQuery, useLazyGetClientsQuery, useGetContactHistoryQuery, useGetContactQuery, useDeleteContactMutation, useUpdateContactMutation } from '../store/api/contactsApi';
 import { useGetProductsQuery } from '../store/api/productsApi';
 import type { ContactsSortBy, SortDirection } from '../store/api/contactsApi';
 import type { Contact } from '../types';
@@ -35,8 +35,8 @@ import RemiseEditorBar from '../components/RemiseEditorBar';
 import { useGetUiSettingsQuery } from '../store/api/uiSettingsApi';
 import { getUiBadgeStyle, getUiDraggableRowStyle, getUiLineConfig, getUiRowStyle } from '../utils/uiSettings';
 import { showConfirmation, showError, showSuccess } from '../utils/notifications';
-import { useSelector } from 'react-redux';
-import type { RootState } from '../store';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch, RootState } from '../store';
 import { printContactList } from '../utils/contactListPrint';
 import { isProductNonCalcule } from '../utils/productNonCalcule';
 import ContactCommentsRow from '../components/contactComments/ContactCommentsRow';
@@ -1407,6 +1407,27 @@ const ClientDetailPage: React.FC = () => {
 
   const [reorderPayments] = useReorderPaymentsMutation();
 
+  const dispatch = useDispatch<AppDispatch>();
+  const savingPaymentOrder = useRef(false);
+  const savePaymentPosition = async (paymentId: number, newDate: string) => {
+    if (savingPaymentOrder.current) return;
+    savingPaymentOrder.current = true;
+    const patch = dispatch(contactsApi.util.updateQueryData(
+      'getContactHistory', { id: clientId, limit: 30000 }, draft => {
+        const payment = draft?.payments?.find((p: { id: number }) => Number(p.id) === paymentId);
+        if (payment) payment.date_paiement = newDate.replace(' ', 'T');
+      },
+    ));
+    try {
+      await reorderPayments({ contactId: clientId, paymentOrders: [{ id: paymentId, newDate }] }).unwrap();
+    } catch {
+      patch.undo();
+      showError("Le déplacement du paiement n’a pas pu être enregistré.");
+    } finally {
+      savingPaymentOrder.current = false;
+    }
+  };
+
   const toMySQLDateTime = (date: Date): string => {
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
@@ -1429,19 +1450,15 @@ const ClientDetailPage: React.FC = () => {
     if (prevTs && nextTs) {
       newDate = toMySQLDateTime(new Date((prevTs + nextTs) / 2));
     } else if (prevTs) {
-      newDate = toMySQLDateTime(new Date(prevTs + 60000));
+      newDate = toMySQLDateTime(new Date(prevTs + (paySort.dir === 'asc' ? 60000 : -60000)));
     } else if (nextTs) {
-      newDate = toMySQLDateTime(new Date(nextTs - 60000));
+      newDate = toMySQLDateTime(new Date(nextTs - (paySort.dir === 'asc' ? 60000 : -60000)));
     } else {
       return;
     }
 
     const paymentId = typeof moved.id === 'string' ? parseInt(String(moved.id).replace(/\D/g, '')) : moved.id;
-    try {
-      await reorderPayments({ contactId: clientId, paymentOrders: [{ id: paymentId, newDate }] }).unwrap();
-    } catch (e) {
-      console.error('Erreur reorder paiement', e);
-    }
+    await savePaymentPosition(paymentId, newDate);
   };
 
   const getCompletDragItems = () => {
@@ -1532,13 +1549,7 @@ const ClientDetailPage: React.FC = () => {
     }
 
     const paymentId = typeof movedItem.paymentId === 'string' ? parseInt(String(movedItem.paymentId).replace(/\D/g, '')) : movedItem.paymentId;
-    console.log('[CompletDragEnd:Client] sending request paymentId=', paymentId, 'newDate=', newDate, 'movingDown=', movingDown);
-    try {
-      const res = await reorderPayments({ contactId: clientId, paymentOrders: [{ id: paymentId, newDate }] }).unwrap();
-      console.log('[CompletDragEnd:Client] success', res);
-    } catch (e) {
-      console.error('[CompletDragEnd:Client] Erreur reorder paiement complet', e);
-    }
+    await savePaymentPosition(paymentId, newDate);
   };
 
   const inDateRange = (dateStr: string | undefined | null): boolean => {
@@ -2467,7 +2478,20 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
     }
   }, [visibleClientIds, openCommentsClientId]);
 
-  const saveListScroll = useListScrollRestoration(listScrollKey, !isLoading && !isFetching && !permissionsLoading);
+  const expandedGroupId = useMemo(() => {
+    for (const key of expandedGroupKeys) {
+      if (!key.startsWith('clients:')) continue;
+      const rawId = key.slice('clients:'.length);
+      const groupId = Number(rawId);
+      return Number.isFinite(groupId) ? groupId : null;
+    }
+    return null;
+  }, [expandedGroupKeys]);
+
+  const saveListScroll = useListScrollRestoration(
+    expandedGroupId ? `${listScrollKey}:group:${expandedGroupId}` : listScrollKey,
+    !isLoading && !isFetching && !permissionsLoading,
+  );
   React.useEffect(() => () => {
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
   }, []);
@@ -2641,6 +2665,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
   }, [clients]);
 
   const toggleGroupExpanded = React.useCallback((groupId: number) => {
+    saveListScroll();
     const key = `clients:${groupId}`;
     setExpandedGroupKeys((prev) => {
       const next = new Set(prev);
@@ -2654,9 +2679,10 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
       }
       return next;
     });
-  }, []);
+  }, [saveListScroll]);
 
   useEffect(() => {
+    if (isLoading || isFetching || !data) return;
     setExpandedGroupKeys((prev) => {
       const validKeys = new Set(
         accordionRows
@@ -2666,17 +2692,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
       const next = new Set(Array.from(prev).filter((key) => validKeys.has(key)));
       return next.size === prev.size ? prev : next;
     });
-  }, [accordionRows]);
-
-  const expandedGroupId = useMemo(() => {
-    for (const key of expandedGroupKeys) {
-      if (!key.startsWith('clients:')) continue;
-      const rawId = key.slice('clients:'.length);
-      const groupId = Number(rawId);
-      return Number.isFinite(groupId) ? groupId : null;
-    }
-    return null;
-  }, [expandedGroupKeys]);
+  }, [accordionRows, isLoading, isFetching, data]);
 
   const visibleAccordionRows = useMemo(() => {
     if (!expandedGroupId) return accordionRows;
