@@ -2278,7 +2278,17 @@ const ClientsListPage: React.FC = () => {
     }
   }, [visibleClientIds, openCommentsClientId]);
 
-  const saveListScroll = useListScrollRestoration(CLIENTS_SCROLL_KEY, !isLoading && !isFetching && !permissionsLoading);
+  const expandedGroupId = useMemo(() => {
+    for (const key of expandedGroupKeys) {
+      if (!key.startsWith('clients:')) continue;
+      const groupId = Number(key.slice('clients:'.length));
+      return Number.isFinite(groupId) ? groupId : null;
+    }
+    return null;
+  }, [expandedGroupKeys]);
+
+  const scrollKey = expandedGroupId ? `${CLIENTS_SCROLL_KEY}:group:${expandedGroupId}` : CLIENTS_SCROLL_KEY;
+  const saveListScroll = useListScrollRestoration(scrollKey, !isLoading && !isFetching && !permissionsLoading);
   React.useEffect(() => () => {
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
   }, []);
@@ -2411,6 +2421,8 @@ const ClientsListPage: React.FC = () => {
   }, [clients]);
 
   const toggleGroupExpanded = React.useCallback((groupId: number) => {
+    // Conserver la liste principale avant de la remplacer par les membres du groupe.
+    saveListScroll();
     const key = `clients:${groupId}`;
     setExpandedGroupKeys((prev) => {
       const next = new Set(prev);
@@ -2424,9 +2436,10 @@ const ClientsListPage: React.FC = () => {
       }
       return next;
     });
-  }, []);
+  }, [saveListScroll]);
 
   useEffect(() => {
+    if (isLoading || isFetching || !data) return;
     setExpandedGroupKeys((prev) => {
       const validKeys = new Set(
         accordionRows
@@ -2436,17 +2449,7 @@ const ClientsListPage: React.FC = () => {
       const next = new Set(Array.from(prev).filter((key) => validKeys.has(key)));
       return next.size === prev.size ? prev : next;
     });
-  }, [accordionRows]);
-
-  const expandedGroupId = useMemo(() => {
-    for (const key of expandedGroupKeys) {
-      if (!key.startsWith('clients:')) continue;
-      const rawId = key.slice('clients:'.length);
-      const groupId = Number(rawId);
-      return Number.isFinite(groupId) ? groupId : null;
-    }
-    return null;
-  }, [expandedGroupKeys]);
+  }, [accordionRows, isLoading, isFetching, data]);
 
   const visibleAccordionRows = useMemo(() => {
     if (!expandedGroupId) return accordionRows;
