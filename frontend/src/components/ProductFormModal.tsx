@@ -1,5 +1,6 @@
 import ProductDetailedStats from './stats/ProductDetailedStats';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
+import { productCostBelowPurchase, productWholesalePercentageSchema } from '../utils/productCostRule';
 import { resolveVariantPrices } from '../../../shared/variantPrices.js';
 import { bulkSnapshotPrices, serializeSnapshotPriceValue } from '../utils/bulkSnapshotPrices';
 import { isInternalPriceField } from '../utils/internalPrices';
@@ -124,7 +125,7 @@ const validationSchema = Yup.object({
   kg: Yup.number().transform(numberTransform()).min(0, 'Le poids ne peut pas être négatif').optional(),
   prix_achat: Yup.number().transform(numberTransform()).min(0, 'Le prix ne peut pas être négatif').optional(),
   cout_revient_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage ne peut pas être négatif').optional(),
-  prix_gros_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage ne peut pas être négatif').optional(),
+  prix_gros_pourcentage: productWholesalePercentageSchema.transform(numberTransform()).optional(),
   prix_vente_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage ne peut pas être négatif').optional(),
   remise_client: Yup.number().transform(numberTransform()).min(0, 'La remise ne peut pas être négative').optional(),
   remise_artisan: Yup.number().transform(numberTransform()).min(0, 'La remise ne peut pas être négative').optional(),
@@ -164,7 +165,7 @@ const validationSchema = Yup.object({
       cout_revient: Yup.number().transform(numberTransform()).min(0).optional(),
       cout_revient_pourcentage: Yup.number().transform(numberTransform()).min(0).optional(),
       prix_gros: Yup.number().transform(numberTransform()).min(0).optional(),
-      prix_gros_pourcentage: Yup.number().transform(numberTransform()).min(0).optional(),
+      prix_gros_pourcentage: productWholesalePercentageSchema.transform(numberTransform()).optional(),
       prix_vente_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage de vente ne peut pas être négatif').optional(),
       prix_vente: Yup.number().transform(numberTransform()).typeError('Prix vente requis').min(0).required('Prix vente requis'),
       prix_vente_2: Yup.number().transform(numberTransform()).min(0).optional(),
@@ -616,7 +617,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const calculatePrices = (prixAchat: number, coutPct: number, grosPct: number, ventePct: number) => {
     const round2 = (v: number) => Number(parseFloat((v || 0).toFixed(2)));
     return {
-      cout_revient: round2(prixAchat * (1 + (coutPct || 0) / 100)),
+      cout_revient: Number((prixAchat * (1 + (coutPct || 0) / 100)).toFixed(6)),
       prix_gros: round2(prixAchat * (1 + (grosPct || 0) / 100)),
       prix_vente: round2(prixAchat * (1 + (ventePct || 0) / 100)),
     };
@@ -785,7 +786,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
         : (editingProduct ? toNonNegativeNum((editingProduct as any).prix_achat) : 0);
       const kgNum = values.kg !== undefined && values.kg !== null && values.kg !== '' ? toNonNegativeNum(values.kg) : null;
       const crPctNum = toNonNegativeNum(values.cout_revient_pourcentage);
-      const pgPctNum = toNonNegativeNum(values.prix_gros_pourcentage);
+      const pgPctNum = Math.max(-100, toNum(values.prix_gros_pourcentage));
       const pvPctNum = toNonNegativeNum(values.prix_vente_pourcentage);
       const promoPctNum = toNonNegativeNum(values.pourcentage_promo);
       const qteNum = (values.est_service || (values as any).non_stockable) ? 0 : toNonNegativeNum(values.quantite);
@@ -1307,11 +1308,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     const messages: string[] = [];
 
     const parentPrixAchat = toNonNegativeNum(formik.values.prix_achat ?? 0);
-    const parentCoutRevient = priceRaw.cout_revient !== ''
-      ? toNonNegativeNum(priceRaw.cout_revient)
-      : toNonNegativeNum(dynamicPrices.cout_revient);
-
-    if (parentPrixAchat > parentCoutRevient) {
+    if (productCostBelowPurchase(parentPrixAchat, priceRaw.cout_revient, toNonNegativeNum(dynamicPrices.cout_revient))) {
       messages.push('Produit: prix achat supérieur au coût de revient.');
     }
 
