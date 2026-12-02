@@ -121,6 +121,24 @@ test('every duplication destination changes catalogue and displayed lot stock by
         assert.equal(after[i].display-before[i].display,sign[target]*quoteItems[i].quantite,`${target}: quote transformation lots`);
       }
     }
+    // Pending purchase lots count in displayed stock, so duplication consumes
+    // them too; validating or editing that purchase must preserve consumption.
+    const pendingItems=(await seed()).slice(0,1);
+    const pending=await call('Commande','POST',payload('Commande',pendingItems));
+    const pendingDetail=await call('Commande','GET',undefined,pending.id);
+    const beforePendingSale=await stock(pendingItems);
+    const sale=await call('Comptant','POST',payload('Comptant',[{...pendingDetail.items[0],quantite:4,total:40}],{allocate_stock_snapshots:true,duplicate_source_type:'Commande'}));
+    const saleDetail=await call('Comptant','GET',undefined,sale.id);
+    assert.equal(Number(saleDetail.items[0].product_snapshot_id),Number(pendingDetail.items[0].product_snapshot_id));
+    const afterPendingSale=await stock(pendingItems);
+    assert.equal(afterPendingSale[0].display,beforePendingSale[0].display-4);
+    await call('Commande','PATCH',{statut:'Validé'},pending.id+'/statut');
+    assert.deepEqual(await stock(pendingItems),afterPendingSale,'validation must not restore consumed stock');
+    const reducedPurchase=[{...pendingItems[0],quantite:8,total:80}];
+    await call('Commande','PUT',payload('Commande',reducedPurchase,{statut:'Validé'}),pending.id);
+    const afterPurchaseEdit=await stock(pendingItems);
+    assert.equal(afterPurchaseEdit[0].catalogue,afterPendingSale[0].catalogue-2);
+    assert.equal(afterPurchaseEdit[0].display,afterPendingSale[0].display-2);
     await connection.query("INSERT INTO contacts (id,nom_complet,type,solde,plafond) VALUES (798,'Fixture over limit','Client',10000,100)");
     for(const type of ['Sortie','Comptant']){
       for(const change of ['quantity','price','remove','add','increaseQuantity','increasePrice']){
@@ -140,7 +158,7 @@ test('every duplication destination changes catalogue and displayed lot stock by
         assert.equal(Number(after.montant_total),reduction?next.reduce((sum,item)=>sum+item.total,0):Number(original.montant_total),`${type}: ${change}`);
       }
     }
-    if(process.env.DUPLICATION_REPORT_FILE)await fs.writeFile(process.env.DUPLICATION_REPORT_FILE,JSON.stringify({cases:report.length,matrix:report,cancelled:targets.length,partial:targets.length,units:5,transformations:3,creditReductions:6,creditIncreasesBlocked:6},null,2));
+    if(process.env.DUPLICATION_REPORT_FILE)await fs.writeFile(process.env.DUPLICATION_REPORT_FILE,JSON.stringify({cases:report.length,matrix:report,cancelled:targets.length,partial:targets.length,units:5,transformations:3,pendingPurchaseLifecycle:3,creditReductions:6,creditIncreasesBlocked:6},null,2));
     console.log('SQL_DUPLICATION_MATRIX',report.length,'combinations passed; 6 cancelled, 6 partial, 5 unit, 3 transformation and 12 credit-edit cases passed');
   } catch(error) {
     console.error('MATRIX_FAILURE',error.message);throw error;

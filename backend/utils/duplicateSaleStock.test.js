@@ -11,7 +11,7 @@ test('a new sale allocates available FIFO lots, keeps variants separate and shar
   const before = structuredClone(source);
   const db = { async query(sql, params) {
     assert.match(sql, /FOR UPDATE/);
-    assert.match(sql, /ps.en_validation=1/);
+    assert.doesNotMatch(sql, /ps.en_validation=1/);
     assert.match(sql, /cancelled_purchase.statut = 'Annulé'/);
     assert.deepEqual(params, [[1]]);
     return [[{ id: 10, product_id: 1, variant_id: 7, quantite: 2 },

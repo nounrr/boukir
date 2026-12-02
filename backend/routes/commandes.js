@@ -5,7 +5,7 @@ import pool from '../db/pool.js';
 import { forbidRoles, verifyToken } from '../middleware/auth.js';
 import { canManageBon, canValidate } from '../utils/permissions.js';
 import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
-import { buildCommandeStockDeltaMaps } from '../utils/commandeStock.js';
+import { buildCommandeStockDeltaMaps, updateRemainingCommandeSnapshots } from '../utils/commandeStock.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import { syncPurchasePriceReviews, ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
 import { getPurchaseIncrease } from '../utils/purchasePriceIncrease.js';
@@ -94,6 +94,7 @@ router.get('/', verifyToken, forbidRoles('ChefChauffeur'), async (_req, res) => 
         product_id: it.product_id,
         variant_id: it.variant_id,
         unit_id: it.unit_id,
+        product_snapshot_id: it.product_snapshot_id,
         designation: it.designation,
         quantite: it.quantite,
         est_service: Number(it.est_service || 0),
@@ -187,6 +188,7 @@ router.get('/:id', verifyToken, forbidRoles('ChefChauffeur'), async (req, res) =
         product_id: it.product_id,
         variant_id: it.variant_id,
         unit_id: it.unit_id,
+        product_snapshot_id: it.product_snapshot_id,
         designation: it.designation,
         quantite: it.quantite,
         est_service: Number(it.est_service || 0),
@@ -503,7 +505,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         const existingCount = existingSnaps?.[0]?.cnt || 0;
 
         if (existingCount > 0) {
-          // Snapshots exist → re-activate them; only update prix_achat + quantite from commande_items.
+          // Re-activate existing lots without restoring quantities already consumed.
           // KEEP existing snapshot prices (prix_vente, cout_revient, prix_gros) untouched.
           await connection.execute(
             `UPDATE product_snapshot ps
@@ -515,7 +517,6 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
              SET
                ps.en_validation = 1,
                ps.prix_achat = ci.prix_unitaire / ${commandeUnitFactorSql},
-               ps.quantite = ci.quantite * ${commandeUnitFactorSql},
                ps.created_at = COALESCE(bc.date_creation, bc.created_at, ps.created_at)
              WHERE ps.bon_commande_id = ?`,
             [id]
@@ -1029,6 +1030,7 @@ router.put('/:id', verifyToken, async (req, res) => {
       }
     }
     if (hasSnapshotTable) {
+      const [previousSnapshots]=await connection.query('SELECT id,product_id,variant_id,quantite FROM product_snapshot WHERE bon_commande_id=? ORDER BY id FOR UPDATE',[id]);
       const snapshotEnValidationValue = st === 'Validé' ? 1 : 0;
       await connection.execute(
         `DELETE ps FROM product_snapshot ps
@@ -1102,7 +1104,6 @@ router.put('/:id', verifyToken, async (req, res) => {
            JOIN bons_commande bc ON bc.id = ps.bon_commande_id
           SET
             ps.prix_achat = ci.prix_unitaire,
-            ps.quantite = ci.quantite,
             ps.en_validation = ?,
             ps.created_at = COALESCE(bc.date_creation, bc.created_at, ps.created_at),
             ps.cout_revient_pourcentage = CASE
@@ -1121,6 +1122,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         [id, snapshotEnValidationValue, id]
       );
 
+      await updateRemainingCommandeSnapshots(connection,previousSnapshots,oldItemsStock,items);
       // Relier chaque commande_item à son snapshot (product_snapshot_id)
       try {
         await connection.execute(

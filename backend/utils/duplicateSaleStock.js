@@ -57,7 +57,7 @@ export async function allocateDuplicateSaleItems(connection, items, sourceType) 
   if (!productIds.length) return items;
   const [snapshots] = await connection.query(`SELECT ps.id,ps.product_id,ps.variant_id,ps.quantite
     FROM product_snapshot ps JOIN products p ON p.id=ps.product_id
-    WHERE ps.product_id IN (?) AND ps.en_validation=1 AND ps.quantite>0
+    WHERE ps.product_id IN (?) AND ps.quantite>0
       AND COALESCE(p.est_service,0)=0 AND ${stockSnapshotEligibilitySql('ps')}
     ORDER BY ps.product_id,ps.variant_id,ps.created_at,ps.id FOR UPDATE`, [productIds]);
   const available = new Map(snapshots.map(snapshot => [Number(snapshot.id), Number(snapshot.quantite)]));
