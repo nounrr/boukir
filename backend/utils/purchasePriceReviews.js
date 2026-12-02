@@ -32,6 +32,14 @@ export function sameCatalogPrices(a, b) {
     (a[key] != null && b[key] != null && Number(a[key]) === Number(b[key])));
 }
 
+export function reviewPurchaseIsCurrent(review, snapshots) {
+  const samePrice = snapshot => Math.abs(Number(snapshot?.prix_achat)-Number(review.purchase_price)) < 0.0000005;
+  const source = snapshots.filter(snapshot=>Number(snapshot.bon_commande_id)===Number(review.bon_commande_id));
+  // Repeated purchases at the same PA do not invalidate a pending price review.
+  // Its source lot must still be unchanged, and a different latest PA must block it.
+  return source.length > 0 && source.every(samePrice) && snapshots.length > 0 && samePrice(snapshots[0]);
+}
+
 export async function loadReviewCatalog(db, productId, variantId, lock = false) {
   const [products] = await db.query(`SELECT * FROM products WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, [productId]);
   const p = products[0];
@@ -77,8 +85,9 @@ export async function loadReviewBonItems(db, bonId) {
   return rows;
 }
 
-// Direct creation as Validé needs the same immutable lot context as status validation.
-export async function ensureDirectValidatedCommandeSnapshots(db, bonId) {
+// Creation and editing must both record stock in lots. Pending purchase lots
+// remain inactive for sale selection until the purchase is validated.
+export async function ensureDirectValidatedCommandeSnapshots(db, bonId, { validated = true } = {}) {
   const items = await loadReviewBonItems(db, bonId);
   for (const item of items) {
     const current = await loadReviewCatalog(db, item.product_id, item.variant_id, true);
@@ -90,7 +99,7 @@ export async function ensureDirectValidatedCommandeSnapshots(db, bonId) {
        prix_gros,prix_gros_pourcentage,prix_vente_pourcentage,quantite,bon_commande_id,en_validation,created_at)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(date_creation,created_at,NOW()) FROM bons_commande WHERE id=?
       AND NOT EXISTS (SELECT 1 FROM product_snapshot WHERE bon_commande_id=? AND product_id=? AND variant_id <=> ?)`,
-    [item.product_id,item.variant_id,item.prix_unitaire,p.prix_vente,p.prix_vente_2,p.cout_revient,pct(p.cout_revient_pourcentage),p.prix_gros,pct(p.prix_gros_pourcentage),pct(p.prix_vente_pourcentage),item.quantite,bonId,1,bonId,bonId,item.product_id,item.variant_id]);
+    [item.product_id,item.variant_id,item.prix_unitaire,p.prix_vente,p.prix_vente_2,p.cout_revient,pct(p.cout_revient_pourcentage),p.prix_gros,pct(p.prix_gros_pourcentage),pct(p.prix_vente_pourcentage),item.quantite,bonId,validated ? 1 : 0,bonId,bonId,item.product_id,item.variant_id]);
   }
   await db.query(`UPDATE commande_items ci JOIN product_snapshot ps ON ps.bon_commande_id=ci.bon_commande_id
     AND ps.product_id=ci.product_id AND ps.variant_id <=> NULLIF(ci.variant_id,0)
@@ -183,8 +192,7 @@ export async function decidePurchasePriceReviews(db, items, actorId, apply) {
     }
     const [snapshots]=await db.query(`SELECT ps.id,ps.prix_achat,ps.bon_commande_id FROM product_snapshot ps JOIN bons_commande bc ON bc.id=ps.bon_commande_id
       WHERE ps.product_id=? AND ps.variant_id <=> ? AND ps.en_validation=1 AND bc.statut='Validé' ORDER BY ps.id DESC FOR UPDATE`,[row.product_id,row.variant_id]);
-    const source=snapshots.filter(s=>Number(s.bon_commande_id)===Number(row.bon_commande_id));
-    if (!source.length || source.some(s=>Math.abs(Number(s.prix_achat)-Number(row.purchase_price))>0.0000005) || Number(snapshots[0].bon_commande_id)!==Number(row.bon_commande_id)) fail('Un achat plus récent existe ou le prix du bon a changé. Vérifiez la proposition la plus récente.',409,'PURCHASE_REVIEW_CONFLICT',row.id);
+    if (!reviewPurchaseIsCurrent(row,snapshots)) fail(`Le prix d’achat a changé ou le lot d’origine n’est plus valable.${snapshots[0] ? ` Dernier achat : CMD${snapshots[0].bon_commande_id}, ${Number(snapshots[0].prix_achat)} DH.` : ''} Rechargez les propositions pour examiner les montants actuels.`,409,'PURCHASE_REVIEW_CONFLICT',row.id);
     const prices=validateReviewPrices(requested.prices,row.purchase_price);
     const values=[row.purchase_price,prices.sale_price,prices.sale_price_2,prices.cost_price,prices.wholesale_price,prices.sale_percentage,prices.cost_percentage,prices.wholesale_percentage];
     const set='prix_achat=?,prix_vente=?,prix_vente_2=?,cout_revient=?,prix_gros=?,prix_vente_pourcentage=?,cout_revient_pourcentage=?,prix_gros_pourcentage=?';

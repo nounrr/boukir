@@ -1,3 +1,5 @@
+import { allocateDuplicateReturnItems } from '../utils/duplicateSaleStock.js';
+import { validateBonItems } from '../utils/bonItems.js';
 import {saveBonFreeLines} from '../utils/bonFreeLines.js';
 import { historyItemPurchasePriceExpr } from '../utils/historyPurchasePrice.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
@@ -191,8 +193,9 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       montant_total,
       statut = 'En attente',            // ✅ aligné avec l'ENUM
       created_by,
-      items = []
+      items: rawItems = []
     } = req.body || {};
+    let items = rawItems;
     const phone = req.body?.phone ?? null;
     const isNotCalculated = req.body?.isNotCalculated === true ? true : null;
 
@@ -214,6 +217,12 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
     const lieu = lieu_chargement ?? null;
     const st = statut ?? 'En attente';
+
+    if (req.body?.allocate_stock_snapshots === true && statut !== 'Annulé') {
+      const invalid = await validateBonItems(connection,items);
+      if (invalid) { await connection.rollback(); return res.status(400).json(invalid); }
+      items = await allocateDuplicateReturnItems(connection,items,req.body?.duplicate_source_type);
+    }
 
     const [resAvoir] = await connection.execute(`
       INSERT INTO avoirs_client (

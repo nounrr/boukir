@@ -353,7 +353,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
     if (req.body?.allocate_stock_snapshots === true && st !== 'Annulé') {
-      items = await allocateDuplicateSaleItems(connection, items);
+      items = await allocateDuplicateSaleItems(connection, items, req.body?.duplicate_source_type);
     }
 
     const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, type: 'Sortie' });
@@ -604,6 +604,7 @@ router.put('/:id', async (req, res) => {
       bonType: 'Sortie',
       bonId: Number(id),
       existingBon: oldBon,
+      existingItems: oldItemsStock, items, status: statut, freeLines: req.freeBon,
       requested: req.body?.use_exception_authorization,
     });
 

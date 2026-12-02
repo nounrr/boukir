@@ -1,6 +1,7 @@
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
+import { isOnlyBonReduction } from '../../../shared/bonReduction.js';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
 import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
 import { snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
@@ -4679,6 +4680,8 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
     }, 0) + Number(values.montant_ignorer || 0);
 
     const soldeCumule = getContactTotalCumule(client);
+    if (isEditMode && isOnlyBonReduction({previousBon:initialValues,clientId:values.client_id,amount:montantBon,
+      previousItems:(initialValues as any)?.items,items:values.items,status:values.statut ?? initialValues?.statut})) return true;
     const limite = creditLimit.amount;
     const nouveauSolde = projectBonCreditBalance(soldeCumule, montantBon, values.client_id,
       values.type, isEditMode ? initialValues : null);
@@ -8173,6 +8176,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                         // 3) Créer l'Avoir Client pour AWATEF, en ignorant le client du bon courant
                         await createBon({
                           type: 'Avoir',
+                          allocate_stock_snapshots: true,
                           date_creation: formatDateInputToMySQL(values.date_bon || getCurrentDateTimeInput()), // Datetime-local inclut déjà l'heure
                           client_id: Number(awatef.id),
                           adresse_livraison: values.adresse_livraison || '',

@@ -19,17 +19,25 @@ router.get('/',async(req,res,next)=>{
     const page=Math.max(1,Math.min(100000,Number.parseInt(req.query.page,10)||1));
     const limit=Math.max(1,Math.min(100,Number.parseInt(req.query.limit,10)||25));
     const search=String(req.query.search||'').trim().slice(0,100);
-    const status=req.query.status==='history' ? "r.status <> 'pending'" : "r.status='pending'";
+    const status=req.query.status==='history' ? "r.status <> 'pending'" : `r.status='pending' AND NOT EXISTS (
+      SELECT 1 FROM purchase_price_reviews newer WHERE newer.product_id=r.product_id
+      AND newer.variant_key=r.variant_key AND newer.status='pending' AND newer.id>r.id)`;
     const where=`${status}${search ? " AND (p.designation LIKE ? OR CAST(r.product_id AS CHAR) LIKE ? OR CAST(r.bon_commande_id AS CHAR) LIKE ? OR pv.reference LIKE ?)" : ''}`;
     const params=search?Array(4).fill('%'+search.replace(/^CMD/i,'')+'%'):[];
     const joins=`FROM purchase_price_reviews r LEFT JOIN products p ON p.id=r.product_id
       LEFT JOIN product_variants pv ON pv.id=r.variant_id
       LEFT JOIN bons_commande bc ON bc.id=r.bon_commande_id
+      LEFT JOIN product_snapshot latest ON latest.id=(
+        SELECT recent.id FROM product_snapshot recent JOIN bons_commande recent_bon ON recent_bon.id=recent.bon_commande_id
+        WHERE recent.product_id=r.product_id AND recent.variant_id <=> r.variant_id
+          AND recent.en_validation=1 AND recent_bon.statut='Validé' ORDER BY recent.id DESC LIMIT 1)
       LEFT JOIN contacts c ON c.id=bc.fournisseur_id
       LEFT JOIN employees e ON e.id=r.decided_by`;
     const [[count]]=await pool.query(`SELECT COUNT(*) total ${joins} WHERE ${where}`,params);
     const [rows]=await pool.query(`SELECT r.*,p.designation,pv.variant_name variant_label,COALESCE(pv.reference,CAST(p.id AS CHAR)) reference,
-      p.image_url,p.base_unit,bc.date_creation,c.nom_complet fournisseur_nom,e.nom_complet decided_by_name
+      p.image_url,p.base_unit,bc.date_creation,c.nom_complet fournisseur_nom,e.nom_complet decided_by_name,
+      latest.bon_commande_id latest_purchase_bon_id,latest.prix_achat latest_purchase_price,
+      CASE WHEN COALESCE(bc.statut,'')<>'Validé' OR latest.id IS NULL OR ABS(latest.prix_achat-r.purchase_price)>0.0000005 THEN 1 ELSE 0 END apply_blocked
       ${joins} WHERE ${where} ORDER BY r.id DESC LIMIT ? OFFSET ?`,[...params,limit,(page-1)*limit]);
     res.json({data:rows.map(reviewResponse),total:Number(count.total),page,limit});
   } catch(error) {next(error);}

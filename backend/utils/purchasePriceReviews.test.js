@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateReviewPrices,validateReviewSelection,sameCatalogPrices,decidePurchasePriceReviews} from './purchasePriceReviews.js';
+import {validateReviewPrices,validateReviewSelection,sameCatalogPrices,decidePurchasePriceReviews,reviewPurchaseIsCurrent} from './purchasePriceReviews.js';
 import {purchaseReviewAccess} from '../routes/purchasePriceReviews.js';
 import {backfillPurchaseReviewMonth,purchaseReviewMonthBounds} from './purchasePriceReviewBackfill.js';
 import {loadPreviousReviewReference} from './purchasePriceReviews.js';
@@ -9,6 +9,16 @@ test('monthly import is bounded by document dates, including year rollover',()=>
  assert.deepEqual(purchaseReviewMonthBounds('2026-11'),{start:'2026-11-01',end:'2026-12-01'});
  assert.deepEqual(purchaseReviewMonthBounds('2026-12'),{start:'2026-12-01',end:'2027-01-01'});
  for(const month of ['2026-00','2026-13','2026-1','2026-11-01','anything']) assert.throws(()=>purchaseReviewMonthBounds(month));
+});
+
+test('review 341 remains applicable after a repeat purchase at the same PA, but never after a different PA or a changed source',()=>{
+ const review={bon_commande_id:5870,purchase_price:260};
+ const lots=[{bon_commande_id:5878,prix_achat:260},{bon_commande_id:5870,prix_achat:260}];
+ assert.equal(reviewPurchaseIsCurrent(review,lots),true);
+ for(const price of [255,265])assert.equal(reviewPurchaseIsCurrent(review,[{...lots[0],prix_achat:price},lots[1]]),false);
+ assert.equal(reviewPurchaseIsCurrent(review,[lots[0],{...lots[1],prix_achat:261}]),false);
+ assert.equal(reviewPurchaseIsCurrent(review,[lots[0]]),false);
+ assert.equal(reviewPurchaseIsCurrent(review,[]),false);
 });
 
 test('manual prices preserve zeros and reject blanks, nonfinite, negative or overflowing values',()=>{

@@ -4,6 +4,8 @@ import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
 import { validateBonItems } from '../utils/bonItems.js';
 import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import { applyStockDeltas, buildStockDeltaMaps, decrementSnapshotQuantities } from '../utils/stock.js';
+import { buildCommandeStockDeltaMaps } from '../utils/commandeStock.js';
+import { ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
 import express from 'express';
 import pool from '../db/pool.js';
 import { forbidRoles } from '../middleware/auth.js';
@@ -535,6 +537,8 @@ router.post('/:id/transform', async (req, res) => {
       // Marquer le devis comme Accepté (si tu veux)
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
+      await applyStockDeltas(connection,await buildCommandeStockDeltaMaps(connection,items,+1),req.user?.id ?? created_by);
+      await ensureDirectValidatedCommandeSnapshots(connection,bcId,{validated:false});
       await copyBonFreeLines(connection,'Devis',id,'Commande',bcId);
       await connection.commit();
       return res.json({

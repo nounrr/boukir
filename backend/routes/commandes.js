@@ -318,7 +318,7 @@ router.post('/', verifyToken, async (req, res) => {
     }
 
     // Purchase increases are reviewed separately; creating a bon never raises catalogue prices.
-    if (st === 'Validé') await ensureDirectValidatedCommandeSnapshots(connection, commandeId);
+    if (st !== 'Annulé') await ensureDirectValidatedCommandeSnapshots(connection, commandeId, { validated: st === 'Validé' });
     await syncPurchasePriceReviews(connection, commandeId, { enroll: st === 'Validé' });
 
   await saveBonGerantNumber(connection, 'bons_commande', commandeId, req.body?.numero_gerant, req.user);

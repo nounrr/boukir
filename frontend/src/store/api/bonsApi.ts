@@ -365,7 +365,7 @@ export const bonsApi = api.injectEndpoints({
           { type: actualTagType, id: 'LIST' },
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
-          { type: 'Product', id: 'LIST' },
+          { type: 'Product' },
           'PurchasePriceReview',
           { type: 'Employee', id: 'ME_BON_AUTHORIZATIONS' },
           'Contact',
@@ -586,7 +586,7 @@ export const bonsApi = api.injectEndpoints({
           { type: tagType, id: 'LIST' },
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
-          { type: 'Product', id: 'LIST' },
+          { type: 'Product' },
           'PurchasePriceReview',
           'Contact',
         ];
@@ -710,7 +710,7 @@ export const bonsApi = api.injectEndpoints({
           { type: actualTagType, id: 'LIST' },
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
-          { type: 'Product', id: 'LIST' },
+          { type: 'Product' },
           'PurchasePriceReview',
           'Contact', // Solde cumulé dépend du statut des bons
           ...(!_error && (type === 'Sortie' || type === 'Comptant')
@@ -745,7 +745,7 @@ export const bonsApi = api.injectEndpoints({
         { type: 'Ecommerce', id },
         { type: 'Ecommerce', id: 'LIST' },
         { type: 'Bon', id: 'LIST' },
-        { type: 'Product', id: 'LIST' },
+        { type: 'Product' },
         'Contact',
       ],
     }),
@@ -830,7 +830,7 @@ export const bonsApi = api.injectEndpoints({
         const tags: any[] = [
           { type: 'Bon', id },
           { type: 'Bon', id: 'LIST' },
-          { type: 'Product', id: 'LIST' },
+          { type: 'Product' },
           'Contact',
         ];
         // Invalidate source list and avoirs list

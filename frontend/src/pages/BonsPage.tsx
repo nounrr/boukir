@@ -2709,6 +2709,7 @@ const BonsPage = () => {
           adresse_livraison: selectedBonForDuplicate.adresse_livraison || '',
           statut: 'En attente',
           allocate_stock_snapshots: true,
+          duplicate_source_type: selectedBonForDuplicate.type || currentTab,
           montant_total: selectedBonForDuplicate.montant_total || 0,
           created_by: currentUser?.id || 1,
           items: selectedBonForDuplicate.items || []
