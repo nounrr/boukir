@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Copy, MapPin, Pencil, Route, Truck } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
-import GpsMap, { type GpsMapPoint } from '../GpsMap';
+import DeliveryRouteMap, { type RouteStop, type RouteTruck } from './DeliveryRouteMap';
 import { BonLocationDialog } from './DeliveryBonLocations';
 import { DeliveryModeBadge, DeliveryModeFields } from './DeliveryMode';
 import { showSuccess } from '../../utils/notifications';
@@ -37,32 +37,35 @@ export function RunTrackingView({ runId, inProgress, mapHeight = 460 }: { runId:
   const [editing, setEditing] = useState<DeliveryRunTracking['items'][number] | null>(null);
   const [setMode, modeState] = useSetDeliveryModeMutation();
   const data = query.data;
-  const points: GpsMapPoint[] = [];
-  if (data) {
-    for (const i of data.items) {
-      if (!i.destination) continue;
-      points.push({
-        id: `bon-${i.queue_id}`,
-        label: i.numero,
-        lat: i.destination.lat,
-        lng: i.destination.lng,
-        color: i.outcome === 'delivered' ? '#0d9488' : i.outcome === 'failed' ? '#e11d48' : '#f97316',
-        info: `${i.numero} · ${i.contact_nom || 'Sans contact'}${i.arrival ? ` · ${i.arrival.distance_km} km · ~${i.arrival.eta_minutes} min` : ''}`,
-      });
-    }
-    const p = data.position;
-    if (p) points.push({ id: 'truck', label: data.run.vehicule_nom, lat: p.latitude, lng: p.longitude, color: p.live ? '#2563eb' : '#64748b', info: `${data.run.vehicule_nom} · ${p.vitesse_kmh != null ? `${Math.round(p.vitesse_kmh)} km/h · ` : ''}il y a ${minutesAgo(p.recorded_at)} min` });
-    else if (data.trail.length) {
-      const last = data.trail[data.trail.length - 1];
-      points.push({ id: 'end', label: inProgress ? data.run.vehicule_nom : 'Fin', lat: last.latitude, lng: last.longitude, color: '#64748b', info: `Dernier point · ${time(last.recorded_at)}` });
-    }
-  }
+  // The customers: a numbered pin each (rank on the road left), ticked or crossed once done.
+  const stopsOnMap: RouteStop[] = (data?.items || [])
+    .filter((i) => i.destination)
+    .map((i) => ({
+      id: `bon-${i.queue_id}`,
+      label: i.numero,
+      lat: i.destination!.lat,
+      lng: i.destination!.lng,
+      order: i.arrival?.order,
+      state: i.outcome === 'delivered' ? 'delivered' : i.outcome === 'failed' ? 'failed' : 'todo',
+      info: `${i.numero} · ${i.contact_nom || 'Sans contact'}${i.arrival ? ` · ${i.arrival.distance_km} km · ~${i.arrival.eta_minutes} min` : ''}`,
+    }));
+  const p = data?.position ?? null;
+  const lastTrail = data?.trail.length ? data.trail[data.trail.length - 1] : null;
+  const truckOnMap: RouteTruck | null = data
+    ? p
+      ? { lat: p.latitude, lng: p.longitude, label: data.run.vehicule_nom, live: !!p.live, info: `${data.run.vehicule_nom} · ${p.vitesse_kmh != null ? `${Math.round(p.vitesse_kmh)} km/h · ` : ''}il y a ${minutesAgo(p.recorded_at)} min` }
+      : lastTrail
+        ? { lat: lastTrail.latitude, lng: lastTrail.longitude, label: inProgress ? data.run.vehicule_nom : 'Fin', live: false, info: `Dernier point · ${time(lastTrail.recorded_at)}` }
+        : null
+    : null;
   const trail = (data?.trail || []).map((t) => [t.latitude, t.longitude] as [number, number]);
-  // The road left: the server's (through the stops still to deliver, in order), else straight dashed lines.
-  const truck = data?.position?.live ? ([data.position.latitude, data.position.longitude] as [number, number]) : null;
+  // The road left: the server's (through the stops still to deliver, in order, from the truck or its last known
+  // position), else straight dashed lines through them.
+  const truck = p ? ([p.latitude, p.longitude] as [number, number]) : null;
   const stops = inProgress && data ? data.items.filter((i) => !i.outcome && i.delivery_mode !== 'shipping' && i.destination) : [];
   const road: [number, number][] =
-    truck && data?.route?.path?.length ? [truck, ...data.route.path] : truck && stops.length ? [truck, ...stops.map((i) => [i.destination!.lat, i.destination!.lng] as [number, number])] : [];
+    truck && data?.route?.path?.length ? [truck, ...data.route.path] : truck && stops.length && inProgress ? [truck, ...stops.map((i) => [i.destination!.lat, i.destination!.lng] as [number, number])] : [];
+  const eta = inProgress && data?.route ? `~${data.route.eta_minutes} min · ${data.route.distance_km.toLocaleString('fr-FR')} km · ${stops.length} arrêt${stops.length > 1 ? 's' : ''}` : null;
 
   return (
     <div className="space-y-2">
@@ -70,7 +73,7 @@ export function RunTrackingView({ runId, inProgress, mapHeight = 460 }: { runId:
     {data && (
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="space-y-2">
-          <GpsMap points={points} trail={trail} road={road} roadDashed={!data.route} frameKey={`run-${runId}`} height={mapHeight} />
+          <DeliveryRouteMap truck={truckOnMap} stops={stopsOnMap} road={road} roadDashed={!data.route} trail={trail} eta={eta} frameKey={`run-${runId}`} height={mapHeight} />
           {road.length > 1 && (
             <p className="text-sm font-medium text-blue-800">
               Itinéraire restant{data.route ? ` : ${data.route.distance_km.toLocaleString('fr-FR')} km · ~${data.route.eta_minutes} min` : ' (lignes droites, itinéraire routier indisponible)'} · {stops.length} arrêt{stops.length > 1 ? 's' : ''}
