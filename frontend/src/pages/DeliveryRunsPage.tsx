@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import SearchableSelect from "../components/SearchableSelect";
 import { DeliveryBonLocationList } from "../components/delivery/DeliveryBonLocations";
-import DeliveryRunTracker from "../components/delivery/DeliveryRunTracker";
+import DeliveryRunTracker, { RunTrackingView } from "../components/delivery/DeliveryRunTracker";
 import {
   Dialog,
   DialogContent,
@@ -783,6 +783,8 @@ function Management({ pdg }: { pdg: boolean }) {
   const [initial, setInitial] = useState<DeliveryBon[] | null>(null);
   const [finishRun, setFinishRun] = useState<DeliveryRun | null>(null);
   const [trackRun, setTrackRun] = useState<DeliveryRun | null>(null);
+  // The run shown on the page's live map (the one just started, else the first on the road).
+  const [liveRunId, setLiveRunId] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -818,6 +820,19 @@ function Management({ pdg }: { pdg: boolean }) {
     queue.data?.filter((b) => b.status === "in_progress").map((b) => b.run_id),
   ).size;
   const runData = runs.currentData;
+  // Every run on the road (from the queue, so filters and pages of the history never hide one), named when known.
+  const liveRunIds = [
+    ...new Set(
+      (queue.data || [])
+        .filter((b) => b.status === "in_progress" && b.run_id)
+        .map((b) => Number(b.run_id)),
+    ),
+  ].sort((a, b) => b - a);
+  const liveRunName = (id: number) => {
+    const r = runData?.items.find((x) => x.id === id);
+    return r ? `${r.vehicule_nom}${r.chauffeur_nom ? ` · ${r.chauffeur_nom}` : ""}` : `Tournée #${id}`;
+  };
+  const shownRun = liveRunId != null && liveRunIds.includes(liveRunId) ? liveRunId : liveRunIds[0] ?? null;
   return (
     <main className="min-w-0 space-y-6 bg-slate-50/60 p-4 text-slate-900 md:p-6 lg:p-8">
       <PageHeader>
@@ -852,6 +867,43 @@ function Management({ pdg }: { pdg: boolean }) {
           tone="teal"
         />
       </dl>
+      {shownRun != null && (
+        <section id="live-deliveries" className={panel} aria-label="Carte des livraisons en cours">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 sm:p-5">
+            <div>
+              <h2 className="flex items-center gap-2 font-semibold">
+                <Truck size={18} className="text-blue-600" />
+                Livraisons en cours : carte en direct
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-slate-500">
+                Le camion, le trajet parcouru et l’itinéraire restant vers chaque client. Les clients avec un compte voient aussi le camion sur le site et dans l’app.
+              </p>
+            </div>
+            {liveRunIds.length > 1 && (
+              <div className="flex flex-wrap gap-2" role="tablist" aria-label="Tournées en cours">
+                {liveRunIds.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={id === shownRun}
+                    onClick={() => setLiveRunId(id)}
+                    className={
+                      "rounded-full border px-3 py-1.5 text-xs font-semibold " +
+                      (id === shownRun ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50")
+                    }
+                  >
+                    {liveRunName(id)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="p-4 sm:p-5">
+            <RunTrackingView key={shownRun} runId={shownRun} inProgress mapHeight={420} />
+          </div>
+        </section>
+      )}
       <section className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-4 sm:p-5">
           <div>
@@ -1273,7 +1325,11 @@ function Management({ pdg }: { pdg: boolean }) {
             setSelected([]);
           }}
           // The direction sees the truck and the road to the customers as soon as the run starts.
-          onStarted={(id) => setTrackRun({ id, status: "in_progress" } as DeliveryRun)}
+          onStarted={(id) => {
+            setLiveRunId(id);
+            void queue.refetch();
+            window.setTimeout(() => document.getElementById("live-deliveries")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+          }}
         />
       )}
       {finishRun && (

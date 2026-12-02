@@ -104,21 +104,49 @@ test('order tracking: distance and arrival time to the delivery point', async ()
   assert.deepEqual(far.eta_range, [far.eta_minutes >= 20 ? Math.max(5, Math.round((far.eta_minutes * 0.8) / 5) * 5) : 0, Math.max(5, Math.round((far.eta_minutes * 1.25) / 5) * 5)]);
 });
 
-test('delivery alerts: departure for each online order, one "arriving" alert when close', async () => {
+test('delivery alerts: departure for every bon type, one "arriving" alert when close', async () => {
   const { notifyDeparture, checkArrivals, deliveryMessage } = await import('./deliveryAlerts.js');
+  const { resetTrackingSchemaCache } = await import('./deliveryTracking.js');
+  resetTrackingSchemaCache();
   const sent = [];
-  const notify = async (id, msg) => sent.push([id, msg.title, msg.body]);
+  const notify = async (id, msg) => sent.push([id, msg.title, msg.body, msg.href]);
   const localeOf = async () => 'fr';
-  const rows = [{ queue_id: 5, near_notified_at: null, id: 9, order_number: 'BD-9', user_id: 42, shipping_lat: '35.7672', shipping_lng: '-5.8102', delivery_method: 'delivery' }];
+  // An online order (its account, its checkout point), a bon de sortie (its client, a point set by the team) and a
+  // parcel sent by a carrier (no alert).
+  const queue = [
+    { queue_id: 5, near_notified_at: null, bon_type: 'Ecommerce', bon_id: 9, numero: 'BD-9', delivery_mode: 'own' },
+    { queue_id: 6, near_notified_at: null, bon_type: 'Sortie', bon_id: 4, numero: 'SOR04', delivery_mode: 'own' },
+    { queue_id: 7, near_notified_at: null, bon_type: 'Sortie', bon_id: 8, numero: 'SOR08', delivery_mode: 'shipping' },
+  ];
+  const columns = [
+    ...['id', 'order_number', 'user_id', 'shipping_lat', 'shipping_lng'].map((c) => ({ TABLE_NAME: 'ecommerce_orders', COLUMN_NAME: c })),
+    ...['id', 'numero', 'client_id'].map((c) => ({ TABLE_NAME: 'bons_sortie', COLUMN_NAME: c })),
+  ];
   let marked = 0;
-  const db = { query: async (sql) => (/information_schema/.test(sql) ? [[{ n: 1 }]] : /UPDATE delivery_queue/.test(sql) ? [{ affectedRows: marked++ === 0 ? 1 : 0 }] : [rows]) };
-  assert.equal(await notifyDeparture(1, { db, notify, localeOf }), 1);
-  assert.deepEqual(sent[0], [42, 'Votre commande est en route', "La commande BD-9 vient de partir. Suivez le livreur dans l'app."]);
-  // Far away: nothing. Close: one alert; the same position again: no second alert.
+  const db = {
+    query: async (sql) => {
+      if (/TABLE_NAME, COLUMN_NAME/.test(sql)) return [columns];
+      if (/COUNT\(\*\) AS n/.test(sql)) return [[{ n: 1 }]];
+      if (/information_schema/.test(sql)) return [[{ COLUMN_NAME: 'delivery_mode' }, { COLUMN_NAME: 'carrier' }]];
+      if (/UPDATE delivery_queue/.test(sql)) return [{ affectedRows: marked++ < 2 ? 1 : 0 }];
+      if (/FROM delivery_queue/.test(sql)) return [queue];
+      if (/user_id AS contact_id/.test(sql)) return [[{ id: 9, contact_id: 42 }]];
+      if (/client_id AS contact_id/.test(sql)) return [[{ id: 4, contact_id: 77 }]];
+      if (/FROM ecommerce_orders/.test(sql)) return [[{ id: 9, shipping_lat: '35.7672', shipping_lng: '-5.8102', delivery_method: 'delivery' }]];
+      if (/FROM delivery_bon_locations/.test(sql)) return [[{ bon_type: 'Sortie', bon_id: 4, latitude: '35.7680', longitude: '-5.8105' }]];
+      return [[]];
+    },
+  };
+  assert.equal(await notifyDeparture(1, { db, notify, localeOf }), 2);
+  assert.deepEqual(sent[0], [42, 'Votre commande est en route', "La commande BD-9 vient de partir. Suivez le camion en direct sur le site ou dans l'app.", '/orders/9']);
+  // The bon de sortie's client is told too; the tap opens their live deliveries.
+  assert.deepEqual([sent[1][0], sent[1][3]], [77, '/deliveries']);
+  sent.length = 0;
+  // Far away: nothing. Close: one alert each; the same position again: no second alert.
   assert.equal(await checkArrivals(3, { latitude: 35.9, longitude: -5.5 }, { db, notify, localeOf }), 0);
-  assert.equal(await checkArrivals(3, { latitude: 35.7690, longitude: -5.8110 }, { db, notify, localeOf }), 1);
+  assert.equal(await checkArrivals(3, { latitude: 35.7690, longitude: -5.8110 }, { db, notify, localeOf }), 2);
   assert.equal(await checkArrivals(3, { latitude: 35.7690, longitude: -5.8110 }, { db, notify, localeOf }), 0);
-  assert.match(sent[1][2], /BD-9 : arrivée dans ~1 min/);
+  assert.match(sent[0][2], /BD-9 : arrivée dans ~1 min/);
   assert.equal(deliveryMessage({ kind: 'arriving', number: 'X', minutes: 4, locale: 'ar' }).title, 'السائق يقترب');
 });
 

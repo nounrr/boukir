@@ -283,3 +283,43 @@ test('a shipped bon shows no truck to its customer and gets no tracking link', a
   assert.equal(t.items[0].tracking_token, null);
   assert.equal(t.items[0].arrival, null);
 });
+
+test("a signed-in customer sees each of their own bons on its way, any bon type, and nobody else's", async () => {
+  const { customerDeliveries, resetTrackingSchemaCache } = await import('./deliveryTracking.js');
+  resetTrackingSchemaCache();
+  const catalog = [
+    { type: 'Ecommerce', table: 'ecommerce_orders', cols: new Set(['id', 'user_id', 'shipping_lat', 'shipping_lng']) },
+    { type: 'Sortie', table: 'bons_sortie', cols: new Set(['id', 'client_id']) },
+    { type: 'Charge', table: 'bons_charge', cols: new Set(['id']) },
+  ];
+  const run = { vehicule_id: 3, vehicule_nom: 'Camion 1', chauffeur_nom: 'Ali Driver', started_at: '2026-12-02 09:00:00', started_minutes: 5 };
+  const rows = [
+    { item_id: 1, bon_type: 'Sortie', bon_id: 4, numero: 'SOR04', delivery_mode: 'own', ...run },
+    { item_id: 2, bon_type: 'Sortie', bon_id: 5, numero: 'SOR05', delivery_mode: 'own', ...run },
+    { item_id: 3, bon_type: 'Ecommerce', bon_id: 9, numero: 'BD-9', delivery_mode: 'shipping', carrier: 'Amana', ...run },
+    { item_id: 4, bon_type: 'Charge', bon_id: 1, numero: 'CHG01', delivery_mode: 'own', ...run },
+  ];
+  const asked = [];
+  const db = {
+    query: async (sql, params) => {
+      if (/information_schema/.test(sql)) return [[{ COLUMN_NAME: 'delivery_mode' }, { COLUMN_NAME: 'carrier' }]];
+      if (/FROM delivery_queue q/.test(sql)) return [rows];
+      if (/FROM bons_sortie WHERE id IN/.test(sql)) { asked.push(params); return [[{ id: 4 }]]; }
+      if (/FROM ecommerce_orders WHERE id IN \(\?\) AND user_id/.test(sql)) return [[{ id: 9 }]];
+      if (/FROM delivery_bon_locations/.test(sql)) return [[{ bon_type: 'Sortie', bon_id: 4, latitude: '35.7680', longitude: '-5.8105' }]];
+      if (/FROM vehicule_positions/.test(sql)) return [[{ latitude: '35.75', longitude: '-5.84', vitesse_kmh: 30, cap: 0, recorded_at: '2026-12-02 09:04:00', fresh: 1 }]];
+      return [[]];
+    },
+  };
+  const route = async () => ({ path: [[35.75, -5.84], [35.768, -5.8105]], distance_km: 2.9, eta_minutes: 9, legs: [] });
+  const list = await customerDeliveries(db, catalog, 77, { route });
+  assert.deepEqual(asked[0], [[4, 5], 77]);
+  assert.deepEqual(list.map((d) => [d.key, d.state]), [['Sortie:4', 'on_the_way'], ['Ecommerce:9', 'shipping']]);
+  assert.equal(list[0].numero, 'SOR04');
+  assert.deepEqual(list[0].destination, { lat: 35.768, lng: -5.8105 });
+  assert.equal(list[0].route.distance_km, 2.9);
+  assert.equal(list[0].arrival.eta_minutes, 9);
+  assert.equal(list[0].chauffeur, 'Ali');
+  assert.equal(list[1].order_id, 9);
+  assert.deepEqual(await customerDeliveries(db, catalog, null, { route }), []);
+});

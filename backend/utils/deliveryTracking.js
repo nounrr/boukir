@@ -252,6 +252,15 @@ export async function publicTracking(db, token, { catalog, secret, route = roadR
   if (item.status !== 'in_progress' || item.outcome) return { state: 'ended', numero: item.numero, delivered: item.outcome === 'delivered' };
   // Sent by a carrier: our truck's position says nothing about this parcel.
   if (item.delivery_mode === 'shipping') return { state: 'shipping', numero: item.numero, carrier: item.carrier ?? null };
+  return { numero: item.numero, ...(await liveBonTracking(db, catalog, item, { route })) };
+}
+
+/**
+ * Where the truck carrying one bon is, for its customer, from the moment the run leaves: the truck, the customer's
+ * delivery point and the road left between them. `item`: bon_type, bon_id, vehicule_id, vehicule_nom, chauffeur_nom,
+ * started_at, started_minutes. Used by the tracking link and by the signed-in customer's deliveries (site and app).
+ */
+export async function liveBonTracking(db, catalog, item, { route = roadRoute } = {}) {
   const locations = await bonLocations(db, catalog, [{ bon_type: item.bon_type, bon_id: item.bon_id }]);
   const loc = locations[`${item.bon_type}:${item.bon_id}`];
   const destination = loc?.lat != null ? { lat: loc.lat, lng: loc.lng } : null;
@@ -266,7 +275,6 @@ export async function publicTracking(db, token, { catalog, secret, route = roadR
   const estimate = position?.live ? arrivalEstimate(position, destination) : null;
   return {
     state: 'on_the_way',
-    numero: item.numero,
     started_at: item.started_at,
     // Counted by the database: its clock and the stored departure share one time zone.
     started_minutes: item.started_minutes == null ? null : Math.max(0, Number(item.started_minutes)),
@@ -357,4 +365,49 @@ export async function runTracking(db, catalog, runId, { secret, route = roadRout
       };
     }),
   };
+}
+
+/** The customer behind a bon: the online order's account, or the bon's client contact. */
+export function ownerColumn(config) {
+  if (!config) return null;
+  if (config.type === 'Ecommerce') return config.cols.has('user_id') ? 'user_id' : null;
+  return config.cols.has('client_id') ? 'client_id' : null;
+}
+
+/**
+ * Every bon of one customer (contacts.id) on its way right now, whatever its type (online order, bon de sortie,
+ * comptant…): the site's floating truck and the app show these as soon as the run leaves, with no link to send.
+ * [{ key, bon_type, bon_id, numero, order_id, state: 'on_the_way' | 'shipping', ... }]
+ */
+export async function customerDeliveries(db, catalog, contactId, { route = roadRoute } = {}) {
+  if (!contactId) return [];
+  await ensureTrackingSchema(db);
+  const [rows] = await db.query(
+    `SELECT i.id AS item_id, q.bon_type, q.bon_id, q.numero, q.delivery_mode, q.carrier, r.vehicule_id, r.vehicule_nom,
+            r.chauffeur_nom, r.started_at, TIMESTAMPDIFF(MINUTE, r.started_at, NOW()) AS started_minutes
+       FROM delivery_queue q
+       JOIN delivery_runs r ON r.id = q.run_id AND r.status = 'in_progress'
+       JOIN delivery_run_items i ON i.run_id = r.id AND i.queue_id = q.id
+      WHERE q.status = 'in_progress' AND i.outcome IS NULL
+      ORDER BY r.started_at DESC, i.id`,
+  );
+  if (!rows.length) return [];
+  const mine = new Set();
+  for (const type of new Set(rows.map((r) => r.bon_type))) {
+    const config = catalog.find((c) => c.type === type);
+    const owner = ownerColumn(config);
+    if (!owner) continue;
+    const ids = rows.filter((r) => r.bon_type === type).map((r) => r.bon_id);
+    const [owned] = await db.query(`SELECT id FROM ${config.table} WHERE id IN (?) AND ${owner} = ?`, [ids, contactId]);
+    for (const o of owned) mine.add(`${type}:${o.id}`);
+  }
+  const out = [];
+  for (const item of rows) {
+    const key = `${item.bon_type}:${item.bon_id}`;
+    if (!mine.has(key)) continue;
+    const base = { key, bon_type: item.bon_type, bon_id: item.bon_id, numero: item.numero, order_id: item.bon_type === 'Ecommerce' ? item.bon_id : null };
+    if (item.delivery_mode === 'shipping') out.push({ ...base, state: 'shipping', carrier: item.carrier ?? null });
+    else out.push({ ...base, ...(await liveBonTracking(db, catalog, item, { route })) });
+  }
+  return out;
 }
