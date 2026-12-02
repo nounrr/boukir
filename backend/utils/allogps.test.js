@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+process.env.ROUTING_DISABLED = '1'; // no routing service call from tests
 import { createAllogpsClient, detailsFrom, plateKey, positionFrom, tokenFrom, vehiclesFrom } from './allogps.js';
 import { autoLinks } from './gpsSync.js';
 
@@ -58,23 +59,36 @@ test('AlloGPS: the client logs in, sends the token, and logs in again when it is
   assert.deepEqual(calls, ['POST https://gps.test:5556/auth/login', 'GET https://gps.test:5556/gps/abc Bearer t1', 'POST https://gps.test:5556/auth/login', 'GET https://gps.test:5556/gps/abc Bearer t2']);
 });
 
-test('order tracking: the vehicle is shown only while the order is on its way, and only a recent position', async () => {
+test('order tracking: the vehicle, the delivery point and the road left are shown as soon as the run starts', async () => {
   const { orderTracking, firstName } = await import('./orderTracking.js');
   const fake = (queue, run, pos) => ({ query: async (sql) => (/delivery_queue/.test(sql) ? [[queue].filter(Boolean)] : /delivery_runs/.test(sql) ? [[run].filter(Boolean)] : [[pos].filter(Boolean)]) });
   assert.deepEqual(await orderTracking(fake(null), 1), { state: 'none' });
   assert.deepEqual(await orderTracking(fake({ status: 'waiting' }), 1), { state: 'waiting' });
   assert.deepEqual(await orderTracking(fake({ status: 'delivered' }), 1), { state: 'delivered' });
+  assert.deepEqual(await orderTracking(fake({ status: 'in_progress', run_id: 7, delivery_mode: 'shipping', carrier: 'CTM' }), 1), { state: 'shipping', carrier: 'CTM' });
   const run = { id: 7, vehicule_id: 3, vehicule_nom: 'Camion 1', chauffeur_nom: 'Karim El Amrani', started_at: 'x' };
-  // No delivery point: the vehicle is never put on the map (it may be delivering others first).
-  const hidden = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, { latitude: '35.7', longitude: '-5.8', vitesse_kmh: '30', cap: null, recorded_at: 'y', fresh: 1 }), 1);
-  assert.equal(hidden.position, null);
-  assert.equal(hidden.far, true);
-  const live = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, { latitude: '35.7', longitude: '-5.8', vitesse_kmh: '30', cap: null, recorded_at: 'y', fresh: 1 }), 1, { lat: 35.71, lng: -5.8 });
-  assert.equal(live.state, 'on_the_way');
-  assert.equal(live.chauffeur, 'Karim');
-  assert.equal(live.position.latitude, 35.7);
-  const stale = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, { latitude: '35.7', longitude: '-5.8', fresh: 0 }), 1);
-  assert.equal(stale.position, null);
+  const pos = { latitude: '35.7', longitude: '-5.8', vitesse_kmh: '30', cap: null, recorded_at: 'y', fresh: 1 };
+  const asked = [];
+  const route = async (from, stops) => (asked.push([from, stops]), { path: [[35.7, -5.8], [35.75, -5.82]], distance_km: 9.4, eta_minutes: 17, legs: [] });
+  // Far away (about 8 km): shown at once, with the road left and the time it takes.
+  const far = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, pos), 1, { lat: 35.76, lng: -5.83 }, { route });
+  assert.equal(far.state, 'on_the_way');
+  assert.equal(far.chauffeur, 'Karim');
+  assert.equal(far.position.latitude, 35.7);
+  assert.equal(far.position.live, true);
+  assert.deepEqual(far.destination, { lat: 35.76, lng: -5.83 });
+  assert.equal(far.route.distance_km, 9.4);
+  assert.equal(far.arrival.eta_minutes, 17);
+  assert.deepEqual(asked[0], [{ lat: 35.7, lng: -5.8 }, [{ lat: 35.76, lng: -5.83 }]]);
+  // No answer from the routing service: still the truck and an estimate.
+  const noRoad = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, pos), 1, { lat: 35.76, lng: -5.83 }, { route: async () => null });
+  assert.equal(noRoad.route, null);
+  assert.ok(noRoad.arrival.distance_km > 5);
+  // An old position is shown as the last known one, without a route.
+  const stale = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, { ...pos, fresh: 0 }), 1, { lat: 35.76, lng: -5.83 }, { route });
+  assert.equal(stale.position.live, false);
+  assert.equal(stale.route, null);
+  assert.equal(stale.arrival, null);
   assert.equal(firstName('  '), null);
 });
 

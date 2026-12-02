@@ -11,11 +11,14 @@ export type DeliveryRun = { id: number; chauffeur_id: number | null; vehicule_id
   position?: { latitude: number; longitude: number; vitesse_kmh: number | null; source: string; recorded_at: string } | null };
 export type DeliveryFilters = { from?: string; to?: string; chauffeur_id?: string; vehicule_id?: string };
 export type DeliveryPoint = { lat: number | null; lng: number | null; address: string | null };
-export type DeliveryArrival = { distance_km: number; eta_minutes: number; eta_range: [number, number]; nearby: boolean };
+/** `order`: the stop's rank on the road left (1 = next), when the server computed that road. */
+export type DeliveryArrival = { distance_km: number; eta_minutes: number; eta_range: [number, number]; nearby: boolean; order?: number };
 export type DeliveryLivePosition = { latitude: number; longitude: number; vitesse_kmh: number | null; cap: number | null; recorded_at: string; live: boolean };
 export type DeliveryRunTracking = {
   run: { id: number; status: string; vehicule_id: number; vehicule_nom: string; chauffeur_nom: string | null; started_at: string; ended_at: string | null };
   position: DeliveryLivePosition | null;
+  /** The road left: from the truck through each stop still to deliver, in order (null when unknown). */
+  route?: { path: [number, number][]; distance_km: number; eta_minutes: number } | null;
   trail: { latitude: number; longitude: number; vitesse_kmh: number | null; recorded_at: string }[];
   items: (DeliveryBon & DeliveryModeChoice & { queue_id: number; outcome: string | null; destination: { lat: number; lng: number } | null; address: string | null; arrival: DeliveryArrival | null; tracking_token: string | null })[];
 };

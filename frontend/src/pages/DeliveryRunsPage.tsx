@@ -283,9 +283,12 @@ function ResourcesFilters({
 function NewDelivery({
   initial,
   onClose,
+  onStarted,
 }: {
   initial: DeliveryBon[];
   onClose: () => void;
+  /** The run just started: its map opens at once. */
+  onStarted?: (id: number) => void;
 }) {
   const [selected, setSelected] = useState(initial);
   const [search, setSearch] = useState("");
@@ -353,7 +356,7 @@ function NewDelivery({
             if (!ready) return;
             setError(null);
             try {
-              await start({
+              const started = await start({
                 chauffeur_id: driver ? Number(driver) : null,
                 vehicule_id: Number(vehicle),
                 bons: selected.map(({ bon_id, bon_type }) => ({
@@ -366,6 +369,7 @@ function NewDelivery({
               }).unwrap();
               void showSuccess("Livraison démarrée");
               onClose();
+              if (started?.id) onStarted?.(started.id);
             } catch (err) {
               setError(err);
             }
@@ -1268,6 +1272,8 @@ function Management({ pdg }: { pdg: boolean }) {
             setInitial(null);
             setSelected([]);
           }}
+          // The direction sees the truck and the road to the customers as soon as the run starts.
+          onStarted={(id) => setTrackRun({ id, status: "in_progress" } as DeliveryRun)}
         />
       )}
       {finishRun && (

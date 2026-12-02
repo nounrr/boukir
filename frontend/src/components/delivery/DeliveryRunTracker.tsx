@@ -54,6 +54,11 @@ export default function DeliveryRunTracker({ runId, inProgress, onClose }: { run
     }
   }
   const trail = (data?.trail || []).map((t) => [t.latitude, t.longitude] as [number, number]);
+  // The road left: the server's (through the stops still to deliver, in order), else straight dashed lines.
+  const truck = data?.position?.live ? ([data.position.latitude, data.position.longitude] as [number, number]) : null;
+  const stops = inProgress && data ? data.items.filter((i) => !i.outcome && i.delivery_mode !== 'shipping' && i.destination) : [];
+  const road: [number, number][] =
+    truck && data?.route?.path?.length ? [truck, ...data.route.path] : truck && stops.length ? [truck, ...stops.map((i) => [i.destination!.lat, i.destination!.lng] as [number, number])] : [];
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -79,7 +84,16 @@ export default function DeliveryRunTracker({ runId, inProgress, onClose }: { run
         {data && (
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="space-y-2">
-              <GpsMap points={points} trail={trail} frameKey={`run-${runId}`} height={460} />
+              <GpsMap points={points} trail={trail} road={road} roadDashed={!data.route} frameKey={`run-${runId}`} height={460} />
+              {road.length > 1 && (
+                <p className="text-sm font-medium text-blue-800">
+                  Itinéraire restant{data.route ? ` : ${data.route.distance_km.toLocaleString('fr-FR')} km · ~${data.route.eta_minutes} min` : ' (lignes droites, itinéraire routier indisponible)'} · {stops.length} arrêt{stops.length > 1 ? 's' : ''}
+                </p>
+              )}
+              <p className="flex flex-wrap gap-3 text-xs text-slate-500">
+                <span><span className="mr-1 inline-block h-1 w-5 rounded bg-[#D4A017] align-middle" />déjà parcouru</span>
+                <span><span className="mr-1 inline-block h-1 w-5 rounded bg-blue-600 align-middle" />reste à faire</span>
+              </p>
               <p className="text-xs text-slate-500">
                 {trail.length
                   ? `Trajet : ${trail.length} points GPS · ${pathKm(data.trail).toFixed(1)} km depuis le départ.`
@@ -112,6 +126,7 @@ export default function DeliveryRunTracker({ runId, inProgress, onClose }: { run
                         <span className={'text-xs font-semibold ' + (i.outcome === 'delivered' ? 'text-teal-700' : 'text-rose-700')}>{i.outcome === 'delivered' ? 'Livré' : 'Non livré'}</span>
                       ) : i.arrival ? (
                         <span className="text-xs font-semibold text-blue-700">
+                          {i.arrival.order ? `Arrêt ${i.arrival.order} · ` : ''}
                           {i.arrival.nearby ? 'Sur place' : `${i.arrival.distance_km} km · ~${i.arrival.eta_minutes} min`}
                         </span>
                       ) : !i.destination && i.delivery_mode !== 'shipping' ? (

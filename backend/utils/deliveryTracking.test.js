@@ -1,4 +1,5 @@
 import test from 'node:test';
+process.env.ROUTING_DISABLED = '1'; // no routing service call from tests
 import assert from 'node:assert/strict';
 import express from 'express';
 import {

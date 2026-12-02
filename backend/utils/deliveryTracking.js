@@ -9,7 +9,8 @@
  */
 import crypto from 'node:crypto';
 import { getJwtSecret } from '../middleware/auth.js';
-import { arrivalEstimate, firstName } from './orderTracking.js';
+import { arrivalEstimate, etaRange, firstName } from './orderTracking.js';
+import { roadRoute } from './roadRoute.js';
 
 /** A position older than this is shown as "last known", not live. */
 export const LIVE_MINUTES = 15;
@@ -234,7 +235,7 @@ const positionOf = (p) =>
  * bon has no result yet: { state: 'on_the_way', ... } or { state: 'ended' }. Never another bon, customer or the
  * truck's past path.
  */
-export async function publicTracking(db, token, { catalog, secret } = {}) {
+export async function publicTracking(db, token, { catalog, secret, route = roadRoute } = {}) {
   const itemId = itemIdFromToken(token, secret);
   if (!itemId) throw err('Lien de suivi invalide.', 404);
   await ensureTrackingSchema(db);
@@ -260,6 +261,9 @@ export async function publicTracking(db, token, { catalog, secret } = {}) {
     [item.vehicule_id],
   ).catch(() => [[null]]);
   const position = positionOf(p);
+  // The road left from the truck to this customer, shown as soon as the run starts.
+  const road = position?.live && destination ? await route({ lat: position.latitude, lng: position.longitude }, [destination]).catch(() => null) : null;
+  const estimate = position?.live ? arrivalEstimate(position, destination) : null;
   return {
     state: 'on_the_way',
     numero: item.numero,
@@ -270,7 +274,8 @@ export async function publicTracking(db, token, { catalog, secret } = {}) {
     chauffeur: firstName(item.chauffeur_nom),
     position,
     destination,
-    arrival: position?.live ? arrivalEstimate(position, destination) : null,
+    route: road ? { path: road.path, distance_km: road.distance_km, eta_minutes: road.eta_minutes } : null,
+    arrival: road && estimate ? { ...estimate, distance_km: road.distance_km, eta_minutes: road.eta_minutes, eta_range: etaRange(road.eta_minutes) } : estimate,
   };
 }
 
@@ -278,7 +283,7 @@ export async function publicTracking(db, token, { catalog, secret } = {}) {
  * The run as the direction follows it: the truck's path from departure to return (or now), its current position,
  * each bon's delivery point with the remaining distance / time, and each bon's customer tracking link.
  */
-export async function runTracking(db, catalog, runId, { secret } = {}) {
+export async function runTracking(db, catalog, runId, { secret, route = roadRoute } = {}) {
   await ensureTrackingSchema(db);
   const [[run]] = await db.query('SELECT * FROM delivery_runs WHERE id = ?', [runId]);
   if (!run) throw err('Livraison introuvable.', 404);
@@ -304,9 +309,27 @@ export async function runTracking(db, catalog, runId, { secret } = {}) {
   }
   const locations = await bonLocations(db, catalog, items.map((i) => ({ bon_type: i.bon_type, bon_id: i.bon_id })));
   const open = run.status === 'in_progress';
+  // The road left: from the truck, through each customer still to deliver by our truck, in the run's order.
+  const left = open && position?.live
+    ? items
+        .filter((i) => !i.outcome && i.delivery_mode !== 'shipping')
+        .map((i) => ({ queue_id: i.queue_id, loc: locations[`${i.bon_type}:${i.bon_id}`] }))
+        .filter((x) => x.loc?.lat != null)
+    : [];
+  const road = left.length ? await route({ lat: position.latitude, lng: position.longitude }, left.map((x) => ({ lat: x.loc.lat, lng: x.loc.lng }))).catch(() => null) : null;
+  // Distance and time to each stop along that road (the legs add up).
+  const onRoad = {};
+  if (road?.legs?.length === left.length) {
+    let km = 0, min = 0;
+    left.forEach((x, k) => {
+      km += road.legs[k].distance_km; min += road.legs[k].eta_minutes;
+      onRoad[x.queue_id] = { order: k + 1, distance_km: Math.round(km * 10) / 10, eta_minutes: min };
+    });
+  }
   return {
     run: { id: run.id, status: run.status, vehicule_id: run.vehicule_id, vehicule_nom: run.vehicule_nom, chauffeur_nom: run.chauffeur_nom, started_at: run.started_at, ended_at: run.ended_at },
     position,
+    route: road ? { path: road.path, distance_km: road.distance_km, eta_minutes: road.eta_minutes } : null,
     trail: trail.map((t) => ({ latitude: Number(t.latitude), longitude: Number(t.longitude), vitesse_kmh: t.vitesse_kmh == null ? null : Number(t.vitesse_kmh), recorded_at: t.recorded_at })),
     items: items.map((i) => {
       const loc = locations[`${i.bon_type}:${i.bon_id}`] ?? { lat: null, lng: null, address: null };
@@ -322,7 +345,13 @@ export async function runTracking(db, catalog, runId, { secret } = {}) {
         carrier: i.carrier ?? null,
         destination,
         address: loc.address,
-        arrival: open && !i.outcome && i.delivery_mode !== 'shipping' && position ? arrivalEstimate(position, destination) : null,
+        arrival: open && !i.outcome && i.delivery_mode !== 'shipping' && position
+          ? (() => {
+              const est = arrivalEstimate(position, destination);
+              const r = onRoad[i.queue_id];
+              return r && est ? { ...est, distance_km: r.distance_km, eta_minutes: r.eta_minutes, eta_range: etaRange(r.eta_minutes), order: r.order } : est;
+            })()
+          : null,
         // Only bons delivered by our own truck get a live tracking link.
         tracking_token: open && !i.outcome && i.delivery_mode !== 'shipping' ? trackingToken(i.id, secret) : null,
       };
