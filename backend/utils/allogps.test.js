@@ -84,8 +84,17 @@ test('order tracking: the vehicle, the delivery point and the road left are show
   const noRoad = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, pos), 1, { lat: 35.76, lng: -5.83 }, { route: async () => null });
   assert.equal(noRoad.route, null);
   assert.ok(noRoad.arrival.distance_km > 5);
-  // An old position is shown as the last known one, without a route.
-  const stale = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, { ...pos, fresh: 0 }), 1, { lat: 35.76, lng: -5.83 }, { route });
+  // The database clock says "old" but the position is 4 minutes old by ours (time zones differ): live, with its road.
+  const tz = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, { ...pos, fresh: 0, recorded_at: new Date(Date.now() - 4 * 60000) }), 1, { lat: 35.76, lng: -5.83 }, { route });
+  assert.equal(tz.position.live, true);
+  assert.equal(tz.route.distance_km, 9.4);
+  // 30 minutes old: the last known position, still with the road and a time from there.
+  const old = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, { ...pos, fresh: 0, recorded_at: new Date(Date.now() - 30 * 60000) }), 1, { lat: 35.76, lng: -5.83 }, { route });
+  assert.equal(old.position.live, false);
+  assert.equal(old.route.distance_km, 9.4);
+  assert.equal(old.arrival.eta_minutes, 17);
+  // 3 hours old: shown, but no road (the truck may be anywhere).
+  const stale = await orderTracking(fake({ status: 'in_progress', run_id: 7 }, run, { ...pos, fresh: 0, recorded_at: new Date(Date.now() - 180 * 60000) }), 1, { lat: 35.76, lng: -5.83 }, { route });
   assert.equal(stale.position.live, false);
   assert.equal(stale.route, null);
   assert.equal(stale.arrival, null);

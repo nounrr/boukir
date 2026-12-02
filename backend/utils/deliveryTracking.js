@@ -9,7 +9,7 @@
  */
 import crypto from 'node:crypto';
 import { getJwtSecret } from '../middleware/auth.js';
-import { arrivalEstimate, etaRange, firstName } from './orderTracking.js';
+import { arrivalEstimate, etaRange, firstName, isLivePosition, routableAge } from './orderTracking.js';
 import { roadRoute } from './roadRoute.js';
 
 /** A position older than this is shown as "last known", not live. */
@@ -226,7 +226,7 @@ const positionOf = (p) =>
         vitesse_kmh: p.vitesse_kmh == null ? null : Number(p.vitesse_kmh),
         cap: p.cap == null ? null : Number(p.cap),
         recorded_at: p.recorded_at,
-        live: Number(p.fresh) === 1,
+        live: isLivePosition(p),
       }
     : null;
 
@@ -271,8 +271,10 @@ export async function liveBonTracking(db, catalog, item, { route = roadRoute } =
   ).catch(() => [[null]]);
   const position = positionOf(p);
   // The road left from the truck to this customer, shown as soon as the run starts.
-  const road = position?.live && destination ? await route({ lat: position.latitude, lng: position.longitude }, [destination]).catch(() => null) : null;
-  const estimate = position?.live ? arrivalEstimate(position, destination) : null;
+  // From the truck, or its last position under 2 hours old: the customer always sees the road and a time.
+  const from = position && (position.live || routableAge(position)) ? position : null;
+  const road = from && destination ? await route({ lat: position.latitude, lng: position.longitude }, [destination]).catch(() => null) : null;
+  const estimate = from ? arrivalEstimate(from, destination) : null;
   return {
     state: 'on_the_way',
     started_at: item.started_at,
@@ -318,7 +320,7 @@ export async function runTracking(db, catalog, runId, { secret, route = roadRout
   const locations = await bonLocations(db, catalog, items.map((i) => ({ bon_type: i.bon_type, bon_id: i.bon_id })));
   const open = run.status === 'in_progress';
   // The road left: from the truck, through each customer still to deliver by our truck, in the run's order.
-  const left = open && position?.live
+  const left = open && position && (position.live || routableAge(position))
     ? items
         .filter((i) => !i.outcome && i.delivery_mode !== 'shipping')
         .map((i) => ({ queue_id: i.queue_id, loc: locations[`${i.bon_type}:${i.bon_id}`] }))
