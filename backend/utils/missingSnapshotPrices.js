@@ -16,7 +16,7 @@ export async function fillMissingSnapshotPrices(db, bonId) {
     await db.query(`UPDATE product_snapshot SET
       cout_revient = ?, cout_revient_pourcentage = ?, prix_gros = ?, prix_gros_pourcentage = ?
       WHERE id = ? AND bon_commande_id = ?`, [
-      prices.cout_revient, Number(row.cout_revient) > 0 ? row.cout_revient_pourcentage : prices.cout_revient_pourcentage,
+      prices.cout_revient, Number(row.cout_revient) === prices.cout_revient ? row.cout_revient_pourcentage : prices.cout_revient_pourcentage,
       prices.prix_gros, Number(row.prix_gros) > 0 ? row.prix_gros_pourcentage : prices.prix_gros_pourcentage,
       row.id, bonId,
     ]);

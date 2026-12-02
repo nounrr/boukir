@@ -1,5 +1,6 @@
 import { normalizeSalePublicationChoices, assertPublicationTargets, applySalePublicationChoices } from '../utils/salePricePublication.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
+import { normalizePurchaseCost } from '../../shared/productCost.js';
 import { resolveVariantPrices } from '../../shared/variantPrices.js';
 import { stockSnapshotEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
@@ -3863,13 +3864,13 @@ router.put('/:id', upload.fields([
     // Pricing
     const pa = isService ? 0 : ((prix_achat !== undefined && prix_achat !== null && prix_achat !== '') ? Number(prix_achat) : Number(existing.prix_achat ?? 0));
     const crp = isService ? 0 : (canEditCoutRevient && cout_revient_pourcentage !== undefined && cout_revient_pourcentage !== null && cout_revient_pourcentage !== ''
-      ? Number(cout_revient_pourcentage)
-      : Number(existing.cout_revient_pourcentage ?? 0));
+      ? Math.max(0,Number(cout_revient_pourcentage))
+      : Math.max(0,Number(existing.cout_revient_pourcentage ?? 0)));
     const pgp = (prix_gros_pourcentage !== undefined && prix_gros_pourcentage !== null && prix_gros_pourcentage !== '') ? Number(prix_gros_pourcentage) : Number(existing.prix_gros_pourcentage ?? 0);
     const pvp = (prix_vente_pourcentage !== undefined && prix_vente_pourcentage !== null && prix_vente_pourcentage !== '') ? Number(prix_vente_pourcentage) : Number(existing.prix_vente_pourcentage ?? 0);
     const cr = isService ? 0 : (canEditCoutRevient || !(Number(existing.cout_revient) > 0))
       ? pa * (1 + crp / 100)
-      : Number(existing.cout_revient ?? 0);
+      : normalizePurchaseCost(pa,existing.cout_revient,crp).cost;
     const pg = pa * (1 + pgp / 100);
     const pvExplicit = (prix_vente !== undefined && prix_vente !== null && prix_vente !== '') ? Number(prix_vente) : null;
     const pv = (pvExplicit !== null && Number.isFinite(pvExplicit)) ? pvExplicit : pa * (1 + pvp / 100);

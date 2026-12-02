@@ -1,4 +1,5 @@
 import { calculateSalePrice3 } from './salePrice3.js';
+import { normalizePurchaseCost } from './productCost.js';
 
 const amount = value => {
   if (value == null || value === '' || typeof value === 'boolean') return null;
@@ -22,10 +23,11 @@ export function resolveVariantPrices(variant = {}, parent = {}, { existing = nul
   const costRate = positive(costInput.cout_revient_pourcentage)
     ?? positive(existing?.cout_revient_pourcentage)
     ?? amount(parent.cout_revient_pourcentage) ?? 2;
-  const preserveCost = !canEditCost && positive(existing?.cout_revient) != null;
-  const cost = isService ? 0 : preserveCost
+  const preserveCost = !canEditCost && positive(existing?.cout_revient) != null && Number(existing.cout_revient)>=purchase;
+  const inputCost = isService ? 0 : preserveCost
     ? amount(existing.cout_revient) ?? 0
     : positive(costInput.cout_revient) ?? round(purchase * (1 + costRate / 100));
+  const cost = isService ? 0 : normalizePurchaseCost(purchase,inputCost,costRate).cost;
   const wholesaleRate = positive(variant.prix_gros_pourcentage) ?? positive(parent.prix_gros_pourcentage) ?? 15;
   const wholesale = positive(variant.prix_gros) ?? (isService ? 0 : cappedWholesalePrice(
     purchase, variant.prix_vente, variant.prix_vente_2, wholesaleRate,

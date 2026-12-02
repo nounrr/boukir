@@ -21,3 +21,11 @@ test('known lot cost and its percentage survive a missing-wholesale repair',asyn
   }};
   await fillMissingSnapshotPrices(db,7);
 });
+
+test('repairing a stale cost also repairs its negative descriptive percentage',async()=>{
+ const db={query:async(sql,params)=>{
+  if(sql.startsWith('SELECT'))return [[{id:3,prix_achat:50,cout_revient:40,cout_revient_pourcentage:-20,prix_gros:0,prix_vente:80,prix_vente_2:0,parent_cost_percentage:2}]];
+  assert.equal(params[0],51);assert.equal(params[1],2);return [{affectedRows:1}];
+ }};
+ await fillMissingSnapshotPrices(db,7);
+});

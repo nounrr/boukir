@@ -1,6 +1,7 @@
 import ProductDetailedStats from './stats/ProductDetailedStats';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
-import { productCostBelowPurchase, productWholesalePercentageSchema } from '../utils/productCostRule';
+import { productCostBelowPurchase, productWholesalePercentageSchema, productCostPercentage, snapshotCostWasEdited } from '../utils/productCostRule';
+import { normalizePurchaseCost } from '../../../shared/productCost.js';
 import { resolveVariantPrices } from '../../../shared/variantPrices.js';
 import { bulkSnapshotPrices, serializeSnapshotPriceValue } from '../utils/bulkSnapshotPrices';
 import { isInternalPriceField } from '../utils/internalPrices';
@@ -687,6 +688,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const normalizedVariants = Array.isArray((baseEdit as any)?.variants)
     ? ((baseEdit as any).variants as any[]).map((variant: any) => {
         const prixAchat = toNonNegativeNum(variant?.prix_achat);
+        const coherentCost=normalizePurchaseCost(prixAchat,variant?.cout_revient,variant?.cout_revient_pourcentage).cost;
         return {
           ...variant,
           variant_name: variant?.variant_name ?? '',
@@ -697,8 +699,8 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           variant_type: variant?.variant_type || 'Autre',
           reference: variant?.reference ?? '',
           prix_achat: prixAchat,
-          cout_revient: toNonNegativeNum(variant?.cout_revient),
-          cout_revient_pourcentage: derivePct(variant?.cout_revient, prixAchat, toNonNegativeNum(variant?.cout_revient_pourcentage)),
+          cout_revient: coherentCost,
+          cout_revient_pourcentage: productCostPercentage(prixAchat,coherentCost,toNonNegativeNum(variant?.cout_revient_pourcentage)),
           prix_gros: toNonNegativeNum(variant?.prix_gros),
           prix_gros_pourcentage: derivePct(variant?.prix_gros, prixAchat, toNonNegativeNum(variant?.prix_gros_pourcentage)),
           prix_vente: toNonNegativeNum(variant?.prix_vente),
@@ -741,7 +743,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           quantite: toNonNegativeNum((baseEdit as any).quantite ?? 0),
           kg: (baseEdit as any).kg == null || (baseEdit as any).kg === '' ? undefined : toNonNegativeNum((baseEdit as any).kg),
           prix_achat: toNonNegativeNum((baseEdit as any).prix_achat ?? 0),
-          cout_revient_pourcentage: derivePct((baseEdit as any).cout_revient, (baseEdit as any).prix_achat, toNonNegativeNum((baseEdit as any).cout_revient_pourcentage ?? 2)),
+          cout_revient_pourcentage: productCostPercentage(toNonNegativeNum((baseEdit as any).prix_achat),toNonNegativeNum((baseEdit as any).cout_revient),toNonNegativeNum((baseEdit as any).cout_revient_pourcentage ?? 2)),
           prix_gros_pourcentage: derivePct((baseEdit as any).prix_gros, (baseEdit as any).prix_achat, toNonNegativeNum((baseEdit as any).prix_gros_pourcentage ?? 10)),
           prix_vente_pourcentage: derivePct((baseEdit as any).prix_vente, (baseEdit as any).prix_achat, toNonNegativeNum((baseEdit as any).prix_vente_pourcentage ?? 25)),
           prix_vente_2: toNonNegativeNum((baseEdit as any).prix_vente_2 ?? 0),
@@ -1256,9 +1258,10 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
       toNum(formik.values.prix_vente_pourcentage)
     );
     if (!canEditCoutRevient && editingProduct) {
-      prices.cout_revient = toNonNegativeNum(
+      const storedCost = toNonNegativeNum(
         (fullProduct as any)?.cout_revient ?? (editingProduct as any)?.cout_revient
       );
+      if(storedCost>=toNonNegativeNum(formik.values.prix_achat))prices.cout_revient=storedCost;
     }
     setDynamicPrices(prices);
   }, [
@@ -1315,7 +1318,9 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     if (Array.isArray(formik.values.variants)) {
       formik.values.variants.forEach((variant: any, index: number) => {
         const variantPrixAchat = toNonNegativeNum(variant?.prix_achat ?? 0);
-        const variantCoutRevient = toNonNegativeNum(variant?.cout_revient ?? 0);
+        const variantCoutRevient = !canEditCoutRevient && variant.id
+          ? normalizePurchaseCost(variantPrixAchat,variant?.cout_revient,variant?.cout_revient_pourcentage).cost
+          : toNonNegativeNum(variant?.cout_revient ?? 0);
         if (variantPrixAchat > variantCoutRevient) {
           const variantLabel = String(variant?.variant_name || '').trim() || `#${index + 1}`;
           messages.push(`Variante ${variantLabel}: prix achat supérieur au coût de revient.`);
@@ -1336,6 +1341,8 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
       const snapshotId = String(snapshot?.id ?? snapshot?.snapshot_id ?? '');
       if (!snapshotId || seenSnapshotIds.has(snapshotId)) return;
       seenSnapshotIds.add(snapshotId);
+      // A name/sale-price edit must not be blocked by unchanged historical costs.
+      if(!snapshotCostWasEdited(snapshotEdits[Number(snapshotId)]))return;
 
       const snapshotPrixAchat = toNonNegativeNum(getSnapshotEditValue(snapshot, 'prix_achat'));
       const snapshotCoutRevient = toNonNegativeNum(getSnapshotEditValue(snapshot, 'cout_revient'));
@@ -1347,7 +1354,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     return !showInternalPrices && messages.length > 0
       ? ['Les données tarifaires nécessitent une vérification par un responsable.']
       : messages;
-  }, [formik.values.prix_achat, formik.values.variants, priceRaw.cout_revient, dynamicPrices.cout_revient, productSnapshotRows, snapshotEdits, showInternalPrices]);
+  }, [formik.values.prix_achat, formik.values.variants, priceRaw.cout_revient, dynamicPrices.cout_revient, productSnapshotRows, snapshotEdits, showInternalPrices, canEditCoutRevient]);
 
   const hasCostRuleViolation = costRuleViolations.length > 0;
 
