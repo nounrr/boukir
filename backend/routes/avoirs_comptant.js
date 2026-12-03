@@ -6,7 +6,7 @@ import express from 'express';
 import pool from '../db/pool.js';
 import { forbidRoles } from '../middleware/auth.js';
 import { verifyToken } from '../middleware/auth.js';
-import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 
 // Avoirs Comptant: similar to avoirs_client but stores a free-text client name (client_nom) instead of client_id.
@@ -203,6 +203,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       items = await allocateDuplicateReturnItems(connection,items,req.body?.duplicate_source_type);
     }
 
+    items = await attachLatestStockLots(connection, items);
     const [resAvoir] = await connection.execute(`
       INSERT INTO avoirs_comptant (
         date_creation, client_nom, phone,
@@ -359,6 +360,7 @@ router.put('/:id', async (req, res) => {
         lieu_chargement = ?, adresse_livraison = ?, montant_total = ?, statut = ?, isNotCalculated = ?
       WHERE id = ?
     `, [date_creation, client_nom, phone, lieu_chargement ?? null, adresse_livraison ?? null, montant_total, statut ?? null, isNotCalculated, id]);
+    items = await attachLatestStockLots(connection, items);
 
     await connection.execute('DELETE FROM avoir_comptant_items WHERE avoir_comptant_id = ?', [id]);
 
@@ -384,7 +386,7 @@ router.put('/:id', async (req, res) => {
       for (const oldItem of oldItemsStock) {
         if (oldItem.product_snapshot_id) {
           await connection.execute(
-            'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
             [Number(oldItem.quantite) || 0, oldItem.product_snapshot_id]
           );
         }
@@ -486,7 +488,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       for (const sit of itemsStock) {
         if (sit.product_snapshot_id) {
           if (enteringCancelled) {
-            await connection.execute('UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
+            await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           } else {
             await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           }
@@ -556,7 +558,7 @@ router.delete('/:id', async (req, res) => {
       // Deduct snapshot quantities (reverse avoir)
       for (const sit of itemsStock) {
         if (sit.product_snapshot_id) {
-          await connection.execute('UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
+          await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
         }
       }
     }

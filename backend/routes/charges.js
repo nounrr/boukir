@@ -516,7 +516,7 @@ router.post('/', async (req, res) => {
           await connection.execute(
             operationType === 'avoir'
               ? 'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?'
-              : 'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+              : 'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );
         }
@@ -651,7 +651,7 @@ router.put('/:id', async (req, res) => {
         if (item.product_snapshot_id) {
           await connection.execute(
             oldOperationType === 'avoir'
-              ? 'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?'
+              ? 'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?'
               : 'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?',
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );
@@ -666,7 +666,7 @@ router.put('/:id', async (req, res) => {
           await connection.execute(
             operationType === 'avoir'
               ? 'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?'
-              : 'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+              : 'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );
         }
@@ -760,11 +760,11 @@ router.patch('/:id/statut', async (req, res) => {
           await connection.execute(
             operationType === 'avoir'
               ? (enteringCancelled
-                ? 'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?'
+                ? 'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?'
                 : 'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?')
               : (enteringCancelled
                 ? 'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?'
-                : 'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?'),
+                : 'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?'),
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );
         }
@@ -815,7 +815,7 @@ router.delete('/:id', async (req, res) => {
         if (item.product_snapshot_id) {
           await connection.execute(
             operationType === 'avoir'
-              ? 'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?'
+              ? 'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?'
               : 'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?',
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );

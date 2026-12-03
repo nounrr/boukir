@@ -18,7 +18,7 @@ import {
   comptantRemisePaymentGroupId,
   syncComptantRemisePayment,
 } from '../utils/comptantRemisePayment.js';
-import { applyStockDeltas, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, bonMovesStock, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps } from '../utils/stock.js';
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import { normalizeComptantModePaiement } from '../utils/paymentModes.js';
@@ -922,6 +922,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     if (req.body?.allocate_stock_snapshots === true && st !== 'Annulé') {
       items = await allocateDuplicateSaleItems(connection, items, req.body?.duplicate_source_type);
     }
+    items = await attachLatestStockLots(connection, items);
 
     const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, type: 'Comptant' });
     if (minimumPriceError) {
@@ -1285,6 +1286,7 @@ router.put('/:id', async (req, res) => {
       });
     }
 
+    items = await attachLatestStockLots(connection, items);
     const remiseExterneUpd = Number(resolved.remise_is_client) === 0
       && Number.isFinite(Number(resolved.remise_id))
       && Number(resolved.remise_id) > 0;
@@ -1467,7 +1469,7 @@ router.put('/:id', async (req, res) => {
     // Stock: Comptant => effet = -quantite au stock
     // On annule l'effet des anciens items (si pas Annulé), puis on applique les nouveaux (si pas Annulé)
     const deltas = buildStockDeltaMaps([], 1);
-    if (oldStatut !== 'Annulé') {
+    if (bonMovesStock(oldStatut)) {
       // revert old: add back
       mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldItemsStock, +1));
       // Restore old snapshot quantities
@@ -1480,14 +1482,14 @@ router.put('/:id', async (req, res) => {
         }
       }
     }
-    if (st !== 'Annulé') {
+    if (bonMovesStock(st)) {
       // apply new: subtract
       mergeStockDeltaMaps(deltas, buildStockDeltaMaps(items, -1));
       // Deduct new snapshot quantities
       for (const item of items) {
         if (item.product_snapshot_id) {
           await connection.execute(
-            'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );
         }
@@ -1530,7 +1532,7 @@ router.delete('/:id', async (req, res) => {
     }
 
     const oldStatut = exists[0].statut;
-    if (oldStatut !== 'Annulé') {
+    if (bonMovesStock(oldStatut)) {
       const [itemsStock] = await connection.execute(
         'SELECT product_id, variant_id, quantite, product_snapshot_id FROM comptant_items WHERE bon_comptant_id = ?',
         [id]
@@ -1654,20 +1656,23 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         [enteringCancelled ? 'Annulé' : 'Validé', req.user?.id ?? null, comptantRemisePaymentGroupId(id)]
       );
     }
-    if (enteringCancelled || leavingCancelled) {
+    // Stock moves only while the bon is neither cancelled nor turned into an avoir.
+    const stockGivenBack = bonMovesStock(oldStatut) && !bonMovesStock(statut);
+    const stockTakenAgain = !bonMovesStock(oldStatut) && bonMovesStock(statut);
+    if (stockGivenBack || stockTakenAgain) {
       const [itemsStock] = await connection.execute(
         'SELECT product_id, variant_id, quantite, product_snapshot_id FROM comptant_items WHERE bon_comptant_id = ?',
         [id]
       );
-      const deltas = buildStockDeltaMaps(itemsStock, enteringCancelled ? +1 : -1);
+      const deltas = buildStockDeltaMaps(itemsStock, stockGivenBack ? +1 : -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Restore/deduct snapshot quantities on cancel/uncancel
       for (const sit of itemsStock) {
         if (sit.product_snapshot_id) {
-          if (enteringCancelled) {
+          if (stockGivenBack) {
             await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           } else {
-            await connection.execute('UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
+            await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           }
         }
       }
@@ -1709,12 +1714,17 @@ router.post('/:id/mark-avoir', async (req, res) => {
       return res.status(400).json({ message: 'created_by requis' });
     }
 
-    const [rows] = await connection.execute('SELECT * FROM bons_comptant WHERE id = ? LIMIT 1', [id]);
+    const [rows] = await connection.execute('SELECT * FROM bons_comptant WHERE id = ? LIMIT 1 FOR UPDATE', [id]);
     if (rows.length === 0) {
       await connection.rollback();
       return res.status(404).json({ message: 'Bon comptant non trouvé' });
     }
     const bc = rows[0];
+    // The stock of a cancelled bon, or of one already turned into an avoir, was already given back.
+    if (!bonMovesStock(bc.statut)) {
+      await connection.rollback();
+      return res.status(409).json({ message: bc.statut === 'Avoir' ? 'Ce bon a déjà été transformé en avoir.' : 'Un bon annulé ne peut pas devenir un avoir : son stock a déjà été remis.' });
+    }
 
   const today = new Date().toISOString().split('T')[0];
 

@@ -369,7 +369,7 @@ async function removeEcommerceStockRestore(connection, items, avoirEcommerceId =
       );
       if (snapshots.length > 0) {
         await connection.query(
-          'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+          'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
           [quantity, snapshots[0].id]
         );
       }

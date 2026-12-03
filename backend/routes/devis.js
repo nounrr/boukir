@@ -3,7 +3,7 @@ import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
 import { validateBonItems } from '../utils/bonItems.js';
 import { allocateDuplicateSaleItems, preserveDuplicateOpeningStock } from '../utils/duplicateSaleStock.js';
-import { applyStockDeltas, buildStockDeltaMaps, decrementSnapshotQuantities } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, decrementSnapshotQuantities } from '../utils/stock.js';
 import { buildCommandeStockDeltaMaps } from '../utils/commandeStock.js';
 import { ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
 import express from 'express';
@@ -476,7 +476,7 @@ router.post('/:id/transform', async (req, res) => {
   const numero = `SOR${String(sortieId).padStart(2, '0')}`;
 
       // Copier les items
-      const items = await allocateDuplicateSaleItems(connection, sourceItems);
+      const items = await attachLatestStockLots(connection, await allocateDuplicateSaleItems(connection, sourceItems));
       for (const it of items) {
         await connection.execute(`
           INSERT INTO sortie_items (
@@ -580,7 +580,7 @@ router.post('/:id/transform', async (req, res) => {
   const numero = `COM${String(bctId).padStart(2, '0')}`;
 
       // Copier les items
-      const items = await allocateDuplicateSaleItems(connection, sourceItems);
+      const items = await attachLatestStockLots(connection, await allocateDuplicateSaleItems(connection, sourceItems));
       for (const it of items) {
         await connection.execute(`
           INSERT INTO comptant_items (

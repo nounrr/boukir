@@ -9,7 +9,7 @@ import { forbidRoles } from '../middleware/auth.js';
 import { verifyToken } from '../middleware/auth.js';
 import { resolveRemiseTarget } from '../utils/remiseTarget.js';
 import { syncBonItemRemises } from '../utils/syncBonItemRemises.js';
-import { applyStockDeltas, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, bonMovesStock, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps } from '../utils/stock.js';
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import {
@@ -355,6 +355,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     if (req.body?.allocate_stock_snapshots === true && st !== 'Annulé') {
       items = await allocateDuplicateSaleItems(connection, items, req.body?.duplicate_source_type);
     }
+    items = await attachLatestStockLots(connection, items);
 
     const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, type: 'Sortie' });
     if (minimumPriceError) {
@@ -666,6 +667,7 @@ router.put('/:id', async (req, res) => {
       }
     }
 
+    items = await attachLatestStockLots(connection, items);
     const remiseExterneUpd = Number(resolved.remise_is_client) === 0
       && Number.isFinite(Number(resolved.remise_id))
       && Number(resolved.remise_id) > 0;
@@ -733,7 +735,7 @@ router.put('/:id', async (req, res) => {
     // Stock: Sortie => effet = -quantite au stock
     // On annule l'effet des anciens items (si pas Annulé), puis on applique les nouveaux (si pas Annulé)
     const deltas = buildStockDeltaMaps([], 1);
-    if (oldStatut !== 'Annulé') {
+    if (bonMovesStock(oldStatut)) {
       mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldItemsStock, +1));
       // Restore old snapshot quantities
       for (const oldItem of oldItemsStock) {
@@ -745,13 +747,13 @@ router.put('/:id', async (req, res) => {
         }
       }
     }
-    if (st !== 'Annulé') {
+    if (bonMovesStock(st)) {
       mergeStockDeltaMaps(deltas, buildStockDeltaMaps(items, -1));
       // Deduct new snapshot quantities
       for (const item of items) {
         if (item.product_snapshot_id) {
           await connection.execute(
-            'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );
         }
@@ -851,9 +853,9 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Bon de sortie non trouvé' });
     }
 
-    // Stock: Sortie => effet = -quantite quand pas Annulé
-    const enteringCancelled = oldStatut !== 'Annulé' && statut === 'Annulé';
-    const leavingCancelled = oldStatut === 'Annulé' && statut !== 'Annulé';
+    // Stock: Sortie => effet = -quantite tant que le bon n'est ni Annulé ni devenu Avoir
+    const enteringCancelled = bonMovesStock(oldStatut) && !bonMovesStock(statut);
+    const leavingCancelled = !bonMovesStock(oldStatut) && bonMovesStock(statut);
     if (enteringCancelled || leavingCancelled) {
       const [itemsStock] = await connection.execute(
         'SELECT product_id, variant_id, quantite, product_snapshot_id FROM sortie_items WHERE bon_sortie_id = ?',
@@ -867,7 +869,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
           if (enteringCancelled) {
             await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           } else {
-            await connection.execute('UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
+            await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           }
         }
       }
@@ -916,7 +918,7 @@ router.delete('/:id', async (req, res) => {
     }
 
     const oldStatut = exists[0].statut;
-    if (oldStatut !== 'Annulé') {
+    if (bonMovesStock(oldStatut)) {
       const [itemsStock] = await connection.execute(
         'SELECT product_id, variant_id, quantite, product_snapshot_id FROM sortie_items WHERE bon_sortie_id = ?',
         [id]
@@ -967,7 +969,7 @@ router.post('/:id/mark-avoir', async (req, res) => {
 
     // Charger le bon de sortie
     const [rows] = await connection.execute(
-      'SELECT * FROM bons_sortie WHERE id = ? LIMIT 1',
+      'SELECT * FROM bons_sortie WHERE id = ? LIMIT 1 FOR UPDATE',
       [id]
     );
     if (rows.length === 0) {
@@ -975,6 +977,11 @@ router.post('/:id/mark-avoir', async (req, res) => {
       return res.status(404).json({ message: 'Bon de sortie non trouvé' });
     }
     const bs = rows[0];
+    // The stock of a cancelled bon, or of one already turned into an avoir, was already given back.
+    if (!bonMovesStock(bs.statut)) {
+      await connection.rollback();
+      return res.status(409).json({ message: bs.statut === 'Avoir' ? 'Ce bon a déjà été transformé en avoir.' : 'Un bon annulé ne peut pas devenir un avoir : son stock a déjà été remis.' });
+    }
     const vendreAuFournisseur = bs.vendre_au_fournisseur === true || bs.vendre_au_fournisseur === 1 || String(bs.vendre_au_fournisseur) === '1' ? 1 : 0;
     const avoirClientId = vendreAuFournisseur ? null : (bs.client_id ?? null);
     const avoirFournisseurId = vendreAuFournisseur ? (bs.fournisseur_id ?? null) : null;

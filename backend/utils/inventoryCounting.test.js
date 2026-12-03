@@ -172,3 +172,13 @@ test('a count typed in a box or a pack is converted to the base unit and keeps w
  assert.equal(pieces.quantity,5);assert.equal(pieces.unit_name,null);
  assert.equal(countBaseQuantity('2.5',12),'30.000');assert.equal(countBaseQuantity('0.333',3),'0.999');
 });
+
+test('count units are the product base unit and its own units, each offered once', async () => {
+ const queries=[];
+ const db={async query(sql,params){queries.push({sql,params});
+  if(sql.includes('FROM products'))return [[{id:5476,base_unit:'u'}]];
+  return [[{id:15,unit_name:'pakiya 200PCS',conversion_factor:'200.0000'},{id:16,unit_name:' Pakiya 200pcs',conversion_factor:'200.0000'},{id:17,unit_name:'U',conversion_factor:'1.0000'}]];
+ }};
+ assert.deepEqual(await loadCountUnits(db,5476),{base_unit:'u',units:[{id:null,name:'u',factor:1},{id:15,name:'pakiya 200PCS',factor:200}]});
+ assert.ok(queries.every(({params})=>params[0]===5476),'only the chosen product is read');
+});
