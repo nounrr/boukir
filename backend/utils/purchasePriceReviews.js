@@ -45,19 +45,44 @@ export async function loadReviewCatalog(db, productId, variantId, lock = false) 
   return { reference, catalog: Object.fromEntries(CATALOG_FIELDS.map(key => [key, reference[key] == null ? null : Number(reference[key])])) };
 }
 
+// Purchases are ordered by the bon's own date, never by lot id: a lot id changes when a bon is
+// edited, re-validated or imported later, which made older bons look "more recent" (and the other
+// way round) and turned valid proposals into stale ones.
+export const BON_DATE_SQL = 'COALESCE(bc.date_creation, bc.created_at)';
+const BON_ORDER_DESC = `${BON_DATE_SQL} DESC, bc.id DESC, ps.id DESC`;
+const sameBuyPrice = (a, b) => Math.abs(Number(a) - Number(b)) < 0.0000005;
+
+async function bonChronology(db, bonId) {
+  const [[bon]] = await db.query('SELECT id, COALESCE(date_creation, created_at) AS bon_date FROM bons_commande WHERE id=?', [bonId]);
+  return bon || { id: bonId, bon_date: null };
+}
+
 // The new bon is excluded even after its snapshots have been inserted/updated.
-// Only real validated purchases are eligible as the preceding reference.
+// Only real validated purchases made before this bon are eligible as the preceding reference.
 export async function loadPreviousReviewReference(db, productId, variantId, bonId, fallback) {
-  // Historical imports must not compare an older bon against a later purchase.
-  const [[anchor]] = await db.query(`SELECT MIN(id) id FROM product_snapshot
-    WHERE bon_commande_id=? AND product_id=? AND variant_id <=> ?`,[bonId,productId,variantId||null]);
-  const boundary = anchor?.id != null ? 'ps.id < ?' : 'bc.id < ?';
+  const bon = await bonChronology(db, bonId);
+  const before = bon.bon_date == null ? 'bc.id < ?' : `(${BON_DATE_SQL} < ? OR (${BON_DATE_SQL} = ? AND bc.id < ?))`;
+  const params = bon.bon_date == null ? [bonId] : [bon.bon_date, bon.bon_date, bonId];
   const [rows] = await db.query(`SELECT ps.* FROM product_snapshot ps
     JOIN bons_commande bc ON bc.id = ps.bon_commande_id
     WHERE ps.product_id = ? AND ps.variant_id <=> ? AND ps.bon_commande_id <> ?
-      AND ps.en_validation = 1 AND bc.statut = 'Validé' AND ${boundary}
-    ORDER BY ps.id DESC LIMIT 1`, [productId, variantId || null, bonId,anchor?.id ?? bonId]);
+      AND ps.en_validation = 1 AND bc.statut = 'Validé' AND ${before}
+    ORDER BY ${BON_ORDER_DESC} LIMIT 1`, [productId, variantId || null, bonId, ...params]);
   return rows[0] || fallback;
+}
+
+// Validated purchases of the same product/variant made after this bon at a different price.
+// Only these make the proposal outdated: a later purchase at the same price changes nothing.
+export async function loadNewerDifferentPurchase(db, productId, variantId, bonId, purchasePrice, lock = false) {
+  const bon = await bonChronology(db, bonId);
+  const after = bon.bon_date == null ? 'bc.id > ?' : `(${BON_DATE_SQL} > ? OR (${BON_DATE_SQL} = ? AND bc.id > ?))`;
+  const params = bon.bon_date == null ? [bonId] : [bon.bon_date, bon.bon_date, bonId];
+  const [rows] = await db.query(`SELECT ps.id, ps.prix_achat, ps.bon_commande_id FROM product_snapshot ps
+    JOIN bons_commande bc ON bc.id = ps.bon_commande_id
+    WHERE ps.product_id = ? AND ps.variant_id <=> ? AND ps.bon_commande_id <> ?
+      AND ps.en_validation = 1 AND bc.statut = 'Validé' AND ${after}
+    ORDER BY ${BON_ORDER_DESC}${lock ? ' FOR UPDATE' : ''}`, [productId, variantId || null, bonId, ...params]);
+  return rows.find(row => !sameBuyPrice(row.prix_achat, purchasePrice)) || null;
 }
 
 export async function loadReviewBonItems(db, bonId) {
@@ -170,10 +195,11 @@ export async function decidePurchasePriceReviews(db, items, actorId, apply) {
     if (!apply) continue;
     const current=await loadReviewCatalog(db,row.product_id,row.variant_id,true);
     if (!current || !sameCatalogPrices(current.catalog,parseReviewJson(row.catalog_prices))) fail('La fiche produit a changé depuis cette proposition. Ignorez-la puis vérifiez les prix actuels.',409,'CATALOG_PRICE_CONFLICT',row.id);
-    const [snapshots]=await db.query(`SELECT ps.id,ps.prix_achat,ps.bon_commande_id FROM product_snapshot ps JOIN bons_commande bc ON bc.id=ps.bon_commande_id
-      WHERE ps.product_id=? AND ps.variant_id <=> ? AND ps.en_validation=1 AND bc.statut='Validé' ORDER BY ps.id DESC FOR UPDATE`,[row.product_id,row.variant_id]);
-    const source=snapshots.filter(s=>Number(s.bon_commande_id)===Number(row.bon_commande_id));
-    if (!source.length || source.some(s=>Math.abs(Number(s.prix_achat)-Number(row.purchase_price))>0.0000005) || Number(snapshots[0].bon_commande_id)!==Number(row.bon_commande_id)) fail('Un achat plus récent existe ou le prix du bon a changé. Vérifiez la proposition la plus récente.',409,'PURCHASE_REVIEW_CONFLICT',row.id);
+    const [source]=await db.query(`SELECT ps.id,ps.prix_achat FROM product_snapshot ps
+      WHERE ps.bon_commande_id=? AND ps.product_id=? AND ps.variant_id <=> ? AND ps.en_validation=1 FOR UPDATE`,[row.bon_commande_id,row.product_id,row.variant_id]);
+    if (!source.length || source.some(s=>!sameBuyPrice(s.prix_achat,row.purchase_price))) fail('Le prix d’achat de ce bon a changé depuis la proposition. Actualisez la liste.',409,'PURCHASE_REVIEW_CONFLICT',row.id);
+    const newer=await loadNewerDifferentPurchase(db,row.product_id,row.variant_id,row.bon_commande_id,row.purchase_price,true);
+    if (newer) fail(`Un achat plus récent (CMD${String(newer.bon_commande_id).padStart(2,'0')}, ${Number(newer.prix_achat)} DH) remplace ce prix. Ignorez cette proposition ou traitez la plus récente.`,409,'PURCHASE_REVIEW_CONFLICT',row.id);
     const prices=validateReviewPrices(requested.prices,row.purchase_price);
     const values=[row.purchase_price,prices.sale_price,prices.sale_price_2,prices.cost_price,prices.wholesale_price,prices.sale_percentage,prices.cost_percentage,prices.wholesale_percentage];
     const set='prix_achat=?,prix_vente=?,prix_vente_2=?,cout_revient=?,prix_gros=?,prix_vente_pourcentage=?,cout_revient_pourcentage=?,prix_gros_pourcentage=?';

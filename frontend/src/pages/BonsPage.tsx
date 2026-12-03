@@ -2751,7 +2751,7 @@ const BonsPage = () => {
             // Prix d'achat / coût de revient depuis l'item ou le produit
             const purchaseUnit = resolveCostWithVariantUnit(it);
             return toCommandeDuplicateItem(it, purchaseUnit);
-          }).filter((it: any) => it.product_id && it.quantite > 0);
+          }).filter((it: any) => it.product_id && Number(it.quantite) !== 0);
 
           const newTotal = mapped.reduce((sum: number, it: any) => sum + (Number(it.total) || 0), 0);
           newBonData.items = mapped;

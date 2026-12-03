@@ -4,7 +4,7 @@ import { verifyToken } from '../middleware/auth.js';
 import { canManageBon } from '../utils/permissions.js';
 import { canViewInternalPrices } from '../utils/internalPricePermissions.js';
 import { canAccessSalePriceCorrections, canValidateSalePriceCorrections } from '../utils/salePriceCorrectionPermissions.js';
-import { decidePurchasePriceReviews, reviewResponse, validateReviewSelection } from '../utils/purchasePriceReviews.js';
+import { decidePurchasePriceReviews, loadNewerDifferentPurchase, reviewResponse, validateReviewSelection } from '../utils/purchasePriceReviews.js';
 
 export function purchaseReviewAccess(user) {
   const allowed = canViewInternalPrices(user) && (canManageBon('Commande',user?.role) || canAccessSalePriceCorrections(user));
@@ -31,7 +31,13 @@ router.get('/',async(req,res,next)=>{
     const [rows]=await pool.query(`SELECT r.*,p.designation,pv.variant_name variant_label,COALESCE(pv.reference,CAST(p.id AS CHAR)) reference,
       p.image_url,p.base_unit,bc.date_creation,c.nom_complet fournisseur_nom,e.nom_complet decided_by_name
       ${joins} WHERE ${where} ORDER BY r.id DESC LIMIT ? OFFSET ?`,[...params,limit,(page-1)*limit]);
-    res.json({data:rows.map(reviewResponse),total:Number(count.total),page,limit});
+    const data=rows.map(reviewResponse);
+    // Pending only: tell the page, from the bons' dates, whether a later purchase really replaces this price.
+    if (req.query.status!=='history') for (const row of data) {
+      const newer=await loadNewerDifferentPurchase(pool,row.product_id,row.variant_id,row.bon_commande_id,row.purchase_price);
+      row.newer_purchase=newer ? {bon_commande_id:Number(newer.bon_commande_id),numero:'CMD'+String(newer.bon_commande_id).padStart(2,'0'),purchase_price:Number(newer.prix_achat)} : null;
+    }
+    res.json({data,total:Number(count.total),page,limit});
   } catch(error) {next(error);}
 });
 for (const action of ['apply','dismiss']) {

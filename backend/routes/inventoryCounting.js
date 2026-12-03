@@ -141,6 +141,10 @@ export function createInventoryCountRouters(db = pool) {
     if (!/^p:\d+(?::v:\d+)?$/.test(key) || key.length > 64) throw countError('Produit invalide.');
     where += ' AND entity_key = ?'; params.push(key);
    }
+   const q = String(req.query.q || '').trim();
+   if (q.length > 120) throw countError('Recherche trop longue.');
+   // Free text over product, variant, reference and the person who counted.
+   if (q) { where += " AND CONCAT_WS(' ', product_label, variant_label, reference, participant_name) LIKE ? ESCAPE '='"; params.push('%' + q.replace(/[=%_]/g, char => '=' + char) + '%'); }
    const [[count]] = await db.query(`SELECT COUNT(*) AS total FROM inventory_count_entries WHERE ${where}`, params);
    const [rows] = await db.query(`SELECT id, entity_key, product_id, variant_id, product_label AS designation,
     variant_label AS variant_name, reference, participant_name AS name, quantity, created_at
