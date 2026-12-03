@@ -2,6 +2,7 @@
  * AlloGPS: the GPS boxes fitted in the company's vehicles.
  *
  *   ALLOGPS_BASE_URL    https://s5.allogps.com:5556
+ *   ALLOGPS_TLS_SERVERNAME optional certificate/SNI name when the provider uses a different hostname
  *   ALLOGPS_ACCOUNT_ID  the account id given by AlloGPS (used by /list/{id})
  *   ALLOGPS_EMAIL / ALLOGPS_PASSWORD   the API login
  *
@@ -10,6 +11,7 @@
  * spellings (lat/latitude, lng/lon/longitude, speed/vitesse…) and ignore what they do not recognise.
  */
 import axios from 'axios';
+import { Agent } from 'node:https';
 
 export function allogpsConfigured(env = process.env) {
   return !!(env.ALLOGPS_BASE_URL && env.ALLOGPS_ACCOUNT_ID && env.ALLOGPS_EMAIL && env.ALLOGPS_PASSWORD);
@@ -177,9 +179,12 @@ export function createAllogpsClient(env = process.env, http = axios) {
   let token = null;
   let expiresAt = 0;
   const base = String(env.ALLOGPS_BASE_URL || '').replace(/\/+$/, '');
+  // Scope the provider's certificate name to this client; CA and hostname verification stay enabled.
+  const servername = String(env.ALLOGPS_TLS_SERVERNAME || '').trim();
+  const transport = servername ? { httpsAgent: new Agent({ servername, rejectUnauthorized: true }) } : {};
 
   async function login() {
-    const res = await http.post(`${base}/auth/login`, { email: env.ALLOGPS_EMAIL, password: env.ALLOGPS_PASSWORD }, { timeout: 15000 });
+    const res = await http.post(`${base}/auth/login`, { email: env.ALLOGPS_EMAIL, password: env.ALLOGPS_PASSWORD }, { ...transport, timeout: 15000 });
     token = tokenFrom(res.data);
     if (!token) throw new Error('AlloGPS : connexion sans jeton dans la réponse');
     // A minute of margin before the token's own expiry; 50 minutes when the token does not say.
@@ -190,11 +195,11 @@ export function createAllogpsClient(env = process.env, http = axios) {
   async function get(path) {
     if (!token || Date.now() >= expiresAt) await login();
     try {
-      return (await http.get(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 })).data;
+      return (await http.get(`${base}${path}`, { ...transport, headers: { Authorization: `Bearer ${token}` }, timeout: 15000 })).data;
     } catch (error) {
       if (error?.response?.status !== 401 && error?.response?.status !== 403) throw error;
       await login();
-      return (await http.get(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 })).data;
+      return (await http.get(`${base}${path}`, { ...transport, headers: { Authorization: `Bearer ${token}` }, timeout: 15000 })).data;
     }
   }
 

@@ -177,3 +177,39 @@ test('AlloGPS: a server process that does not read AlloGPS shows the reading sav
   assert.equal(state.live.A1.position.latitude, 35.7);
   assert.ok(state.lastSyncAt instanceof Date);
 });
+
+test('AlloGPS: provider TLS name is scoped to login, requests and auth retry with verification enabled', async () => {
+  const configs = [];
+  let count = 0;
+  const http = {
+    post: async (_url, _body, config) => { configs.push(config); return { data: { token: 'token' } }; },
+    get: async (_url, config) => {
+      configs.push(config);
+      if (++count === 1) throw Object.assign(new Error('expired'), { response: { status: 401 } });
+      return { data: [] };
+    },
+  };
+  const before = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  const client = createAllogpsClient({ ALLOGPS_BASE_URL: 'https://gps.test:5556', ALLOGPS_ACCOUNT_ID: 'account', ALLOGPS_TLS_SERVERNAME: 'certificate.gps.test' }, http);
+  await client.listRaw();
+  assert.equal(configs.length, 4);
+  const agent = configs[0].httpsAgent;
+  for (const config of configs) {
+    assert.equal(config.httpsAgent, agent);
+    assert.equal(config.httpsAgent.options.servername, 'certificate.gps.test');
+    assert.equal(config.httpsAgent.options.rejectUnauthorized, true);
+  }
+  assert.equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, before);
+  agent.destroy();
+});
+
+test('AlloGPS: default transport retains normal HTTPS hostname verification', async () => {
+  const configs = [];
+  const http = {
+    post: async (_url, _body, config) => { configs.push(config); return { data: { token: 'token' } }; },
+    get: async (_url, config) => { configs.push(config); return { data: [] }; },
+  };
+  await createAllogpsClient({ ALLOGPS_BASE_URL: 'https://gps.test', ALLOGPS_ACCOUNT_ID: 'account' }, http).listRaw();
+  assert.equal(configs.length, 2);
+  for (const config of configs) assert.equal(config.httpsAgent, undefined);
+});
