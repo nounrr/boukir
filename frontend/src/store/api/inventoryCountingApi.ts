@@ -3,7 +3,7 @@ export interface CountSession { id: number; title: string; is_closed: boolean; c
 export interface CountParticipant { name: string; quantity: number; entry_count: number; }
 export interface CountSummaryItem { entity_key: string; product_id: number; variant_id: number | null; designation: string; variant_name: string | null; reference: string; quantity: number; entry_count: number; participants: CountParticipant[]; image_url?: string | null; base_unit?: string; prix_achat?: number | null; prix_achat_source?: 'snapshot' | 'commande' | 'product' | null; prix_achat_source_id?: number | null; }
 export interface CountFinalReport { session: CountSession; items: CountSummaryItem[]; generated_at: string; }
-export interface CountEntry { id: number; entity_key: string; product_id: number; variant_id: number | null; designation: string; variant_name: string | null; reference: string; name: string; quantity: number; created_at: string; }
+export interface CountEntry { id: number; entity_key: string; product_id: number; variant_id: number | null; designation: string; variant_name: string | null; reference: string; name: string; quantity: number; created_at: string; unit_name?: string | null; unit_quantity?: number | null; }
 export interface CountPagination { page: number; limit: number; total: number; }
 export const inventoryCountingApi = api.injectEndpoints({ endpoints: builder => ({
  getInventoryCountFinal: builder.query<CountFinalReport, number>({ query: id => ({ url: `/inventory-count/sessions/${id}/final`, timeout: 15000 }), providesTags: [{ type: 'Product', id: 'COUNT_SESSIONS' }] }),

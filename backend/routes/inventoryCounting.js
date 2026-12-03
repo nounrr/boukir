@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { canViewInternalPrices } from '../utils/internalPricePermissions.js';
 import { enrichCountItems } from '../utils/inventoryCountValuation.js';
 import { ensureInventoryCountSchema, findPublicCountSession, publicCountSession, appendCountEntry,
- parseCountCin, changePublicCountEntry, buildCountSearch, createCountSession, mapCountSession, positiveCountId, countError, hashCountToken, countLink, groupCountSummary } from '../utils/inventoryCounting.js';
+ parseCountCin, changePublicCountEntry, buildCountSearch, loadCountUnits, createCountSession, mapCountSession, positiveCountId, countError, hashCountToken, countLink, groupCountSummary } from '../utils/inventoryCounting.js';
 
 function pagination(query, limit = 50) {
  const page = Number(query.page || 1);
@@ -33,6 +33,9 @@ export function createInventoryCountRouters(db = pool) {
    res.json({ items: items.map(item => ({ ...item, product_id: Number(item.product_id), variant_id: item.variant_id == null ? null : Number(item.variant_id) })), pagination: { page, limit, total: Number(count.total) } });
   } catch (error) { next(error); }
  });
+ publicRouter.get('/:token/products/:productId/units', async (req, res, next) => {
+  try { res.json(await loadCountUnits(db, req.params.productId)); } catch (error) { next(error); }
+ });
  publicRouter.post('/:token/entries', async (req, res, next) => {
   try { const result = await appendCountEntry(db, req.countSession, req.body); res.status(result.replayed ? 200 : 201).json(result); }
   catch (error) { next(error); }
@@ -41,9 +44,9 @@ export function createInventoryCountRouters(db = pool) {
   try {
    const { key } = parseCountCin(req.body?.cin);
    const [rows] = await db.query(`SELECT id, entity_key, product_id, variant_id, product_label AS designation,
-    variant_label AS variant_name, reference, participant_name AS name, quantity, created_at
+    variant_label AS variant_name, reference, participant_name AS name, quantity, unit_name, unit_quantity, created_at
     FROM inventory_count_entries WHERE session_id = ? AND participant_key = ? ORDER BY id DESC`, [req.countSession.id, key]);
-   res.json({ entries: rows.map(row => ({ ...row, id: Number(row.id), product_id: Number(row.product_id), variant_id: row.variant_id == null ? null : Number(row.variant_id), quantity: Number(row.quantity) })) });
+   res.json({ entries: rows.map(row => ({ ...row, id: Number(row.id), product_id: Number(row.product_id), variant_id: row.variant_id == null ? null : Number(row.variant_id), quantity: Number(row.quantity), unit_quantity: row.unit_quantity == null ? null : Number(row.unit_quantity) })) });
   } catch (error) { next(error); }
  });
  for (const method of ['patch', 'delete']) publicRouter[method]('/:token/entries/:id', async (req, res, next) => {
@@ -144,12 +147,12 @@ export function createInventoryCountRouters(db = pool) {
    const q = String(req.query.q || '').trim();
    if (q.length > 120) throw countError('Recherche trop longue.');
    // Free text over product, variant, reference and the person who counted.
-   if (q) { where += " AND CONCAT_WS(' ', product_label, variant_label, reference, participant_name) LIKE ? ESCAPE '='"; params.push('%' + q.replace(/[=%_]/g, char => '=' + char) + '%'); }
+   if (q) { where += " AND CONCAT_WS(' ', product_label, variant_label, reference, participant_name, unit_name) LIKE ? ESCAPE '='"; params.push('%' + q.replace(/[=%_]/g, char => '=' + char) + '%'); }
    const [[count]] = await db.query(`SELECT COUNT(*) AS total FROM inventory_count_entries WHERE ${where}`, params);
    const [rows] = await db.query(`SELECT id, entity_key, product_id, variant_id, product_label AS designation,
-    variant_label AS variant_name, reference, participant_name AS name, quantity, created_at
+    variant_label AS variant_name, reference, participant_name AS name, quantity, unit_name, unit_quantity, created_at
     FROM inventory_count_entries WHERE ${where} ORDER BY id DESC LIMIT ? OFFSET ?`, [...params, limit, offset]);
-   res.set('Cache-Control', 'no-store').json({ entries: rows.map(row => ({ ...row, id: Number(row.id), product_id: Number(row.product_id), variant_id: row.variant_id == null ? null : Number(row.variant_id), quantity: Number(row.quantity) })), pagination: { page, limit, total: Number(count.total) } });
+   res.set('Cache-Control', 'no-store').json({ entries: rows.map(row => ({ ...row, id: Number(row.id), product_id: Number(row.product_id), variant_id: row.variant_id == null ? null : Number(row.variant_id), quantity: Number(row.quantity), unit_quantity: row.unit_quantity == null ? null : Number(row.unit_quantity) })), pagination: { page, limit, total: Number(count.total) } });
   } catch (error) { next(error); }
  });
  adminRouter.use((error, _req, res, next) => { if (error.status) return res.status(error.status).json({ message: error.message }); next(error); });
