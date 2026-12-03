@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateReviewPrices,validateReviewSelection,sameCatalogPrices} from './purchasePriceReviews.js';
+import {validateReviewPrices,validateReviewSelection,sameCatalogPrices,decidePurchasePriceReviews,reviewPurchaseIsCurrent} from './purchasePriceReviews.js';
 import {purchaseReviewAccess} from '../routes/purchasePriceReviews.js';
 import {backfillPurchaseReviewMonth,purchaseReviewMonthBounds} from './purchasePriceReviewBackfill.js';
 import {loadPreviousReviewReference} from './purchasePriceReviews.js';
@@ -9,6 +9,16 @@ test('monthly import is bounded by document dates, including year rollover',()=>
  assert.deepEqual(purchaseReviewMonthBounds('2026-11'),{start:'2026-11-01',end:'2026-12-01'});
  assert.deepEqual(purchaseReviewMonthBounds('2026-12'),{start:'2026-12-01',end:'2027-01-01'});
  for(const month of ['2026-00','2026-13','2026-1','2026-11-01','anything']) assert.throws(()=>purchaseReviewMonthBounds(month));
+});
+
+test('review 341 remains applicable after a repeat purchase at the same PA, but never after a different PA or a changed source',()=>{
+ const review={bon_commande_id:5870,purchase_price:260};
+ const lots=[{bon_commande_id:5878,prix_achat:260},{bon_commande_id:5870,prix_achat:260}];
+ assert.equal(reviewPurchaseIsCurrent(review,lots),true);
+ for(const price of [255,265])assert.equal(reviewPurchaseIsCurrent(review,[{...lots[0],prix_achat:price},lots[1]]),false);
+ assert.equal(reviewPurchaseIsCurrent(review,[lots[0],{...lots[1],prix_achat:261}]),false);
+ assert.equal(reviewPurchaseIsCurrent(review,[lots[0]]),false);
+ assert.equal(reviewPurchaseIsCurrent(review,[]),false);
 });
 
 test('manual prices preserve zeros and reject blanks, nonfinite, negative or overflowing values',()=>{
@@ -27,6 +37,42 @@ test('purchase reviews do not bypass internal-price or employee validation restr
  assert.deepEqual(purchaseReviewAccess({role:'Manager',acces_prix_internes:1}),{allowed:true,can_validate:false});
  assert.deepEqual(purchaseReviewAccess({role:'ManagerPlus',cin:'K601598',acces_prix_internes:1,acces_correction_prix_vente:1}),{allowed:true,can_validate:false});
  assert.deepEqual(purchaseReviewAccess({role:'ManagerPlus',acces_prix_internes:0,acces_correction_prix_vente:1}),{allowed:false,can_validate:false});
+});
+
+test('changed catalogue can be deliberately acknowledged without bypassing revision or newer purchase checks', async()=>{
+ const original={prix_achat:60,prix_vente:0,prix_vente_2:0,cout_revient:0,prix_gros:0};
+ const current={...original,prix_vente:115};
+ const row={id:342,revision:1,status:'pending',product_id:7735,variant_id:null,variant_key:0,bon_commande_id:5815,purchase_price:90,catalog_prices:JSON.stringify(original)};
+ const writes=[];
+ let newer=false;
+ const db={async query(sql,params){
+   if(sql.startsWith('SELECT DISTINCT')) return [[{bon_commande_id:5815}]];
+   if(sql.startsWith('SELECT id FROM bons')) return [[{id:5815}]];
+   if(sql.startsWith('SELECT * FROM purchase_price_reviews')) return [[row]];
+   if(sql.startsWith('SELECT statut')) return [[{statut:'Validé'}]];
+   if(sql.startsWith('SELECT * FROM products')) return [[{id:7735,...current}]];
+   if(sql.startsWith('SELECT id, COALESCE(date_creation')) return [[{id:5815,bon_date:'2026-11-01'}]];
+   if(sql.startsWith('SELECT ps.id,ps.prix_achat FROM product_snapshot ps')) return [[{id:1,prix_achat:90}]];
+   if(sql.startsWith('SELECT ps.id, ps.prix_achat, ps.bon_commande_id')) return [newer?[{id:2,prix_achat:95,bon_commande_id:5816}]:[]];
+   if(sql.startsWith('UPDATE')) {writes.push({sql,params});return [{affectedRows:1}];}
+   throw new Error(sql);
+ }};
+ const item={id:342,revision:1,prices:{sale_price:120,sale_price_2:110,cost_price:92,wholesale_price:105}};
+ await assert.rejects(decidePurchasePriceReviews(db,[item],1,true),error=>error.code==='CATALOG_PRICE_CONFLICT' && error.review_id===342 && error.current_catalog_prices.prix_vente===115);
+ assert.equal(writes.length,0);
+ const acknowledged={...item,catalog_prices:{...current}};
+ current.prix_vente=116;
+ await assert.rejects(decidePurchasePriceReviews(db,[acknowledged],1,true),{code:'CATALOG_PRICE_CONFLICT'});
+ current.prix_vente=115;
+ newer=true;
+ await assert.rejects(decidePurchasePriceReviews(db,[acknowledged],1,true),{code:'PURCHASE_REVIEW_CONFLICT'});
+ newer=false;
+ await assert.rejects(decidePurchasePriceReviews(db,[{...acknowledged,revision:2}],1,true),{code:'PURCHASE_REVIEW_CONFLICT'});
+ assert.equal(writes.length,0);
+ assert.equal(await decidePurchasePriceReviews(db,[acknowledged],1,true),1);
+ assert.deepEqual(writes[0].params.slice(0,5),[90,120,110,92,105]);
+ assert.match(writes[1].sql,/WHERE bon_commande_id=\?/);
+ assert.deepEqual(writes[1].params.slice(-3),[5815,7735,null]);
 });
 
 test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cannot be applied twice', {skip:process.env.RUN_DB_TESTS!=='1'}, async()=>{

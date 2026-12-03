@@ -1,9 +1,11 @@
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
+import { isOnlyBonReduction } from '../../../shared/bonReduction.js';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
 import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
 import { snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
+import { selectRequiredBonVariant } from '../utils/bonRequiredVariant';
 import PurchasePriceIncreaseAlert from './PurchasePriceIncreaseAlert';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
@@ -380,8 +382,9 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
 /* ---------------------------- Validation du bon ---------------------------- */
 const bonValidationSchema = Yup.object({
-  mode_paiement: Yup.string().when('type', {
-    is: 'Comptant',
+  mode_paiement: Yup.string().when(['type', 'payer_partiellement', 'montant_paye_saisi'], {
+    is: (type: string, nonPaye: boolean, montant: unknown) => type === 'Comptant'
+      && (!nonPaye || (parseFloat(String(montant ?? '').replace(/\s+/g, '').replace(',', '.')) || 0) > 0),
     then: schema => schema.oneOf(['Espèces', 'Virement', 'TPE'], 'Mode de paiement invalide').required('Veuillez choisir un mode de paiement'),
   }),
   date_bon: Yup.string().required('Date du bon requise'),
@@ -4702,6 +4705,8 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
     }, 0) + Number(values.montant_ignorer || 0);
 
     const soldeCumule = getContactTotalCumule(client);
+    if (isEditMode && isOnlyBonReduction({previousBon:initialValues,clientId:values.client_id,amount:montantBon,
+      previousItems:(initialValues as any)?.items,items:values.items,status:values.statut ?? initialValues?.statut})) return true;
     const limite = creditLimit.amount;
     const nouveauSolde = projectBonCreditBalance(soldeCumule, montantBon, values.client_id,
       values.type, isEditMode ? initialValues : null);
@@ -4771,6 +4776,8 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
   /* ------------------------------ Appliquer produit ------------------------------ */
 const applyProductToRow = async (rowIndex: number, product: any) => {
   if (!formikRef.current) return;
+  const selection = selectRequiredBonVariant(product);
+  product = selection.product;
   const setFieldValue = formikRef.current.setFieldValue;
   const values = formikRef.current.values;
 
@@ -4816,12 +4823,15 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
   }
 
   setFieldValue(`items.${rowIndex}.product_id`, product.id);
+  setFieldValue(`items.${rowIndex}.variant_id`, selection.variant?.id ?? product.variant_id ?? '');
+  setFieldValue(`items.${rowIndex}.variant_name`, selection.variant?.variant_name ?? product.variant_name ?? '');
+  setFieldValue(`items.${rowIndex}.product_snapshot_id`, product.snapshot_id ?? null);
   if (isProjectMode) setFieldValue(`items.${rowIndex}.unit_id`, '');
   setFieldValue(
     `items.${rowIndex}._product_image_url`,
     product.variant_image_url || product.image_url || ''
   );
-  setFieldValue(`items.${rowIndex}.product_reference`, String(product.reference ?? product.id));
+  setFieldValue(`items.${rowIndex}.product_reference`, String(selection.variant?.reference || product.reference || product.id));
   setFieldValue(`items.${rowIndex}.designation`, product.designation || '');
   setFieldValue(`items.${rowIndex}.prix_achat`, values.type === 'Commande' ? preferredPrice : pa);
   setFieldValue(`items.${rowIndex}.cout_revient`, cr);
@@ -5414,6 +5424,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
               {/* Partial Payment Option for Comptant - Moved outside client block for visibility */}
               {values.type === 'Comptant' && (
                 <div className="bg-blue-50/50 p-3 rounded-lg border border-blue-100 mb-4">
+                  {(!values.payer_partiellement || (parseFloat(normalizeDecimal(String(values.montant_paye_saisi ?? ''))) || 0) > 0) && (
                   <div className="mb-3 max-w-xs">
                     <label htmlFor="comptant_mode_paiement" className="block text-sm font-medium text-gray-700 mb-1">
                       Mode de paiement
@@ -5435,6 +5446,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                       <div className="mt-1 text-xs text-gray-600">Ce paiement n’est pas inclus dans le fond de caisse.</div>
                     )}
                   </div>
+                  )}
                   <div className="mb-3 max-w-xs">
                     <label htmlFor="montant_ignorer" className="block text-sm font-medium text-gray-700 mb-1">
                       Montant ignoré fond caisse (DH)
@@ -6344,7 +6356,15 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         product = products.find((p: any) => String(p.id) === selectedValue);
                                       }
 
-                                        if (product) {
+                                      if (product) {
+                                        const catalog = (products as any[]).find((entry: any) => String(entry.id) === String(product.id)) || product;
+                                        const selection = selectRequiredBonVariant(product, selectedVariant, catalog);
+                                        product = selection.product;
+                                        selectedVariant = selection.variant;
+                                        if (selection.automatic && useSnapshotSelection) {
+                                          const variantSnapshot = findSnapshotForProductVariant(snapshotProducts as any[], product.id, selectedVariant.id);
+                                          if (variantSnapshot) product = { ...product, ...variantSnapshot };
+                                        }
                                           // Garder les produits des lignes déjà choisies lorsque la recherche
                                           // distante affiche ensuite les résultats d'une autre ligne.
                                           const selectedCatalogProduct = (products as any[]).find(
@@ -6371,9 +6391,10 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         setFieldValue(`items.${index}.product_id`, product.id);
                                         setFieldValue(
                                           `items.${index}.product_reference`,
-                                          String(selectedVariant?.reference ?? product.reference ?? product.id)
+                                          String(selectedVariant?.reference || product.reference || product.id)
                                         );
                                         setFieldValue(`items.${index}.designation`, product.designation || '');
+                                        setFieldValue(`items.${index}.variant_name`, selectedVariant?.variant_name ?? product.variant_name ?? '');
                                         
                                         // Set snapshot reference
                                         // For merged lots: resolve the best FIFO snapshot from _mergedSnapshots or snapshotProducts
@@ -8180,6 +8201,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                         // 3) Créer l'Avoir Client pour AWATEF, en ignorant le client du bon courant
                         await createBon({
                           type: 'Avoir',
+                          allocate_stock_snapshots: true,
                           date_creation: formatDateInputToMySQL(values.date_bon || getCurrentDateTimeInput()), // Datetime-local inclut déjà l'heure
                           client_id: Number(awatef.id),
                           adresse_livraison: values.adresse_livraison || '',

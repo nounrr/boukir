@@ -1,4 +1,5 @@
 import { clientChequeEcheancierTotalSql } from './clientEcheancier.js';
+import { isOnlyBonReduction } from '../../shared/bonReduction.js';
 
 const AUTHORIZATION_TYPES = {
   PLAFOND: 'PLAFOND',
@@ -133,6 +134,10 @@ export async function reserveBonExceptionAuthorizations({
   bonType,
   bonId = null,
   existingBon = null,
+  existingItems = null,
+  items = null,
+  status = null,
+  freeLines = null,
   requested = false,
 }) {
   const contact = await getClientCreditState(db, clientId);
@@ -149,9 +154,17 @@ export async function reserveBonExceptionAuthorizations({
   }
 
   const projectedTotal = baseTotal + Number(amount || 0);
+  let reductionOnly=false;
+  if (existingBon && bonId && Array.isArray(existingItems) && Array.isArray(items)) {
+    const [[storedFree]]=await db.query('SELECT items_json FROM bon_free_lines WHERE bon_type=? AND bon_id=? FOR UPDATE',[bonType,bonId]);
+    const oldFree=storedFree ? (typeof storedFree.items_json==='string' ? JSON.parse(storedFree.items_json) : storedFree.items_json) : [];
+    const nextFree=freeLines?.replace ? freeLines.items : oldFree;
+    reductionOnly=isOnlyBonReduction({previousBon:{...existingBon,id:bonId},clientId,amount:Number(amount),
+      previousItems:[...existingItems,...oldFree],items:[...items,...(nextFree || [])],status});
+  }
   const requirements = [];
   if (contact.blocked) requirements.push(AUTHORIZATION_TYPES.CLIENT_BLOQUE);
-  if (contact.limit !== null && projectedTotal > contact.limit) {
+  if (contact.limit !== null && projectedTotal > contact.limit && !reductionOnly) {
     requirements.push(AUTHORIZATION_TYPES.PLAFOND);
   }
 

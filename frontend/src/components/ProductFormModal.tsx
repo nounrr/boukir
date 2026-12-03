@@ -1,5 +1,9 @@
 import ProductDetailedStats from './stats/ProductDetailedStats';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
+import { productCostBelowPurchase, productWholesalePercentageSchema, productCostPercentage, snapshotCostWasEdited } from '../utils/productCostRule';
+import { normalizePurchaseCost } from '../../../shared/productCost.js';
+import { resolveVariantPrices } from '../../../shared/variantPrices.js';
+import { bulkSnapshotPrices, serializeSnapshotPriceValue } from '../utils/bulkSnapshotPrices';
 import { isInternalPriceField } from '../utils/internalPrices';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -122,7 +126,7 @@ const validationSchema = Yup.object({
   kg: Yup.number().transform(numberTransform()).min(0, 'Le poids ne peut pas être négatif').optional(),
   prix_achat: Yup.number().transform(numberTransform()).min(0, 'Le prix ne peut pas être négatif').optional(),
   cout_revient_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage ne peut pas être négatif').optional(),
-  prix_gros_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage ne peut pas être négatif').optional(),
+  prix_gros_pourcentage: productWholesalePercentageSchema.transform(numberTransform()).optional(),
   prix_vente_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage ne peut pas être négatif').optional(),
   remise_client: Yup.number().transform(numberTransform()).min(0, 'La remise ne peut pas être négative').optional(),
   remise_artisan: Yup.number().transform(numberTransform()).min(0, 'La remise ne peut pas être négative').optional(),
@@ -162,7 +166,7 @@ const validationSchema = Yup.object({
       cout_revient: Yup.number().transform(numberTransform()).min(0).optional(),
       cout_revient_pourcentage: Yup.number().transform(numberTransform()).min(0).optional(),
       prix_gros: Yup.number().transform(numberTransform()).min(0).optional(),
-      prix_gros_pourcentage: Yup.number().transform(numberTransform()).min(0).optional(),
+      prix_gros_pourcentage: productWholesalePercentageSchema.transform(numberTransform()).optional(),
       prix_vente_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage de vente ne peut pas être négatif').optional(),
       prix_vente: Yup.number().transform(numberTransform()).typeError('Prix vente requis').min(0).required('Prix vente requis'),
       prix_vente_2: Yup.number().transform(numberTransform()).min(0).optional(),
@@ -338,7 +342,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
       const snapshots = entries.map(([idStr, edits]) => {
         const obj: any = { id: Number(idStr) };
         for (const [k, v] of Object.entries(edits as Record<string, string>)) {
-          obj[k] = v === '' ? 0 : Math.max(0, Number(String(v).replace(',', '.')) || 0);
+          obj[k] = serializeSnapshotPriceValue(k, v);
         }
         return obj;
       });
@@ -614,7 +618,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const calculatePrices = (prixAchat: number, coutPct: number, grosPct: number, ventePct: number) => {
     const round2 = (v: number) => Number(parseFloat((v || 0).toFixed(2)));
     return {
-      cout_revient: round2(prixAchat * (1 + (coutPct || 0) / 100)),
+      cout_revient: Number((prixAchat * (1 + (coutPct || 0) / 100)).toFixed(6)),
       prix_gros: round2(prixAchat * (1 + (grosPct || 0) / 100)),
       prix_vente: round2(prixAchat * (1 + (ventePct || 0) / 100)),
     };
@@ -639,7 +643,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     kg: undefined as number | undefined,
     prix_achat: 0,
     cout_revient_pourcentage: 2,
-    prix_gros_pourcentage: 10,
+    prix_gros_pourcentage: 15,
     prix_vente_pourcentage: 25,
     prix_vente_2: 0,
     est_service: false,
@@ -684,6 +688,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const normalizedVariants = Array.isArray((baseEdit as any)?.variants)
     ? ((baseEdit as any).variants as any[]).map((variant: any) => {
         const prixAchat = toNonNegativeNum(variant?.prix_achat);
+        const coherentCost=normalizePurchaseCost(prixAchat,variant?.cout_revient,variant?.cout_revient_pourcentage).cost;
         return {
           ...variant,
           variant_name: variant?.variant_name ?? '',
@@ -694,8 +699,8 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           variant_type: variant?.variant_type || 'Autre',
           reference: variant?.reference ?? '',
           prix_achat: prixAchat,
-          cout_revient: toNonNegativeNum(variant?.cout_revient),
-          cout_revient_pourcentage: derivePct(variant?.cout_revient, prixAchat, toNonNegativeNum(variant?.cout_revient_pourcentage)),
+          cout_revient: coherentCost,
+          cout_revient_pourcentage: productCostPercentage(prixAchat,coherentCost,toNonNegativeNum(variant?.cout_revient_pourcentage)),
           prix_gros: toNonNegativeNum(variant?.prix_gros),
           prix_gros_pourcentage: derivePct(variant?.prix_gros, prixAchat, toNonNegativeNum(variant?.prix_gros_pourcentage)),
           prix_vente: toNonNegativeNum(variant?.prix_vente),
@@ -738,7 +743,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           quantite: toNonNegativeNum((baseEdit as any).quantite ?? 0),
           kg: (baseEdit as any).kg == null || (baseEdit as any).kg === '' ? undefined : toNonNegativeNum((baseEdit as any).kg),
           prix_achat: toNonNegativeNum((baseEdit as any).prix_achat ?? 0),
-          cout_revient_pourcentage: derivePct((baseEdit as any).cout_revient, (baseEdit as any).prix_achat, toNonNegativeNum((baseEdit as any).cout_revient_pourcentage ?? 2)),
+          cout_revient_pourcentage: productCostPercentage(toNonNegativeNum((baseEdit as any).prix_achat),toNonNegativeNum((baseEdit as any).cout_revient),toNonNegativeNum((baseEdit as any).cout_revient_pourcentage ?? 2)),
           prix_gros_pourcentage: derivePct((baseEdit as any).prix_gros, (baseEdit as any).prix_achat, toNonNegativeNum((baseEdit as any).prix_gros_pourcentage ?? 10)),
           prix_vente_pourcentage: derivePct((baseEdit as any).prix_vente, (baseEdit as any).prix_achat, toNonNegativeNum((baseEdit as any).prix_vente_pourcentage ?? 25)),
           prix_vente_2: toNonNegativeNum((baseEdit as any).prix_vente_2 ?? 0),
@@ -783,7 +788,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
         : (editingProduct ? toNonNegativeNum((editingProduct as any).prix_achat) : 0);
       const kgNum = values.kg !== undefined && values.kg !== null && values.kg !== '' ? toNonNegativeNum(values.kg) : null;
       const crPctNum = toNonNegativeNum(values.cout_revient_pourcentage);
-      const pgPctNum = toNonNegativeNum(values.prix_gros_pourcentage);
+      const pgPctNum = Math.max(-100, toNum(values.prix_gros_pourcentage));
       const pvPctNum = toNonNegativeNum(values.prix_vente_pourcentage);
       const promoPctNum = toNonNegativeNum(values.pourcentage_promo);
       const qteNum = (values.est_service || (values as any).non_stockable) ? 0 : toNonNegativeNum(values.quantite);
@@ -825,6 +830,9 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
         ? variantsNormalized.map((v: any) => {
             const variantType = v.variant_type || 'Autre';
             const colorName = String(v.color_name ?? '').trim().slice(0, 100);
+            const variantPrices = resolveVariantPrices(v, {
+              prix_achat: prixAchatNum, cout_revient_pourcentage: crPctNum, prix_gros_pourcentage: pgPctNum,
+            }, { isService: values.est_service, existing: v.id ? v : null, canEditCost: canEditCoutRevient });
             return {
               id: v.id,
               variant_name: v.variant_name,
@@ -834,11 +842,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
               color_name: variantType === 'Couleur' && colorName ? colorName : null,
               variant_type: variantType,
               reference: v.reference,
-              prix_achat: toNonNegativeNum(v.prix_achat),
-              cout_revient: toNonNegativeNum(v.cout_revient),
-              cout_revient_pourcentage: toNonNegativeNum(v.cout_revient_pourcentage),
-              prix_gros: toNonNegativeNum(v.prix_gros),
-              prix_gros_pourcentage: toNonNegativeNum(v.prix_gros_pourcentage),
+              ...variantPrices,
               prix_vente_pourcentage: toNonNegativeNum(v.prix_vente_pourcentage),
               prix_vente: toNonNegativeNum(v.prix_vente),
               prix_vente_2: toNonNegativeNum(v.prix_vente_2 ?? 0),
@@ -965,7 +969,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
               const snapshots = snapshotEntries.map(([idStr, edits]) => {
                 const obj: any = { id: Number(idStr) };
                 for (const [k, v] of Object.entries(edits as Record<string, string>)) {
-                  obj[k] = v === '' ? 0 : Math.max(0, Number(String(v).replace(',', '.')) || 0);
+                  obj[k] = serializeSnapshotPriceValue(k, v);
                 }
                 return obj;
               });
@@ -1285,9 +1289,10 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
       toNum(formik.values.prix_vente_pourcentage)
     );
     if (!canEditCoutRevient && editingProduct) {
-      prices.cout_revient = toNonNegativeNum(
+      const storedCost = toNonNegativeNum(
         (fullProduct as any)?.cout_revient ?? (editingProduct as any)?.cout_revient
       );
+      if(storedCost>=toNonNegativeNum(formik.values.prix_achat))prices.cout_revient=storedCost;
     }
     setDynamicPrices(prices);
   }, [
@@ -1337,18 +1342,16 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     const messages: string[] = [];
 
     const parentPrixAchat = toNonNegativeNum(formik.values.prix_achat ?? 0);
-    const parentCoutRevient = priceRaw.cout_revient !== ''
-      ? toNonNegativeNum(priceRaw.cout_revient)
-      : toNonNegativeNum(dynamicPrices.cout_revient);
-
-    if (parentPrixAchat > parentCoutRevient) {
+    if (productCostBelowPurchase(parentPrixAchat, priceRaw.cout_revient, toNonNegativeNum(dynamicPrices.cout_revient))) {
       messages.push('Produit: prix achat supérieur au coût de revient.');
     }
 
     if (Array.isArray(formik.values.variants)) {
       formik.values.variants.forEach((variant: any, index: number) => {
         const variantPrixAchat = toNonNegativeNum(variant?.prix_achat ?? 0);
-        const variantCoutRevient = toNonNegativeNum(variant?.cout_revient ?? 0);
+        const variantCoutRevient = !canEditCoutRevient && variant.id
+          ? normalizePurchaseCost(variantPrixAchat,variant?.cout_revient,variant?.cout_revient_pourcentage).cost
+          : toNonNegativeNum(variant?.cout_revient ?? 0);
         if (variantPrixAchat > variantCoutRevient) {
           const variantLabel = String(variant?.variant_name || '').trim() || `#${index + 1}`;
           messages.push(`Variante ${variantLabel}: prix achat supérieur au coût de revient.`);
@@ -1369,6 +1372,8 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
       const snapshotId = String(snapshot?.id ?? snapshot?.snapshot_id ?? '');
       if (!snapshotId || seenSnapshotIds.has(snapshotId)) return;
       seenSnapshotIds.add(snapshotId);
+      // A name/sale-price edit must not be blocked by unchanged historical costs.
+      if(!snapshotCostWasEdited(snapshotEdits[Number(snapshotId)]))return;
 
       const snapshotPrixAchat = toNonNegativeNum(getSnapshotEditValue(snapshot, 'prix_achat'));
       const snapshotCoutRevient = toNonNegativeNum(getSnapshotEditValue(snapshot, 'cout_revient'));
@@ -1380,7 +1385,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     return !showInternalPrices && messages.length > 0
       ? ['Les données tarifaires nécessitent une vérification par un responsable.']
       : messages;
-  }, [formik.values.prix_achat, formik.values.variants, priceRaw.cout_revient, dynamicPrices.cout_revient, productSnapshotRows, snapshotEdits, showInternalPrices]);
+  }, [formik.values.prix_achat, formik.values.variants, priceRaw.cout_revient, dynamicPrices.cout_revient, productSnapshotRows, snapshotEdits, showInternalPrices, canEditCoutRevient]);
 
   const hasCostRuleViolation = costRuleViolations.length > 0;
 
@@ -2514,6 +2519,15 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                         snapshotEdits[s.id]?.[key] !== undefined ? 'border-orange-400 bg-orange-50' : 'border-gray-200 bg-white'
                                       }`}
                                     />
+                                      {key !== 'quantite' && (canEditHistoryCostWholesale || !isHistoryCostWholesaleField(key)) && (
+                                        <button type="button"
+                                          onClick={() => setSnapshotEdits(previous => bulkSnapshotPrices(productSnapshotRowsRaw || [], s, key, previous, canEditHistoryCostWholesale))}
+                                          aria-label={`Appliquer ${label} de l’achat ${s.id} à tout l’historique du produit`}
+                                          title={key === 'prix_vente_3' ? 'Appliquer ce PV3 à tout cet historique via PV2' : 'Appliquer cette valeur à tous les achats de cette fiche, lots épuisés compris'}
+                                          className="mt-1.5 text-xs font-semibold text-indigo-700 hover:text-indigo-900 hover:underline">
+                                          Appliquer à tout l’historique
+                                        </button>
+                                      )}
                                   </div>
                                 ))}
                               </div>
@@ -3285,6 +3299,15 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                                     snapshotEdits[s.id]?.[key] !== undefined ? 'border-orange-400 bg-orange-50' : 'border-gray-200 bg-white'
                                                   }`}
                                                 />
+                                      {key !== 'quantite' && (canEditHistoryCostWholesale || !isHistoryCostWholesaleField(key)) && (
+                                        <button type="button"
+                                          onClick={() => setSnapshotEdits(previous => bulkSnapshotPrices(variantSnapshots || [], s, key, previous, canEditHistoryCostWholesale))}
+                                          aria-label={`Appliquer ${label} de l’achat ${s.id} à tout l’historique de cette variante`}
+                                          title={key === 'prix_vente_3' ? 'Appliquer ce PV3 à tout cet historique via PV2' : 'Appliquer cette valeur à tous les achats de cette fiche, lots épuisés compris'}
+                                          className="mt-1.5 text-xs font-semibold text-indigo-700 hover:text-indigo-900 hover:underline">
+                                          Appliquer à tout l’historique
+                                        </button>
+                                      )}
                                               </div>
                                             ))}
                                           </div>
@@ -3323,7 +3346,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                       if (variantPrixVenteLock.lock) return;
                                       if (e.target.checked) {
                                         formik.setFieldValue(`variants.${index}.prix_achat`, formik.values.prix_achat);
-                                        if (canEditCoutRevient) {
+                                        if (canEditCoutRevient || !variant.id) {
                                           formik.setFieldValue(`variants.${index}.cout_revient_pourcentage`, formik.values.cout_revient_pourcentage);
                                           formik.setFieldValue(`variants.${index}.cout_revient`, dynamicPrices.cout_revient);
                                         }
@@ -3359,7 +3382,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                   const crp = Number(variant.cout_revient_pourcentage || 0);
                                   const pgp = Number(variant.prix_gros_pourcentage || 0);
                                   const pvp = Number(variant.prix_vente_pourcentage || 0);
-                                  if (canEditCoutRevient) {
+                                  if (canEditCoutRevient || !variant.id) {
                                     formik.setFieldValue(`variants.${index}.cout_revient`, Number((pa * (1 + crp/100)).toFixed(2)));
                                   }
                                   formik.setFieldValue(`variants.${index}.prix_gros`, Number((pa * (1 + pgp/100)).toFixed(2)));
@@ -3721,14 +3744,14 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                         color_name: '',
                         variant_type: 'Couleur',
                         reference: '',
-                        prix_achat: 0,
-                        cout_revient: 0,
-                        cout_revient_pourcentage: 0,
-                        prix_gros: 0,
-                        prix_gros_pourcentage: 0,
-                        prix_vente_pourcentage: 0,
-                        prix_vente: 0,
-                        prix_vente_2: 0,
+                        ...resolveVariantPrices({}, {
+                          prix_achat: formik.values.prix_achat,
+                          cout_revient_pourcentage: formik.values.cout_revient_pourcentage,
+                          prix_gros_pourcentage: formik.values.prix_gros_pourcentage,
+                        }, { isService: formik.values.est_service }),
+                        prix_vente_pourcentage: formik.values.prix_vente_pourcentage,
+                        prix_vente: dynamicPrices.prix_vente,
+                        prix_vente_2: formik.values.prix_vente_2,
                         stock_quantity: 0
                       })}
                       className="flex items-center gap-2 text-sm text-white bg-blue-600 hover:bg-blue-700 font-semibold mt-3 px-4 py-2 rounded-lg shadow-sm transition-colors"

@@ -1,3 +1,4 @@
+import { resolveStockDisplayPrices } from '../../../shared/stockDisplayPrices.js';
 import { getStockVariantCostFields } from '../utils/stockVariantCosts';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { convertStockUnitPrices } from '../utils/stockUnitPrices';
@@ -72,6 +73,7 @@ const StockPage: React.FC = () => {
   const [searchTerm2, setSearchTerm2] = useState('');
   const [priceTerm, setPriceTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
+  const [publicationFilter, setPublicationFilter] = useState<'' | '1' | '0'>('');
   const [orderingCategory, setOrderingCategory] = useState<number | null>(null);
   const [missingImageOnly, setMissingImageOnly] = useState(false);
   const [missingCategoryOnly, setMissingCategoryOnly] = useState(false);
@@ -97,6 +99,7 @@ const StockPage: React.FC = () => {
     q2: searchTerm2 || undefined,
     price: priceTerm || undefined,
     category_id: filterCategory || undefined,
+    ecom_published: publicationFilter || undefined,
     missing_image: missingImageOnly || undefined,
     missing_category: missingCategoryOnly || undefined,
     missing_brand: missingBrandOnly || undefined,
@@ -302,106 +305,7 @@ const StockPage: React.FC = () => {
     return Number.isFinite(n) ? n : Number(p?.quantite || 0);
   };
 
-  const getOldestPositiveSnapshotRow = (rows: any[] | null | undefined) => {
-    if (!Array.isArray(rows) || rows.length === 0) return null;
-    return rows.reduce((oldest: any, row: any) => {
-      if (!oldest) return row;
-      const oldestTime = new Date(oldest?.created_at || 0).getTime();
-      const rowTime = new Date(row?.created_at || 0).getTime();
-      if (rowTime < oldestTime) return row;
-      if (rowTime === oldestTime && Number(row?.id || 0) < Number(oldest?.id || 0)) return row;
-      return oldest;
-    }, null);
-  };
-
-  // ── Snapshot display logic ──
-  // Returns the prices to show based on snapshot_display mode from backend
-  const getSnapshotDisplayPrices = (p: any): {
-    mode: string;
-    prix_achat: number | null;
-    cout_revient: number | null;
-    prix_gros: number | null;
-    prix_vente: number | null;
-    prix_vente_2: number | null;
-    rows: any[] | null;
-  } => {
-    const sd = p.snapshot_display;
-    const firstPositivePrice = (...values: any[]) => {
-      for (const value of values) {
-        const price = Number(value);
-        if (Number.isFinite(price) && price > 0) return price;
-      }
-      return 0;
-    };
-    const oldestPricedRow = (field: 'prix_vente' | 'prix_vente_2') => {
-      const rows = Array.isArray(sd?.rows) ? sd.rows : [];
-      return getOldestPositiveSnapshotRow(
-        rows.filter((row: any) => Number(row?.[field]) > 0)
-      );
-    };
-    const historicalPrixVente = firstPositivePrice(
-      oldestPricedRow('prix_vente')?.prix_vente,
-      p?.snapshot_prix_vente_old,
-      p?.prix_vente
-    );
-    const historicalPrixVente2 = firstPositivePrice(
-      oldestPricedRow('prix_vente_2')?.prix_vente_2,
-      p?.snapshot_prix_vente_2_old,
-      p?.prix_vente_2
-    );
-    const averageCoutRevientRaw = p?.cout_revient_moyen_snapshot;
-    const averageCoutRevient = averageCoutRevientRaw !== null && averageCoutRevientRaw !== undefined
-      && Number.isFinite(Number(averageCoutRevientRaw))
-      ? Number(averageCoutRevientRaw)
-      : null;
-    const latestPrixAchat = sd?.latest?.prix_achat != null
-      ? Number(sd.latest.prix_achat)
-      : Number(p.prix_achat || 0);
-    if (!sd || sd.mode === 'product') {
-      return {
-        mode: 'product',
-        prix_achat: Number(p.prix_achat || 0),
-        cout_revient: averageCoutRevient ?? Number(p.cout_revient || 0),
-        prix_gros: Number(p.prix_gros || 0),
-        prix_vente: firstPositivePrice(p.prix_vente, p.snapshot_prix_vente_old),
-        prix_vente_2: firstPositivePrice(p.prix_vente_2, p.snapshot_prix_vente_2_old),
-        rows: null,
-      };
-    }
-    if (sd.mode === 'last_snapshot' || sd.mode === 'single_positive' || sd.mode === 'uniform_positive') {
-      const d = sd.data;
-      return {
-        mode: sd.mode,
-        prix_achat: latestPrixAchat,
-        cout_revient: averageCoutRevient ?? (d?.cout_revient != null ? Number(d.cout_revient) : Number(p.cout_revient || 0)),
-        prix_gros: d?.prix_gros != null ? Number(d.prix_gros) : Number(p.prix_gros || 0),
-        prix_vente: firstPositivePrice(d?.prix_vente, historicalPrixVente),
-        prix_vente_2: firstPositivePrice(d?.prix_vente_2, historicalPrixVente2),
-        rows: null,
-      };
-    }
-    if (sd.mode === 'multi_different') {
-      const oldestRow = getOldestPositiveSnapshotRow(sd.rows);
-      return {
-        mode: 'multi_different',
-        rows: sd.rows || [],
-        prix_achat: latestPrixAchat,
-        cout_revient: averageCoutRevient ?? (oldestRow?.cout_revient != null ? Number(oldestRow.cout_revient) : Number(p.cout_revient || 0)),
-        prix_gros: oldestRow?.prix_gros != null ? Number(oldestRow.prix_gros) : Number(p.prix_gros || 0),
-        prix_vente: historicalPrixVente,
-        prix_vente_2: historicalPrixVente2,
-      };
-    }
-    return {
-      mode: 'product',
-      prix_achat: Number(p.prix_achat || 0),
-      cout_revient: averageCoutRevient ?? Number(p.cout_revient || 0),
-      prix_gros: Number(p.prix_gros || 0),
-      prix_vente: firstPositivePrice(p.prix_vente, p.snapshot_prix_vente_old),
-      prix_vente_2: firstPositivePrice(p.prix_vente_2, p.snapshot_prix_vente_2_old),
-      rows: null,
-    };
-  };
+  const getSnapshotDisplayPrices = resolveStockDisplayPrices;
 
   const unitOptionsForProduct = (prod: any) => {
     const base = prod.base_unit || 'u';
@@ -619,6 +523,7 @@ const StockPage: React.FC = () => {
       if (searchTerm2) params.set('q2', searchTerm2);
       if (priceTerm) params.set('price', priceTerm);
       if (filterCategory) params.set('category_id', String(filterCategory));
+      if (publicationFilter) params.set('ecom_published', publicationFilter);
       if (missingImageOnly) params.set('missing_image', 'true');
       if (missingCategoryOnly) params.set('missing_category', 'true');
       if (missingBrandOnly) params.set('missing_brand', 'true');
@@ -665,6 +570,7 @@ const StockPage: React.FC = () => {
       if (searchTerm2) params.set('q2', searchTerm2);
       if (priceTerm) params.set('price', priceTerm);
       if (filterCategory) params.set('category_id', String(filterCategory));
+      if (publicationFilter) params.set('ecom_published', publicationFilter);
       if (missingImageOnly) params.set('missing_image', 'true');
       if (missingCategoryOnly) params.set('missing_category', 'true');
       if (missingBrandOnly) params.set('missing_brand', 'true');
@@ -704,7 +610,7 @@ const StockPage: React.FC = () => {
   // Réinitialiser la page quand on change les filtres
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, searchTerm2, priceTerm, filterCategory, missingImageOnly, missingCategoryOnly, missingBrandOnly, unvalidatedNameOnly, activeTab, itemsPerPage, sortMode]);
+  }, [searchTerm, searchTerm2, priceTerm, filterCategory, publicationFilter, missingImageOnly, missingCategoryOnly, missingBrandOnly, unvalidatedNameOnly, activeTab, itemsPerPage, sortMode]);
 
   const handleSearch = () => {
     setCurrentPage(1);
@@ -1441,6 +1347,19 @@ const StockPage: React.FC = () => {
           minSearchLength={0}
           options={categoryFilterOptions}
         />
+        <select
+          value={publicationFilter}
+          onChange={(event) => {
+            setPublicationFilter(event.target.value as typeof publicationFilter);
+            setCurrentPage(1);
+          }}
+          aria-label="Publication e-commerce"
+          className="px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+        >
+          <option value="">E-commerce : tous</option>
+          <option value="1">Publiés en e-commerce</option>
+          <option value="0">Non publiés en e-commerce</option>
+        </select>
         <select
           value={sortMode}
           onChange={(e) => setSortMode(e.target.value as typeof sortMode)}

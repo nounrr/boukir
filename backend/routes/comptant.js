@@ -1,3 +1,4 @@
+import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { ensureComptantPaymentCompletionSchema, trackComptantPaymentCompletion } from '../utils/comptantPaymentCompletion.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
@@ -853,12 +854,13 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       montant_ignorer = 0,
       mode_paiement,
       statut = 'Brouillon',
-    items = [],
+    items: rawItems = [],
     created_by,
     livraisons,
     paiements_non_payes = []
     } = req.body || {};
 
+    let items = rawItems;
     const isNotCalculated = req.body?.isNotCalculated === true ? true : null;
     const phone = req.body?.phone ?? null;
     const normalizedDateCreation = normalizeSqlDateTime(date_creation);
@@ -878,7 +880,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       return res.status(400).json({ message: 'Champs requis manquants', missing });
     }
 
-    const modePaiement = normalizeComptantModePaiement(mode_paiement);
+    const modePaiement = normalizeComptantModePaiement(mode_paiement, { required: !nonPayeRequested });
     let cId  = client_id ?? null;
     let effectiveClientNom = String(client_nom || '').trim() || null;
     const comptantRemiseTotal = computeComptantRemiseTotal(items);
@@ -915,6 +917,10 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     if (itemValidationError) {
       await connection.rollback();
       return res.status(400).json(itemValidationError);
+    }
+
+    if (req.body?.allocate_stock_snapshots === true && st !== 'Annulé') {
+      items = await allocateDuplicateSaleItems(connection, items, req.body?.duplicate_source_type);
     }
 
     const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, type: 'Comptant' });
@@ -1233,14 +1239,15 @@ router.put('/:id', async (req, res) => {
       bonType: 'Comptant',
       bonId: Number(id),
       existingBon: oldBon,
+      existingItems: oldItemsStock, items, status: statut, freeLines: req.freeBon,
       requested: req.body?.use_exception_authorization,
     });
     const vId  = vehicule_id ?? null;
     const lieu = lieu_chargement ?? null;
     const st   = statut ?? null;
     const montantIgnorer = Number.isFinite(Number(montant_ignorer)) ? Number(montant_ignorer) : 0;
-    const modePaiement = normalizeComptantModePaiement(mode_paiement ?? oldBon.mode_paiement);
     const nonPayeRequested = parseBooleanFlag(req.body?.non_paye);
+    const modePaiement = normalizeComptantModePaiement(mode_paiement ?? oldBon.mode_paiement, { required: !nonPayeRequested });
 
     // Validation minimale (détaillée)
     const missingPut = [];

@@ -1,4 +1,5 @@
 import express from 'express';
+import { createPriceAnomaliesRouter } from './priceAnomalies.js';
 import pool from '../db/pool.js';
 import { hasClientRemindersAccess } from '../utils/clientCollaborationPermissions.js';
 import { getAbsenceDeductionsByMonth, getEmployeeDeduction } from '../utils/absences.js';
@@ -13,6 +14,7 @@ import {
 } from '../utils/statsDetailsPermissions.js';
 
 const router = express.Router();
+router.use('/price-anomalies', createPriceAnomaliesRouter(pool));
 
 // ==================== PERMISSIONS STATS DETAILLEES ====================
 // Le PDG accorde a des employes choisis l'acces a la page /reports/details.

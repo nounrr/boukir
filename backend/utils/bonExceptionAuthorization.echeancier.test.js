@@ -20,6 +20,7 @@ function database(overrides = {}) {
       contact.plafond_echeance_reference = params[0]; writes.push(params); return [{ affectedRows: 1 }];
     }
     if (sql.includes('FROM employee_bon_authorization_events')) return [[]];
+    if (sql.includes('FROM bon_free_lines')) return [[]];
     if (sql.includes('FROM employees')) return [[{ id: 2, bon_plafond_autorisations: 1 }]];
     if (sql.includes('FROM employee_client_plafond_authorizations')) return [[]];
     if (sql.startsWith('UPDATE employees')) { writes.push(params); return [{ affectedRows: 1 }]; }
@@ -74,6 +75,28 @@ test('editing a bon excludes its original amount; exceeding requires one existin
   await assert.rejects(reserve(db, 2001, { existingBon }));
   const authorized = await reserve(db, 2001, { existingBon, requested: true });
   assert.deepEqual(authorized.consumed, [{ type: 'PLAFOND', balanceAfter: 0 }]);
+});
+
+test('over-limit reductions need no quota, while additions and price or quantity increases retain authorization',async()=>{
+ const existingItems=[{product_id:1,quantite:10,prix_unitaire:100},{product_id:2,quantite:5,prix_unitaire:200}];
+ for(const bonType of ['Sortie','Comptant']){
+  const existingBon={client_id:7,statut:'Validé',montant_total:2000};
+  for(const items of [[{...existingItems[0],quantite:8},existingItems[1]],[{...existingItems[0],prix_unitaire:90},existingItems[1]],[existingItems[0]],[]]){
+   const db=database({plafond:100,plafond_echeance:null});
+   const amount=items.reduce((sum,i)=>sum+i.quantite*i.prix_unitaire,0);
+   const result=await reserve(db,amount,{bonType,bonId:5,existingBon,existingItems,items,status:'Validé'});
+   assert.deepEqual(result.requirements,[]);assert.deepEqual(result.consumed,[]);assert.equal(db.writes.length,0);
+  }
+  for(const items of [[{...existingItems[0],quantite:11}],[{...existingItems[0],quantite:1,prix_unitaire:110}],[{product_id:3,quantite:1,prix_unitaire:1}]]){
+   const db=database({plafond:100,plafond_echeance:null});
+   await assert.rejects(reserve(db,1500,{bonType,bonId:5,existingBon,existingItems,items,status:'Validé'}),error=>error.code==='BON_EXCEPTION_AUTHORIZATION_REQUIRED');
+  }
+ }
+});
+
+test('a reduction never bypasses the independent blocked-client rule',async()=>{
+ const db=database({plafond:100,plafond_echeance:null,bloque:1});
+ await assert.rejects(reserve(db,500,{bonId:5,existingBon:{client_id:7,statut:'Validé',montant_total:1000},existingItems:[{product_id:1,quantite:10,prix_unitaire:100}],items:[{product_id:1,quantite:5,prix_unitaire:100}],status:'Validé'}),error=>error.details.authorization_type==='CLIENT_BLOQUE');
 });
 
 test('PDG retains the existing override', async () => {

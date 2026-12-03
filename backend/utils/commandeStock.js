@@ -1,4 +1,4 @@
-import { buildStockDeltaMaps } from './stock.js';
+import { buildStockDeltaMaps, mergeStockDeltaMaps } from './stock.js';
 
 // Commande quantities are entered in the selected unit; stock is stored in base units.
 export async function buildCommandeStockDeltaMaps(connection, items = [], multiplier = 1) {
@@ -20,4 +20,19 @@ export async function buildCommandeStockDeltaMaps(connection, items = [], multip
     };
   });
   return buildStockDeltaMaps(baseUnitItems, multiplier);
+}
+
+// Changing a purchase quantity changes its remaining lot by the delta. The
+// already-consumed portion must never be put back by a metadata/quantity edit.
+export async function updateRemainingCommandeSnapshots(connection, snapshots, previousItems, items) {
+  const deltas=await buildCommandeStockDeltaMaps(connection,items,+1);
+  mergeStockDeltaMaps(deltas,await buildCommandeStockDeltaMaps(connection,previousItems,-1));
+  const seen=new Set();
+  for(const snapshot of snapshots){
+    const key=`${snapshot.product_id}:${snapshot.variant_id || 0}`;
+    if(seen.has(key))continue;
+    seen.add(key);
+    const delta=snapshot.variant_id ? deltas.variantDeltas.get(Number(snapshot.variant_id)) : deltas.productDeltas.get(Number(snapshot.product_id));
+    if(delta)await connection.query('UPDATE product_snapshot SET quantite=quantite+? WHERE id=?',[delta,snapshot.id]);
+  }
 }
