@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { parseCountCin,parseCountName,parseCountQuantity,parseCountEntry,hashCountToken,validCountToken,appendCountEntry,buildCountSearch,groupCountSummary,createCountSession } from './inventoryCounting.js';
+import { parseCountCin,parseCountName,parseCountQuantity,parseCountEntry,hashCountToken,validCountToken,appendCountEntry,buildCountSearch,groupCountSummary,createCountSession,countBaseQuantity,loadCountUnits,changePublicCountEntry } from './inventoryCounting.js';
 import { createInventoryCountRouters } from '../routes/inventoryCounting.js';
 
 const token='a'.repeat(43), session={id:1,title:'Comptage test',token_hash:hashCountToken(token),is_closed:0};
@@ -10,17 +10,21 @@ function fixture() {
  let entries=[],nextId=1,closed=false,currentHash=session.token_hash,rollback=0;
  const query=async(sql,params=[])=>{
   if(sql.startsWith('CREATE'))return [[]];
+  if(sql.includes('information_schema.COLUMNS'))return [['unit_id','unit_name','unit_quantity','unit_factor'].map(name=>({name}))];
+  if(sql.includes('FROM product_units WHERE id = ? AND product_id'))return [Number(params[0])===40&&Number(params[1])===7?[{id:40,unit_name:'Boîte de 12',conversion_factor:'12.0000'}]:[]];
+  if(sql.includes('FROM products WHERE id = ? AND COALESCE(is_deleted'))return [Number(params[0])===7?[{id:7,base_unit:'pièce'}]:[]];
+  if(sql.includes('FROM product_units') && sql.includes('ORDER BY conversion_factor'))return [Number(params[0])===7?[{id:40,unit_name:'Boîte de 12',conversion_factor:'12.0000'}]:[]];
   if(sql.includes('FROM inventory_count_sessions WHERE token_hash'))return [params[0]===currentHash?[{...session,is_closed:closed?1:0}]:[]];
   if(sql.includes('FROM inventory_count_sessions WHERE id = ? AND token_hash'))return [params[1]===currentHash?[{id:1,is_closed:closed?1:0}]:[]];
   if(sql.includes('FROM inventory_count_entries WHERE session_id = ? AND request_key'))return [entries.filter(row=>row.request_key===params[1])];
   if(sql.includes('FROM inventory_count_entries WHERE session_id = ? AND participant_key = ?')) return [entries.filter(row => row.session_id === params[0] && row.participant_key === params[1]).slice().reverse().map(row => ({ id: row.id, entity_key: row.entity_key, product_id: row.product_id, variant_id: row.variant_id, quantity: row.quantity, reference: row.reference, designation: row.product_label, variant_name: row.variant_label, name: row.participant_name }))];
-  if(sql.includes('SELECT id FROM inventory_count_entries')) return [entries.filter(row => row.session_id === params[0] && row.id === params[1] && row.participant_key === params[2])];
-  if(sql.startsWith('UPDATE inventory_count_entries SET quantity')) { const row = entries.find(row => row.id === params[1] && row.session_id === params[2] && row.participant_key === params[3]); if(row)row.quantity=params[0];return [{affectedRows:row?1:0}]; }
+  if(sql.includes('FROM inventory_count_entries WHERE session_id = ? AND id = ? AND participant_key')) return [entries.filter(row => row.session_id === params[0] && row.id === params[1] && row.participant_key === params[2])];
+  if(sql.startsWith('UPDATE inventory_count_entries SET quantity')) { const row = entries.find(row => row.id === params[2] && row.session_id === params[3] && row.participant_key === params[4]); if(row){row.quantity=params[0];row.unit_quantity=params[1];}return [{affectedRows:row?1:0}]; }
   if(sql.startsWith('DELETE FROM inventory_count_entries')) { const index=entries.findIndex(row=>row.id===params[0] && row.session_id===params[1] && row.participant_key===params[2]); if(index>=0)entries.splice(index,1);return [{affectedRows:index>=0?1:0}]; }
   if(sql.includes('FROM products p WHERE p.id'))return [Number(params[0])===7?[{product_id:7,variant_id:null,designation:'Produit',reference:'P7'}]:[]];
   if(sql.includes('FROM product_variants pv JOIN products'))return [Number(params[0])===7&&Number(params[1])===3?[{product_id:7,variant_id:3,designation:'Produit',variant_name:'Rouge',reference:'V3'}]:[]];
   if(sql.startsWith('INSERT INTO inventory_count_entries')){
-   const row={id:nextId++,session_id:params[0],product_id:params[1],variant_id:params[2],entity_key:params[3],participant_name:params[4],participant_key:params[5],quantity:params[6],product_label:params[7],variant_label:params[8],reference:params[9],request_key:params[10]};entries.push(row);return [{insertId:row.id}];
+   const row={id:nextId++,session_id:params[0],product_id:params[1],variant_id:params[2],entity_key:params[3],participant_name:params[4],participant_key:params[5],quantity:params[6],product_label:params[7],variant_label:params[8],reference:params[9],request_key:params[10],unit_id:params[11]??null,unit_name:params[12]??null,unit_quantity:params[13]??null,unit_factor:params[14]??null};entries.push(row);return [{insertId:row.id}];
   }
   if(sql.includes('LEFT JOIN inventory_count_entries')&&sql.includes('WHERE s.id'))return [[{...session,is_closed:closed?1:0}]];
   if(sql.includes('LEFT JOIN inventory_count_entries'))return [[{...session,entry_count:entries.length,item_count:new Set(entries.map(row=>row.entity_key)).size,participant_count:new Set(entries.map(row=>row.participant_key)).size,total_quantity:entries.reduce((sum,row)=>sum+Number(row.quantity),0)}]];
@@ -98,6 +102,7 @@ test('final report exports every counted entity regardless of search/page and re
  let priceQueries = 0;
  const db = { query: async (sql) => {
   if (sql.startsWith('CREATE')) return [[]];
+  if (sql.includes('information_schema.COLUMNS')) return [['unit_id','unit_name','unit_quantity','unit_factor'].map(name=>({name}))];
   if (sql.includes('LEFT JOIN inventory_count_entries')) return [[{ id: 5, title: 'Comptage complet', is_closed: 0 }]];
   if (sql.includes('SUM(quantity) AS quantity')) { assert.doesNotMatch(sql, /LIMIT|LIKE/); return [rows]; }
   if (sql.includes('SELECT DISTINCT entity_key')) {
@@ -151,4 +156,19 @@ test('returning by CIN restores full personal history, edits/deletes only owned 
  const stats=await (await fetch(`${base}/admin/sessions`)).json();assert.equal(stats.sessions[0].total_quantity,3.75);assert.equal(stats.sessions[0].entry_count,2);
  f.close();
  assert.equal((await send(`/entries/${other.id}`,'DELETE',{cin:'CD98765'})).status,410);
+});
+
+test('a count typed in a box or a pack is converted to the base unit and keeps what was typed',async()=>{
+ const f=fixture();
+ assert.deepEqual(await loadCountUnits(f.db,7),{base_unit:'pièce',units:[{id:null,name:'pièce',factor:1},{id:40,name:'Boîte de 12',factor:12}]});
+ const boxes=await appendCountEntry(f.db,session,body({quantity:'3',unit_id:40,request_key:'request-key-unit-01'}));
+ assert.equal(boxes.quantity,36);assert.equal(boxes.unit_name,'Boîte de 12');assert.equal(boxes.unit_quantity,3);
+ assert.equal(f.entries[0].quantity,'36.000');assert.equal(f.entries[0].unit_quantity,'3.000');assert.equal(f.entries[0].unit_factor,12);
+ const retry=await appendCountEntry(f.db,session,body({quantity:'3',unit_id:40,request_key:'request-key-unit-01'}));
+ assert.equal(retry.replayed,true);assert.equal(f.entries.length,1);
+ await assert.rejects(appendCountEntry(f.db,session,body({quantity:'3',request_key:'request-key-unit-01'})),error=>error.status===409);
+ await assert.rejects(appendCountEntry(f.db,session,body({quantity:'3',unit_id:41,request_key:'request-key-unit-02'})),error=>error.status===404);
+ const pieces=await appendCountEntry(f.db,session,body({quantity:'5',request_key:'request-key-unit-03'}));
+ assert.equal(pieces.quantity,5);assert.equal(pieces.unit_name,null);
+ assert.equal(countBaseQuantity('2.5',12),'30.000');assert.equal(countBaseQuantity('0.333',3),'0.999');
 });

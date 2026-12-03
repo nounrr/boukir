@@ -46,6 +46,8 @@ test('changed catalogue can be deliberately acknowledged without bypassing revis
  const writes=[];
  let newer=false;
  const db={async query(sql,params){
+   if(sql.startsWith('SELECT id, COALESCE(date_creation')) return [[{id:5815,bon_date:'2026-12-01'}]];
+   if(sql.includes('ps.bon_commande_id <> ?')) return [newer ? [{id:2,prix_achat:95,bon_commande_id:5816}] : []];
    if(sql.startsWith('SELECT DISTINCT')) return [[{bon_commande_id:5815}]];
    if(sql.startsWith('SELECT id FROM bons')) return [[{id:5815}]];
    if(sql.startsWith('SELECT * FROM purchase_price_reviews')) return [[row]];
@@ -183,9 +185,9 @@ test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cann
   await ok('/commandes/'+removed.id,'DELETE');assert.equal((await ok('/reviews')).total,0);
   const preceding=await loadPreviousReviewReference(connection,1,null,draft.id,{prix_achat:999});
   assert.equal(Number(preceding.prix_achat),110,'an old bon must not use a newer snapshot as its reference');
-  await connection.query("INSERT INTO bons_commande (id,date_creation,montant_total,statut,created_by) VALUES (900,'2026-11-15',5,'Validé',1),(901,'2026-10-31',8,'Validé',1),(902,'2026-12-01',9,'Validé',1)");
-  await connection.query('INSERT INTO commande_items (bon_commande_id,product_id,variant_id,quantite,prix_unitaire,total) VALUES (900,2,7,1,5,5),(901,2,7,1,8,8)');
-  await connection.query('INSERT INTO product_snapshot (product_id,variant_id,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros,quantite,bon_commande_id,en_validation) VALUES (2,7,5,4.5,4.2,3.15,3.6,1,900,1),(2,7,8,4.5,4.2,3.15,3.6,1,901,1)');
+  await connection.query("INSERT INTO bons_commande (id,date_creation,montant_total,statut,created_by) VALUES (900,'2026-11-15',5,'Validé',1),(901,'2026-10-31',4,'Validé',1),(902,'2026-12-01',9,'Validé',1)");
+  await connection.query('INSERT INTO commande_items (bon_commande_id,product_id,variant_id,quantite,prix_unitaire,total) VALUES (900,2,7,1,5,5),(901,2,7,1,4,4)');
+  await connection.query('INSERT INTO product_snapshot (product_id,variant_id,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros,quantite,bon_commande_id,en_validation) VALUES (2,7,5,4.5,4.2,3.15,3.6,1,900,1),(2,7,4,4.5,4.2,3.15,3.6,1,901,1)');
   const businessState=async()=>JSON.stringify(await Promise.all(['products','product_variants','product_snapshot'].map(async table=>(await connection.query(`SELECT * FROM ${table} ORDER BY id`))[0])));
   const beforeImport=await businessState();
   const dryRun=await backfillPurchaseReviewMonth(connection,'2026-11');
@@ -193,7 +195,8 @@ test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cann
   const imported=await backfillPurchaseReviewMonth(connection,'2026-11',{apply:true});
   assert.equal(imported.created_proposals,1);assert.equal(await businessState(),beforeImport);
   const importedRow=(await ok('/reviews')).data[0];assert.equal(Number(importedRow.bon_commande_id),900);
-  assert.equal(Number(importedRow.previous_purchase_price),3);assert.equal(Number(importedRow.purchase_price),5);
+  // Bon 901 is dated before bon 900 (even though its lot was saved later): it is the preceding purchase.
+  assert.equal(Number(importedRow.previous_purchase_price),4);assert.equal(Number(importedRow.purchase_price),5);
   const [[outOfMonth]]=await connection.query('SELECT COUNT(*) total FROM purchase_price_review_bons WHERE bon_commande_id IN (901,902)');
   assert.equal(Number(outOfMonth.total),0);
   const repeated=await backfillPurchaseReviewMonth(connection,'2026-11',{apply:true});

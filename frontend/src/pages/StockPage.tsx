@@ -816,6 +816,20 @@ const StockPage: React.FC = () => {
         );
       })()}
 
+      {(() => {
+        const negatives = (paginatedProducts as any[]).filter((p: any) => !p.est_service && !p.non_stockable && getSnapshotAwareQuantite(p) < 0);
+        if (!negatives.length) return null;
+        return (
+          <div role="alert" className="mb-4 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+            <span aria-hidden="true" className="text-lg leading-5">⚠</span>
+            <div>
+              <p className="font-semibold">{negatives.length} article{negatives.length > 1 ? 's' : ''} en stock négatif sur cette page</p>
+              <p className="mt-0.5 text-xs text-red-800">{negatives.slice(0, 5).map((p: any) => p.designation).join(' · ')}{negatives.length > 5 ? ' …' : ''} — vérifiez les bons de sortie, les retours et le dernier comptage.</p>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Header */}
       <div className="flex flex-col xl:flex-row xl:justify-between xl:items-center gap-4 mb-6">
         <div className="flex flex-col gap-2">
@@ -1817,9 +1831,17 @@ const StockPage: React.FC = () => {
                     {product.brand?.nom || <span className="text-gray-400">—</span>}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {(product.est_service || product.non_stockable) ? '-' : (
-                      formatNum((getSnapshotAwareQuantite(product)) / getSelectedUnitFactor(product))
-                    )}
+                    {(product.est_service || product.non_stockable) ? '-' : (() => {
+                      const qty = getSnapshotAwareQuantite(product);
+                      const shown = formatNum(qty / getSelectedUnitFactor(product));
+                      if (!(qty < 0)) return shown;
+                      return (
+                        <span className="inline-flex flex-col items-start gap-1">
+                          <span className="font-semibold text-red-700 tabular-nums">{shown}</span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800" title="Le stock de cet article est en dessous de zéro : vérifiez les bons et le comptage.">⚠ Stock négatif</span>
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     {!product.est_service && !product.non_stockable && (() => {
@@ -1863,6 +1885,13 @@ const StockPage: React.FC = () => {
                   {showInternalPrices && (<td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
                       const dp = getUnitDisplayPrices(product);
+                      const variantPrices = !(product as any).isVariantRow && Array.isArray((product as any).variants)
+                        ? (product as any).variants.map((v: any) => Number(v?.prix_achat)).filter((n: number) => Number.isFinite(n) && n > 0)
+                        : [];
+                      if (variantPrices.length > 0) {
+                        const min = Math.min(...variantPrices), max = Math.max(...variantPrices);
+                        return <div><div>{formatNum(dp.prix_achat!)} DH</div><div className="text-[11px] text-gray-500" title="Prix d’achat des variantes">{min === max ? `Variantes : ${formatNum(min)} DH` : `Variantes : ${formatNum(min)} – ${formatNum(max)} DH`}</div></div>;
+                      }
                       return <>{formatNum(dp.prix_achat!)} DH</>;
                     })()}
                   </td>)}

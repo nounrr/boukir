@@ -101,6 +101,7 @@ const TITLES = {
   'order:new': { fr: 'Nouvelle commande en ligne', en: 'New online order', es: 'Nuevo pedido en línea', ar: 'طلب جديد عبر الإنترنت', zh: '新的在线订单' },
   'order:cancelled': { fr: 'Commande annulée par le client', en: 'Order cancelled by the customer', es: 'Pedido cancelado por el cliente', ar: 'ألغى الزبون الطلب', zh: '客户取消了订单' },
   'account:request': { fr: 'Nouvelle demande de compte', en: 'New account request', es: 'Nueva solicitud de cuenta', ar: 'طلب حساب جديد', zh: '新的账户申请' },
+  'stock:negative': { fr: 'Attention : quantité négative', en: 'Warning: negative quantity', es: 'Atención: cantidad negativa', ar: 'تنبيه: كمية سالبة', zh: '注意：负数量' },
   'service:new': { fr: 'Nouvelle demande de service', en: 'New service request', es: 'Nueva solicitud de servicio', ar: 'طلب خدمة جديد', zh: '新的服务申请' },
 };
 const BY = { fr: 'par', en: 'by', es: 'por', ar: 'بواسطة', zh: '操作人' };
@@ -199,4 +200,48 @@ export function staffEventOf({ method, path, query = {}, body = {}, response = {
   }
 
   return null;
+}
+
+/**
+ * A bon saved with negative quantities (-1, -50: a return, a stock correction, a copied bon)
+ * or that left products with a negative stock: the management is warned, in addition to the usual notification.
+ * `negativeStock` lists the products whose stock is now below zero (read from the database by the caller).
+ */
+export function negativeQuantityEventOf({ method, path, body = {}, response = {}, user = null, actorName = null, negativeStock = [] }) {
+  const m = String(method || '').toUpperCase();
+  if (m !== 'POST' && m !== 'PUT' && m !== 'PATCH') return null;
+  const p = String(path || '').replace(/\/+$/, '');
+  const doc = BON_DOCS.find(([prefix]) => under(p, prefix));
+  if (!doc) return null;
+  const [prefix, label, appType] = doc;
+  const items = Array.isArray(body?.items) ? body.items : [];
+  const negativeLines = items.filter((item) => Number(item?.quantite) < 0).length;
+  const stock = Array.isArray(negativeStock) ? negativeStock : [];
+  if (!negativeLines && !stock.length) return null;
+  const r = response && typeof response === 'object' ? response : {};
+  const id = Number(r.id ?? r.data?.id) || idIn(p, prefix) || idIn(p, prefix, '/statut') || null;
+  const numero = r.numero ?? r.data?.numero ?? body?.numero ?? (id ? `#${id}` : '');
+  const isStaff = Boolean(user?.role) && user?.type_compte == null;
+  const parts = [`${label} ${numero}`.trim()];
+  if (negativeLines) parts.push(`${negativeLines} ligne${negativeLines > 1 ? 's' : ''} à quantité négative`);
+  if (stock.length) parts.push(`Stock négatif : ${stock.slice(0, 3).map((row) => `${row.designation} (${Number(row.quantite)})`).join(', ')}${stock.length > 3 ? '…' : ''}`);
+  return {
+    roles: MANAGEMENT, userIds: [], actor: isStaff ? (actorName ?? user.nom_complet ?? null) : undefined,
+    kind: 'stock:negative', parts,
+    href: id ? `/admin/bons/${id}?type=${appType}` : '/admin/bons',
+    data: { id, type: appType, negative_lines: negativeLines, negative_stock: stock.slice(0, 10) },
+  };
+}
+
+/** Products and variants of the bon's lines. */
+export function bonProductKeys(body = {}) {
+  const items = Array.isArray(body?.items) ? body.items : [];
+  const keys = new Map();
+  for (const item of items) {
+    const productId = Number(item?.product_id);
+    if (!Number.isSafeInteger(productId) || productId <= 0) continue;
+    const variantId = Number(item?.variant_id) > 0 ? Number(item.variant_id) : null;
+    keys.set(`${productId}:${variantId ?? 0}`, { product_id: productId, variant_id: variantId });
+  }
+  return [...keys.values()].slice(0, 200);
 }

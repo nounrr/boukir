@@ -8,6 +8,8 @@ export type PurchasePriceReview = PurchaseReviewPrices & {
   date_creation: string; fournisseur_nom: string | null; product_id: number; variant_id: number | null;
   designation: string; reference: string | null; variant_label: string | null; image_url: string | null; base_unit: string;
   previous_purchase_price: number; purchase_price: number; percentage: number;
+  /** Pending only: a later validated purchase (by bon date) at another price. */
+  newer_purchase?: { bon_commande_id: number; numero: string; purchase_price: number } | null;
   previous_sale_price: number; previous_sale_price_2: number; previous_cost_price: number; previous_wholesale_price: number;
   status: 'pending' | 'applied' | 'dismissed' | 'cancelled' | 'superseded';
   created_at: string; decided_at: string | null; decided_by_name: string | null;
