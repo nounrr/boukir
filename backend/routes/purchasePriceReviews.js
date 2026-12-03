@@ -30,7 +30,7 @@ router.get('/',async(req,res,next)=>{
       LEFT JOIN product_snapshot latest ON latest.id=(
         SELECT recent.id FROM product_snapshot recent JOIN bons_commande recent_bon ON recent_bon.id=recent.bon_commande_id
         WHERE recent.product_id=r.product_id AND recent.variant_id <=> r.variant_id
-          AND recent.en_validation=1 AND recent_bon.statut='Validé' ORDER BY recent.id DESC LIMIT 1)
+          AND recent.en_validation=1 AND recent_bon.statut='Validé' ORDER BY COALESCE(recent_bon.date_creation,recent_bon.created_at) DESC,recent_bon.id DESC,recent.id DESC LIMIT 1)
       LEFT JOIN contacts c ON c.id=bc.fournisseur_id
       LEFT JOIN employees e ON e.id=r.decided_by`;
     const [[count]]=await pool.query(`SELECT COUNT(*) total ${joins} WHERE ${where}`,params);
