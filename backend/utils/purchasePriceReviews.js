@@ -216,7 +216,7 @@ export async function decidePurchasePriceReviews(db, items, actorId, apply) {
       });
     }
     const [snapshots]=await db.query(`SELECT ps.id,ps.prix_achat,ps.bon_commande_id FROM product_snapshot ps JOIN bons_commande bc ON bc.id=ps.bon_commande_id
-      WHERE ps.product_id=? AND ps.variant_id <=> ? AND ps.en_validation=1 AND bc.statut='Validé' ORDER BY ps.id DESC FOR UPDATE`,[row.product_id,row.variant_id]);
+      WHERE ps.product_id=? AND ps.variant_id <=> ? AND ps.en_validation=1 AND bc.statut='Validé' ORDER BY ${BON_ORDER_DESC} FOR UPDATE`,[row.product_id,row.variant_id]);
     if (!reviewPurchaseIsCurrent(row,snapshots)) fail(`Le prix d’achat a changé ou le lot d’origine n’est plus valable.${snapshots[0] ? ` Dernier achat : CMD${snapshots[0].bon_commande_id}, ${Number(snapshots[0].prix_achat)} DH.` : ''} Rechargez les propositions pour examiner les montants actuels.`,409,'PURCHASE_REVIEW_CONFLICT',row.id);
     const newer=await loadNewerDifferentPurchase(db,row.product_id,row.variant_id,row.bon_commande_id,row.purchase_price,true);
     if (newer) fail(`Un achat plus récent (CMD${String(newer.bon_commande_id).padStart(2,'0')}, ${Number(newer.prix_achat)} DH) remplace ce prix. Ignorez cette proposition ou traitez la plus récente.`,409,'PURCHASE_REVIEW_CONFLICT',row.id);
