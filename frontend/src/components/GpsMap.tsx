@@ -18,10 +18,14 @@ window.addEventListener('message', function (e) {
   var d = e.data; if (!d || !d.gpsMap) return;
   layer.clearLayers(); route.clearLayers();
   var bounds = [];
+  if (d.road && d.road.length > 1) {
+    L.polyline(d.road, d.roadDashed ? { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6 8' } : { color: '#2563eb', weight: 5, opacity: 0.85 }).addTo(route);
+    bounds = bounds.concat(d.road);
+  }
   if (d.trail && d.trail.length > 1) {
     L.polyline(d.trail, { color: '#D4A017', weight: 4, opacity: 0.9 }).addTo(route);
     L.circleMarker(d.trail[0], { radius: 6, color: '#fff', weight: 2, fillColor: '#2563eb', fillOpacity: 1 }).addTo(route).bindTooltip('Départ');
-    bounds = bounds.concat(d.trail);
+    if (d.fitTrail !== false || !d.points.length) bounds = bounds.concat(d.trail);
   }
   d.points.forEach(function (p) {
     var el = document.createElement('div'); el.textContent = p.info;
@@ -38,19 +42,27 @@ parent.postMessage({ gpsMapReady: true }, '*');
 export default function GpsMap({
   points,
   trail = [],
+  road = [],
+  roadDashed = false,
+  fitTrail = true,
   frameKey = 'all',
   height = 420,
   onPick,
 }: {
   points: GpsMapPoint[];
   trail?: [number, number][];
+  /** The road left to drive (blue); dashed when it is only straight lines between the points. */
+  road?: [number, number][];
+  roadDashed?: boolean;
+  /** false: frame the points and the road only (the path already driven may be long). */
+  fitTrail?: boolean;
   frameKey?: string;
   height?: number;
   onPick?: (id: string | number) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
-  const payload = JSON.stringify({ points, trail, frameKey });
+  const payload = JSON.stringify({ points, trail, road, roadDashed, fitTrail, frameKey });
   const pick = useRef(onPick);
   pick.current = onPick;
 

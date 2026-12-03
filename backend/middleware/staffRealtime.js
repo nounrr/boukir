@@ -1,4 +1,4 @@
-import { areaOf, isMutation, staffEventOf } from '../utils/staffEvents.js';
+import { areaOf, bonProductKeys, isMutation, negativeQuantityEventOf, staffEventOf } from '../utils/staffEvents.js';
 
 /**
  * After every change that succeeded (a bon, a payment, a product, a contact...):
@@ -32,6 +32,21 @@ export function createStaffRealtime(deps = {}) {
           emitChange({ area, method, path, actorId, at: new Date().toISOString() });
         } catch (error) {
           console.warn('Staff realtime signal failed:', error?.message || error);
+        }
+        try {
+          // Negative quantities / negative stock: a separate warning for the management.
+          if (area === 'bons') {
+            const keys = bonProductKeys(req.body);
+            const negativeStock = keys.length ? await (deps.negativeStockOf ?? (await import('../utils/negativeStock.js')).negativeStockOf)(keys) : [];
+            const warning = negativeQuantityEventOf({ method, path, body: req.body, response: answered, user, negativeStock });
+            if (warning) {
+              const staffNotify = deps.notify && deps.nameOf ? null : await import('../utils/staffNotify.js');
+              if (warning.actor === null && actorId) warning.actor = await (deps.nameOf ?? staffNotify.employeeName)(actorId);
+              await (deps.notify ?? staffNotify.notifyStaff)(warning, { actorId: null });
+            }
+          }
+        } catch (error) {
+          console.warn('Negative stock notification failed:', error?.message || error);
         }
         try {
           const event = staffEventOf({ method, path, query: req.query, body: req.body, response: answered, user });

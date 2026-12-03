@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
 import { createStaffRealtime } from '../middleware/staffRealtime.js';
-import { areaOf, MANAGEMENT, staffEventOf, staffEventText } from './staffEvents.js';
+import { areaOf, bonProductKeys, MANAGEMENT, negativeQuantityEventOf, staffEventOf, staffEventText } from './staffEvents.js';
 import { notifyStaff } from './staffNotify.js';
 
 const pdg = { id: 1, role: 'PDG', cin: 'A1' };
@@ -187,4 +187,31 @@ test('middleware: nothing for a read, a refusal or a GPS ping; a customer is nev
   assert.equal(changes[0].actorId, null);
   assert.equal(notified[0].opts.actorId, null);
   assert.equal(notified[0].event.actor, null);
+});
+
+test('a bon with negative quantities or negative stock warns the management', () => {
+  const body = { items: [{ product_id: 3, quantite: -5 }, { product_id: 4, variant_id: 8, quantite: 2 }, { product_id: 3, quantite: -1 }] };
+  const event = negativeQuantityEventOf({ method: 'POST', path: '/api/sorties', body, response: { id: 12, numero: 'SOR12' }, user: pdg, actorName: 'Karim' });
+  assert.equal(event.kind, 'stock:negative');
+  assert.deepEqual(event.roles, MANAGEMENT);
+  assert.equal(event.href, '/admin/bons/12?type=Sortie');
+  assert.equal(event.data.negative_lines, 2);
+  assert.match(staffEventText(event, 'fr').title, /quantité négative/);
+  assert.match(staffEventText(event, 'fr').body, /SOR12 · 2 lignes à quantité négative · par Karim/);
+
+  const stock = negativeQuantityEventOf({ method: 'PUT', path: '/api/comptant/7', body: { items: [{ product_id: 3, quantite: 2 }] }, user: pdg, negativeStock: [{ designation: 'Ciment', quantite: -4 }] });
+  assert.match(staffEventText(stock, 'fr').body, /Stock négatif : Ciment \(-4\)/);
+  assert.equal(stock.data.id, 7);
+
+  assert.equal(negativeQuantityEventOf({ method: 'POST', path: '/api/sorties', body: { items: [{ product_id: 3, quantite: 2 }] }, user: pdg }), null);
+  assert.equal(negativeQuantityEventOf({ method: 'POST', path: '/api/payments', body: { items: [{ product_id: 3, quantite: -2 }] }, user: pdg }), null);
+  assert.deepEqual(bonProductKeys(body), [{ product_id: 3, variant_id: null }, { product_id: 4, variant_id: 8 }]);
+});
+
+test('the middleware sends the negative-quantity warning next to the usual notification', async () => {
+  const notified = [];
+  const middleware = createStaffRealtime({ emitChange: () => {}, notify: async (event, opts) => notified.push({ event, opts }), nameOf: async () => 'Karim', negativeStockOf: async () => [] });
+  await run(middleware, { method: 'POST', path: '/api/sorties', user: employee, body: { items: [{ product_id: 3, quantite: -2 }] }, status: 201, answer: { id: 9, numero: 'SOR9' } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(notified.map((n) => n.event.kind).sort(), ['bon:new', 'stock:negative']);
 });

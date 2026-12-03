@@ -36,6 +36,7 @@ import authRouter from './routes/auth.js';
 import usersRouter from './routes/users.js';
 import userVerificationRouter from './routes/userVerification.js';
 import pushTokensRouter from './routes/pushTokens.js';
+import myDeliveriesRouter from './routes/myDeliveries.js';
 
 import categoriesRouter from './routes/categories.js';
 import brandsRouter from './routes/brands.js';
@@ -444,6 +445,7 @@ app.use('/api/employees', employeesRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/staff', staffPushTokensRouter); // team phones' push tokens
 app.use('/api/users/auth', pushTokensRouter); // customer phones' push tokens
+app.use('/api/users/auth', myDeliveriesRouter); // the customer's bons on their way (site floating truck, app)
 app.use('/api/users/auth', userVerificationRouter); // codes by e-mail / SMS: sign-up, forgotten password
 app.use('/api/users/auth', usersRouter); // E-commerce users authentication
 

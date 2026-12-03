@@ -17,7 +17,7 @@ import { Plus, Trash2, X, ChevronDown, ChevronRight, Package, Tag, Coins, Percen
 import { useCreateProductMutation, useUpdateProductMutation, useGetProductQuery, useUpdateSnapshotsMutation, useEnrichProductDraftMutation } from '../store/api/productsApi';
 import { useGetCategoriesQuery } from '../store/api/categoriesApi';
 import { useGetBrandsQuery } from '../store/api/brandsApi';
-import { showError, showSuccess } from '../utils/notifications';
+import { showError, showSuccess, showConfirmation } from '../utils/notifications';
 import { toBackendUrl } from '../utils/url';
 import { CategoryTreeSelect } from './CategoryTreeSelect';
 import { getVariantColor } from '../utils/variant-color';
@@ -1100,6 +1100,37 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     },
   });
 
+  const [globalVariantPrixAchat, setGlobalVariantPrixAchat] = useState('');
+  // One purchase price for every variant: each variant keeps its own margins (percentages),
+  // so cost / wholesale / sale prices are recomputed from the new purchase price.
+  const applyGlobalVariantPrixAchat = async () => {
+    const variants = Array.isArray(formik.values.variants) ? formik.values.variants : [];
+    const raw = globalVariantPrixAchat.trim().replace(',', '.');
+    const pa = Number(raw);
+    if (!variants.length) return;
+    if (raw === '' || !Number.isFinite(pa) || pa < 0) { showError('Saisissez un prix d’achat positif ou nul.'); return; }
+    const answer = await showConfirmation(
+      `Le prix d’achat de ${variants.length} variante${variants.length > 1 ? 's' : ''} passera à ${pa.toLocaleString('fr-MA', { maximumFractionDigits: 6 })} DH. Les prix de revient, de gros et de vente seront recalculés avec les pourcentages de chaque variante. Les modifications ne sont enregistrées qu’après « Enregistrer ».`,
+      'Appliquer un prix d’achat global ?',
+      'Appliquer à toutes',
+      'Annuler'
+    );
+    if (!answer.isConfirmed) return;
+    const next = variants.map((variant: any) => {
+      const crp = Number(variant.cout_revient_pourcentage || 0);
+      const pgp = Number(variant.prix_gros_pourcentage || 0);
+      const pvp = Number(variant.prix_vente_pourcentage || 0);
+      return {
+        ...variant,
+        prix_achat: pa,
+        ...(canEditCoutRevient ? { cout_revient: Number((pa * (1 + crp / 100)).toFixed(2)) } : {}),
+        prix_gros: Number((pa * (1 + pgp / 100)).toFixed(2)),
+        prix_vente: variantPrixVenteLock.lock ? Number(variantPrixVenteLock.forcedPrixVente ?? 0) : Number((pa * (1 + pvp / 100)).toFixed(2)),
+      };
+    });
+    await formik.setFieldValue('variants', next);
+    showSuccess(`Prix d’achat appliqué à ${variants.length} variante${variants.length > 1 ? 's' : ''}.`);
+  };
   const variantPrixVenteLock = useMemo(() => {
     const units = (formik.values as any)?.units;
     if (!Array.isArray(units) || units.length !== 1) return { lock: false, forcedPrixVente: null };
@@ -2902,6 +2933,41 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 </label>
               </div>
             </div>
+
+            {showInternalPrices && Array.isArray(formik.values.variants) && formik.values.variants.length > 0 && (() => {
+              const prices = formik.values.variants.map((v: any) => toNonNegativeNum(v?.prix_achat));
+              const min = Math.min(...prices), max = Math.max(...prices);
+              const fmt = (n: number) => n.toLocaleString('fr-MA', { maximumFractionDigits: 2 });
+              return (
+                <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-blue-100 bg-blue-50/60 p-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-blue-900">Prix d’achat global des variantes</p>
+                    <p className="mt-0.5 text-xs text-blue-800">Actuel : {min === max ? `${fmt(min)} DH pour toutes les variantes` : `de ${fmt(min)} à ${fmt(max)} DH selon la variante`}</p>
+                  </div>
+                  <label className="flex flex-col text-xs font-medium text-gray-600">
+                    <span className="sr-only">Prix d’achat global</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={globalVariantPrixAchat}
+                      onChange={(e) => setGlobalVariantPrixAchat(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void applyGlobalVariantPrixAchat(); } }}
+                      placeholder="Prix d’achat (DH)"
+                      aria-label="Prix d’achat global pour toutes les variantes"
+                      className="w-40 rounded-lg border-2 border-gray-200 bg-white px-2.5 py-1.5 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void applyGlobalVariantPrixAchat()}
+                    disabled={globalVariantPrixAchat.trim() === ''}
+                    className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Appliquer à toutes les variantes
+                  </button>
+                </div>
+              );
+            })()}
 
             <FormikProvider value={formik}>
               <FieldArray

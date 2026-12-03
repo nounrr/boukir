@@ -24,9 +24,37 @@ export const COUNT_ENTRY_DDL = `CREATE TABLE IF NOT EXISTS inventory_count_entri
  KEY idx_inventory_count_history (session_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
 export function countError(message, status = 400) { return Object.assign(new Error(message), { status }); }
+// Counting unit (pièce, paquet, boîte…): `quantity` always stays in the product's base unit,
+// the unit and the quantity typed in it are kept to show what the person really counted.
+export const COUNT_UNIT_COLUMNS = [
+ ['unit_id', 'INT NULL'], ['unit_name', 'VARCHAR(60) NULL'],
+ ['unit_quantity', 'DECIMAL(18,3) NULL'], ['unit_factor', 'DECIMAL(18,6) NULL'],
+];
+async function ensureCountUnitColumns(db) {
+ const [rows] = await db.query(`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inventory_count_entries'`);
+ const existing = new Set(rows.map(row => String(row.name || row.COLUMN_NAME)));
+ for (const [name, type] of COUNT_UNIT_COLUMNS) if (!existing.has(name)) await db.query(`ALTER TABLE inventory_count_entries ADD COLUMN ${name} ${type}`);
+}
 export function ensureInventoryCountSchema(db) {
- if (!schemas.has(db)) schemas.set(db, (async () => { await db.query(COUNT_SESSION_DDL); await db.query(COUNT_ENTRY_DDL); })().catch(error => { schemas.delete(db); throw error; }));
+ if (!schemas.has(db)) schemas.set(db, (async () => { await db.query(COUNT_SESSION_DDL); await db.query(COUNT_ENTRY_DDL); await ensureCountUnitColumns(db); })().catch(error => { schemas.delete(db); throw error; }));
  return schemas.get(db);
+}
+/** Base-unit quantity for a quantity counted in a unit of `factor` base units (3 decimals, like the stock). */
+export function countBaseQuantity(quantity, factor = 1) {
+ const base = Math.round(Number(quantity) * Number(factor) * 1000) / 1000;
+ if (!Number.isFinite(base) || base < 0 || base >= 1e15) throw countError('Quantité trop grande pour cette unité.');
+ return base.toFixed(3);
+}
+/** Units the product can be counted in: its base unit first, then the units set up on the product. */
+export async function loadCountUnits(db, productId) {
+ const id = positiveCountId(productId);
+ const [[product]] = await db.query('SELECT id, base_unit FROM products WHERE id = ? AND COALESCE(is_deleted, 0) = 0 LIMIT 1', [id]);
+ if (!product) throw countError('Produit introuvable. Relancez la recherche.', 404);
+ const [units] = await db.query(`SELECT id, unit_name, conversion_factor FROM product_units
+  WHERE product_id = ? AND conversion_factor > 0 ORDER BY conversion_factor, id`, [id]);
+ const base = String(product.base_unit || 'u');
+ return { base_unit: base, units: [{ id: null, name: base, factor: 1 }, ...units.map(unit => ({ id: Number(unit.id), name: String(unit.unit_name || `Unité #${unit.id}`), factor: Number(unit.conversion_factor) }))] };
 }
 export const hashCountToken = token => createHash('sha256').update(token).digest('hex');
 export const validCountToken = token => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
@@ -59,8 +87,9 @@ export function parseCountEntry(body) {
  const productId = positiveCountId(body?.product_id);
  const variantId = body?.variant_id == null ? null : positiveCountId(body.variant_id);
  const quantity = parseCountQuantity(body?.quantity);
+ const unitId = body?.unit_id == null || body.unit_id === '' ? null : positiveCountId(body.unit_id);
  if (typeof body?.request_key !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(body.request_key)) throw countError('Identifiant de saisie manquant. Réessayez.');
- return { participant, productId, variantId, quantity, requestKey: body.request_key, entityKey: `p:${productId}${variantId === null ? '' : ':v:' + variantId}` };
+ return { participant, productId, variantId, quantity, unitId, requestKey: body.request_key, entityKey: `p:${productId}${variantId === null ? '' : ':v:' + variantId}` };
 }
 export function publicCountSession(row) { return { id: Number(row.id), title: row.title }; }
 export function mapCountSession(row) {
@@ -89,11 +118,18 @@ export async function appendCountEntry(db, session, body) {
   const [[current]] = await connection.query('SELECT id, is_closed FROM inventory_count_sessions WHERE id = ? AND token_hash = ? FOR UPDATE', [session.id, session.token_hash]);
   if (!current) throw countError('Lien de comptage indisponible.', 404);
   if (Number(current.is_closed) === 1) throw countError('Ce comptage est clôturé.', 410);
-  const [[saved]] = await connection.query('SELECT id, participant_key, product_id, variant_id, quantity FROM inventory_count_entries WHERE session_id = ? AND request_key = ? LIMIT 1', [session.id, entry.requestKey]);
+  const [[saved]] = await connection.query('SELECT id, participant_key, product_id, variant_id, quantity, unit_id, unit_name, unit_quantity FROM inventory_count_entries WHERE session_id = ? AND request_key = ? LIMIT 1', [session.id, entry.requestKey]);
   if (saved) {
-   if (saved.participant_key !== entry.participant.key || Number(saved.product_id) !== entry.productId || (saved.variant_id == null ? null : Number(saved.variant_id)) !== entry.variantId || Number(saved.quantity) !== Number(entry.quantity)) throw countError('Cette saisie a déjà été enregistrée avec un autre contenu.', 409);
-   await connection.commit(); return { ok: true, id: Number(saved.id), quantity: Number(saved.quantity), replayed: true };
+   const savedTyped = saved.unit_id == null ? Number(saved.quantity) : Number(saved.unit_quantity);
+   if (saved.participant_key !== entry.participant.key || Number(saved.product_id) !== entry.productId || (saved.variant_id == null ? null : Number(saved.variant_id)) !== entry.variantId || (saved.unit_id == null ? null : Number(saved.unit_id)) !== entry.unitId || savedTyped !== Number(entry.quantity)) throw countError('Cette saisie a déjà été enregistrée avec un autre contenu.', 409);
+   await connection.commit(); return { ok: true, id: Number(saved.id), quantity: Number(saved.quantity), unit_name: saved.unit_name || null, unit_quantity: saved.unit_quantity == null ? null : Number(saved.unit_quantity), replayed: true };
   }
+  let unit = null;
+  if (entry.unitId !== null) {
+   [[unit]] = await connection.query('SELECT id, unit_name, conversion_factor FROM product_units WHERE id = ? AND product_id = ? AND conversion_factor > 0 LIMIT 1', [entry.unitId, entry.productId]);
+   if (!unit) throw countError('Cette unité n’existe plus pour ce produit. Choisissez une autre unité.', 404);
+  }
+  const baseQuantity = unit ? countBaseQuantity(entry.quantity, unit.conversion_factor) : entry.quantity;
   let product;
   if (entry.variantId === null) {
    [[product]] = await connection.query(`SELECT p.id AS product_id, NULL AS variant_id, p.designation, NULL AS variant_name,
@@ -106,10 +142,12 @@ export async function appendCountEntry(db, session, body) {
   }
   if (!product) throw countError('Produit ou variante introuvable. Relancez la recherche.', 404);
   const [result] = await connection.query(`INSERT INTO inventory_count_entries
-   (session_id, product_id, variant_id, entity_key, participant_name, participant_key, quantity, product_label, variant_label, reference, request_key)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [session.id, entry.productId, entry.variantId, entry.entityKey, entry.participant.name, entry.participant.key, entry.quantity,
-   product.designation || `Produit #${entry.productId}`, product.variant_name || null, String(product.reference || ''), entry.requestKey]);
-  await connection.commit(); return { ok: true, id: Number(result.insertId), quantity: Number(entry.quantity), replayed: false };
+   (session_id, product_id, variant_id, entity_key, participant_name, participant_key, quantity, product_label, variant_label, reference, request_key, unit_id, unit_name, unit_quantity, unit_factor)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [session.id, entry.productId, entry.variantId, entry.entityKey, entry.participant.name, entry.participant.key, baseQuantity,
+   product.designation || `Produit #${entry.productId}`, product.variant_name || null, String(product.reference || ''), entry.requestKey,
+   unit ? Number(unit.id) : null, unit ? String(unit.unit_name || '').slice(0, 60) : null, unit ? entry.quantity : null, unit ? Number(unit.conversion_factor) : null]);
+  await connection.commit();
+  return { ok: true, id: Number(result.insertId), quantity: Number(baseQuantity), unit_name: unit ? String(unit.unit_name || '') : null, unit_quantity: unit ? Number(entry.quantity) : null, replayed: false };
  } catch (error) { await connection.rollback(); throw error; }
  finally { connection.release(); }
 }
@@ -156,12 +194,15 @@ export async function changePublicCountEntry(db, session, id, body, remove = fal
   const [[current]] = await connection.query('SELECT id, is_closed FROM inventory_count_sessions WHERE id = ? AND token_hash = ? FOR UPDATE', [session.id, session.token_hash]);
   if (!current) throw countError('Lien de comptage indisponible.', 404);
   if (Number(current.is_closed) === 1) throw countError('Ce comptage est clôturé.', 410);
-  const [[entry]] = await connection.query('SELECT id FROM inventory_count_entries WHERE session_id = ? AND id = ? AND participant_key = ? FOR UPDATE', [session.id, entryId, key]);
+  const [[entry]] = await connection.query('SELECT id, unit_id, unit_factor FROM inventory_count_entries WHERE session_id = ? AND id = ? AND participant_key = ? FOR UPDATE', [session.id, entryId, key]);
   if (!entry) throw countError('Saisie introuvable pour ce CIN.', 404);
+  // A correction is typed in the unit the entry was counted in.
+  const counted = !remove && entry.unit_id != null && Number(entry.unit_factor) > 0;
+  const base = remove ? null : counted ? countBaseQuantity(quantity, entry.unit_factor) : quantity;
   if (remove) await connection.query('DELETE FROM inventory_count_entries WHERE id = ? AND session_id = ? AND participant_key = ?', [entryId, session.id, key]);
-  else await connection.query('UPDATE inventory_count_entries SET quantity = ? WHERE id = ? AND session_id = ? AND participant_key = ?', [quantity, entryId, session.id, key]);
+  else await connection.query('UPDATE inventory_count_entries SET quantity = ?, unit_quantity = ? WHERE id = ? AND session_id = ? AND participant_key = ?', [base, counted ? quantity : null, entryId, session.id, key]);
   await connection.commit();
-  return { ok: true, id: entryId, ...(remove ? {} : { quantity: Number(quantity) }) };
+  return { ok: true, id: entryId, ...(remove ? {} : { quantity: Number(base), unit_quantity: counted ? Number(quantity) : null }) };
  } catch (error) { await connection.rollback(); throw error; }
  finally { connection.release(); }
 }

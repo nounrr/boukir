@@ -2306,6 +2306,8 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   /* -------------------- Helpers décimaux pour prix_unitaire -------------------- */
   const normalizeDecimal = (s: string) => s.replace(/\s+/g, '').replace(',', '.');
   const isDecimalLike = (s: string) => /^[0-9]*[.,]?[0-9]*$/.test(s);
+  // Quantities may be negative (stock corrections, copied bons): -1, -50, -2,5.
+  const isQuantityLike = (s: string) => /^-?[0-9]*[.,]?[0-9]*$/.test(s.replace(/\s+/g, ''));
   // Ne pas arrondir automatiquement; retourner la valeur telle quelle (normalisée) sans réduire la précision
   const formatNumber = (n: number) => (isFinite(n) ? String(n) : '0');
   // Format d'affichage sans perte de précision utilisateur (supprime juste les zéros finaux inutilement longs)
@@ -3307,24 +3309,46 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       return;
     }
 
-    // Validation stricte: chaque ligne produit doit avoir une quantité > 0
+    // Validation stricte: chaque ligne produit doit avoir une quantité non nulle.
+    // Les quantités négatives (-1, -50…) sont permises : correction de stock, bon copié.
     const invalidQtyRows: number[] = Array.isArray(values.items)
       ? values.items
           .map((item: any, idx: number) => {
             const q = parseFloat(normalizeDecimal(qtyRaw[idx] ?? String(item?.quantite ?? '')));
-            return !Number.isFinite(q) || q <= 0 ? idx : -1;
+            return !Number.isFinite(q) || q === 0 ? idx : -1;
           })
           .filter((i: number) => i >= 0)
       : [];
     if (invalidQtyRows.length > 0) {
       const humanRows = invalidQtyRows.map((i) => i + 1).join(', ');
-      const msg = `Chaque produit doit avoir une quantité strictement supérieure à 0. Lignes concernées: ${humanRows}.`;
+      const msg = `Chaque produit doit avoir une quantité différente de 0. Lignes concernées: ${humanRows}.`;
       setFieldError?.('items', msg);
       showError(msg);
       // Focaliser la première ligne invalide sur la cellule quantité
       try { setTimeout(() => focusCell(invalidQtyRows[0], 'qty'), 0); } catch {}
       setSubmitting(false);
       return;
+    }
+
+    {
+      const negativeRows: number[] = Array.isArray(values.items)
+        ? values.items
+            .map((item: any, idx: number) => (parseFloat(normalizeDecimal(qtyRaw[idx] ?? String(item?.quantite ?? ''))) < 0 ? idx : -1))
+            .filter((i: number) => i >= 0)
+        : [];
+      if (negativeRows.length > 0) {
+        const negativeConfirmation = await showConfirmation(
+          `Quantité négative sur ${negativeRows.length > 1 ? 'les lignes' : 'la ligne'} ${negativeRows.map((i) => i + 1).join(', ')}. Le stock sera corrigé dans l’autre sens (retour / correction). Confirmez-vous l’enregistrement ?`,
+          'Quantité négative',
+          'Oui, enregistrer',
+          'Corriger'
+        );
+        if (!negativeConfirmation.isConfirmed) {
+          try { setTimeout(() => focusCell(negativeRows[0], 'qty'), 0); } catch {}
+          setSubmitting(false);
+          return;
+        }
+      }
     }
 
     {
@@ -3677,7 +3701,8 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
             })
             .sort((a: any, b: any) => (Number(a.fifo_priority) || 999) - (Number(b.fifo_priority) || 999));
 
-          if (allSnaps.length > 0) {
+          // Negative quantities (returns / corrections) are never split across lots.
+          if (allSnaps.length > 0 && q > 0) {
             const fifoItems: any[] = [];
             let remaining = q;
 
@@ -5848,7 +5873,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                             value={qtyRaw[index] ?? String(row.quantite ?? '')}
                                             onChange={(e) => {
                                               const raw = e.target.value;
-                                              if (!isDecimalLike(raw)) return;
+                                              if (!isQuantityLike(raw)) return;
                                               setQtyRaw((prev) => ({ ...prev, [index]: raw }));
                                               const q = parseFloat(normalizeDecimal(raw)) || 0;
                                               setFieldValue(`items.${index}.quantite`, q);
@@ -7020,14 +7045,14 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
   <input
     type="text"
     inputMode="decimal"
-    pattern="[0-9]*[.,]?[0-9]*"
+    pattern="-?[0-9]*[.,]?[0-9]*"
     {...historyFieldAttributes(values.items[index], 'quantite')}
     name={`items.${index}.quantite`}
     className={"w-full px-2 py-1 border rounded-md text-sm border-gray-300"}
     value={qtyRaw[index] ?? ''}
     onChange={(e) => {
       const raw = e.target.value;
-      if (!isDecimalLike(raw)) return;
+      if (!isQuantityLike(raw)) return;
       setQtyRaw((prev) => ({ ...prev, [index]: raw }));
 
       const q = parseFloat(normalizeDecimal(raw)) || 0;
@@ -7857,7 +7882,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         value={qtyRaw[index] ?? String(row.quantite ?? '')}
                                         onChange={(e) => {
                                           const raw = e.target.value;
-                                          if (!isDecimalLike(raw)) return;
+                                          if (!isQuantityLike(raw)) return;
                                           setQtyRaw((prev) => ({ ...prev, [index]: raw }));
                                           const q = parseFloat(normalizeDecimal(raw)) || 0;
                                           setFieldValue(`items.${index}.quantite`, q);
