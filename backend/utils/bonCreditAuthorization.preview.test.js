@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../../frontend/src/utils/bonCreditAuthorization.ts';
+import { isOnlyBonReduction } from '../../shared/bonReduction.js';
 
 const source = fs.readFileSync(new URL('../../frontend/src/components/BonFormModal.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('BonFormModal.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -32,6 +33,7 @@ function preview({ latest = {}, cached = {}, balance = 3072, role = 'Employé', 
     } }),
     hasPlafondAuthorization,
     projectBonCreditBalance,
+    isOnlyBonReduction,
     isEditMode: Boolean(existing?.id),
     initialValues: existing,
     showError: message => errors.push(message),
@@ -40,6 +42,23 @@ function preview({ latest = {}, cached = {}, balance = 3072, role = 'Employé', 
   return { check, errors, reads: () => reads };
 }
 const values = { type: 'Sortie', client_id: '798', items: [{ quantite: 44444, prix_unitaire: 460 }] };
+
+test('an over-limit client can reduce quantity, price or remove a line without a quota lookup',async()=>{
+ const items=[{product_id:1,quantite:10,prix_unitaire:10},{product_id:2,quantite:5,prix_unitaire:20}];
+ for(const type of ['Sortie','Comptant']){
+  const existing={id:5,type,client_id:798,statut:'Validé',montant_total:200,items};
+  for(const next of [[{...items[0],quantite:8},items[1]],[{...items[0],prix_unitaire:9},items[1]],[items[0]]]){
+   const form=preview({balance:20000,limit:1000,existing});
+   assert.equal(await form.check({type,client_id:798,statut:'Validé',items:next}),true);
+   assert.equal(form.reads(),0);assert.deepEqual(form.errors,[]);
+  }
+  for(const next of [[{...items[0],quantite:11}],[{...items[0],quantite:1,prix_unitaire:11}],[{product_id:3,quantite:1,prix_unitaire:1}]]){
+   const form=preview({balance:20000,limit:1000,existing});
+   assert.equal(await form.check({type,client_id:798,statut:'Validé',items:next}),false);
+   assert.equal(form.reads(),1);
+  }
+ }
+});
 
 test('a client-specific quota permits the exact screenshot case with no global quota', async () => {
   const latest = { bon_plafond_autorisations: 0, plafond_par_client: { 798: 1 } };

@@ -1,3 +1,4 @@
+import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { historyItemPurchasePriceExpr } from '../utils/historyPurchasePrice.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
@@ -292,7 +293,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
   adresse_livraison,
       montant_total,
       statut = 'Brouillon',
-      items = [],
+      items: rawItems = [],
       created_by,
       livraisons,
       vendre_au_fournisseur
@@ -344,10 +345,15 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       await connection.rollback();
       return res.status(400).json({ message: resolved.error });
     }
+    let items = rawItems;
     const itemValidationError = await validateBonItems(connection, items);
     if (itemValidationError) {
       await connection.rollback();
       return res.status(400).json(itemValidationError);
+    }
+
+    if (req.body?.allocate_stock_snapshots === true && st !== 'Annulé') {
+      items = await allocateDuplicateSaleItems(connection, items, req.body?.duplicate_source_type);
     }
 
     const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, type: 'Sortie' });
@@ -598,6 +604,7 @@ router.put('/:id', async (req, res) => {
       bonType: 'Sortie',
       bonId: Number(id),
       existingBon: oldBon,
+      existingItems: oldItemsStock, items, status: statut, freeLines: req.freeBon,
       requested: req.body?.use_exception_authorization,
     });
 

@@ -9,7 +9,12 @@ const targets = () => {
 
 export function useListScrollRestoration(key: string, ready: boolean) {
   const pending = useRef<Snapshot | null>(readSnapshot(key));
+  const activeKey = useRef(key);
   useEffect(() => {
+    if (activeKey.current !== key) {
+      activeKey.current = key;
+      pending.current = readSnapshot(key) ?? { window: { left: 0, top: 0 }, main: { left: 0, top: 0 }, container: { left: 0, top: 0 }, table: { left: 0, top: 0 } };
+    }
     if (!ready || !pending.current) return;
     let frame = 0;
     let attempts = 0;

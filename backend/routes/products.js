@@ -1,5 +1,8 @@
 import { normalizeSalePublicationChoices, assertPublicationTargets, applySalePublicationChoices } from '../utils/salePricePublication.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
+import { normalizePurchaseCost } from '../../shared/productCost.js';
+import { resolveVariantPrices } from '../../shared/variantPrices.js';
+import { stockSnapshotEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
 import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
 import { stockNameValidationSql, hasNameCorrectionsTable, loadStockNameValidation } from '../utils/stockNameValidation.js';
@@ -241,7 +244,7 @@ async function loadAverageSnapshotCoutRevient(productIds) {
        SUM(COALESCE(ps.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient_moyen
      FROM product_snapshot ps
      JOIN commande_items ci ON ci.product_snapshot_id = ps.id
-     WHERE ps.product_id IN (?)
+     WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
        AND ci.quantite IS NOT NULL
        AND ci.quantite <> 0
        AND ps.cout_revient IS NOT NULL
@@ -874,6 +877,15 @@ async function runProductSearch(query) {
     const conditions = ['COALESCE(p.is_deleted, 0) = 0'];
     const params = [];
 
+    const publication = String(query.ecom_published ?? '').trim().toLowerCase();
+    if (publication === '1' || publication === 'true') {
+      conditions.push('COALESCE(p.ecom_published, 0) = ?');
+      params.push(1);
+    } else if (publication === '0' || publication === 'false') {
+      conditions.push('COALESCE(p.ecom_published, 0) = ?');
+      params.push(0);
+    }
+
     const normalizedSearchValues = [query.q, query.q2]
       .map((rawSearchValue) => (
         normalizeSearchText(String(rawSearchValue ?? '').trim().slice(0, 100))
@@ -917,7 +929,7 @@ async function runProductSearch(query) {
         )
         ${useSnapshot ? `OR EXISTS (
           SELECT 1 FROM product_snapshot ps_price
-          WHERE ps_price.product_id = p.id
+          WHERE ${stockSnapshotEligibilitySql('ps_price')} AND ps_price.product_id = p.id
             AND (ps_price.prix_vente = ? OR ps_price.prix_vente_2 = ?)
         )` : ''}
       )`);
@@ -1005,7 +1017,7 @@ async function runProductSearch(query) {
             SELECT SUM(COALESCE((
               SELECT SUM(psv_order.quantite)
                 FROM product_snapshot psv_order
-               WHERE psv_order.variant_id = pv_order_qty.id
+               WHERE ${stockSnapshotEligibilitySql('psv_order')} AND psv_order.variant_id = pv_order_qty.id
             ), pv_order_qty.stock_quantity, 0))
               FROM product_variants pv_order_qty
              WHERE pv_order_qty.product_id = p.id
@@ -1014,7 +1026,7 @@ async function runProductSearch(query) {
           ELSE COALESCE((
             SELECT SUM(ps_order.quantite)
               FROM product_snapshot ps_order
-             WHERE ps_order.product_id = p.id
+             WHERE ${stockSnapshotEligibilitySql('ps_order')} AND ps_order.product_id = p.id
           ), p.quantite, 0)
         END
       `
@@ -1088,23 +1100,23 @@ async function runProductSearch(query) {
       SELECT p.*, b.id as b_id, b.nom as b_nom, b.image_url as b_image_url,
       (SELECT CASE WHEN COUNT(*) > 0 THEN SUM(ps.quantite) ELSE NULL END
          FROM product_snapshot ps
-        WHERE ps.product_id = p.id) as snapshot_quantite_total,
+        WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = p.id) as snapshot_quantite_total,
       (SELECT ps2.prix_achat
          FROM product_snapshot ps2
-        WHERE ps2.product_id = p.id
+        WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
           AND ps2.quantite > 0
           AND COALESCE(ps2.prix_achat, 0) > 0
         ORDER BY ps2.created_at ASC, ps2.id ASC
         LIMIT 1) as snapshot_prix_achat_old,
        (SELECT ps2.prix_vente
           FROM product_snapshot ps2
-         WHERE ps2.product_id = p.id
+         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_old,
        (SELECT ps2.prix_vente_2
           FROM product_snapshot ps2
-         WHERE ps2.product_id = p.id
+         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente_2, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_2_old,
@@ -1138,23 +1150,23 @@ async function runProductSearch(query) {
         'stock_quantity', pv.stock_quantity,
         'snapshot_quantite_total', (SELECT CASE WHEN COUNT(*) > 0 THEN SUM(psv.quantite) ELSE NULL END
            FROM product_snapshot psv
-          WHERE psv.variant_id = pv.id),
+          WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.variant_id = pv.id),
         'snapshot_prix_achat_old', (SELECT ps3.prix_achat
            FROM product_snapshot ps3
-          WHERE ps3.variant_id = pv.id
+          WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
             AND ps3.quantite > 0
             AND COALESCE(ps3.prix_achat, 0) > 0
           ORDER BY ps3.created_at ASC, ps3.id ASC
           LIMIT 1),
          'snapshot_prix_vente_old', (SELECT ps3.prix_vente
             FROM product_snapshot ps3
-           WHERE ps3.variant_id = pv.id
+           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1),
          'snapshot_prix_vente_2_old', (SELECT ps3.prix_vente_2
             FROM product_snapshot ps3
-           WHERE ps3.variant_id = pv.id
+           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente_2, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1)
@@ -1311,7 +1323,7 @@ async function runProductSearch(query) {
                   ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.cout_revient, ps.prix_gros,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ps.product_id IN (?)
+           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [productIds]
         );
@@ -1802,6 +1814,7 @@ router.get('/with-snapshots', async (req, res, next) => {
       LEFT JOIN product_variants pv ON pv.id = ps.variant_id
       LEFT JOIN bons_commande bc ON bc.id = ps.bon_commande_id
       WHERE COALESCE(p.is_deleted, 0) = 0
+        AND ${stockSnapshotEligibilitySql('ps')}
         ${activeSnapshotSql}
         ${productSearch.sql}
       ORDER BY p.id ASC, ps.created_at ASC, ps.id ASC
@@ -1992,23 +2005,23 @@ router.get('/', async (req, res, next) => {
       SELECT p.*, b.id as b_id, b.nom as b_nom, b.image_url as b_image_url,
       (SELECT CASE WHEN COUNT(*) > 0 THEN SUM(ps.quantite) ELSE NULL END
          FROM product_snapshot ps
-        WHERE ps.product_id = p.id) as snapshot_quantite_total,
+        WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = p.id) as snapshot_quantite_total,
       (SELECT ps2.prix_achat
          FROM product_snapshot ps2
-        WHERE ps2.product_id = p.id
+        WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
           AND ps2.quantite > 0
           AND COALESCE(ps2.prix_achat, 0) > 0
         ORDER BY ps2.created_at ASC, ps2.id ASC
         LIMIT 1) as snapshot_prix_achat_old,
        (SELECT ps2.prix_vente
           FROM product_snapshot ps2
-         WHERE ps2.product_id = p.id
+         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_old,
        (SELECT ps2.prix_vente_2
           FROM product_snapshot ps2
-         WHERE ps2.product_id = p.id
+         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente_2, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_2_old,
@@ -2042,23 +2055,23 @@ router.get('/', async (req, res, next) => {
         'stock_quantity', pv.stock_quantity,
         'snapshot_quantite_total', (SELECT CASE WHEN COUNT(*) > 0 THEN SUM(psv.quantite) ELSE NULL END
            FROM product_snapshot psv
-          WHERE psv.variant_id = pv.id),
+          WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.variant_id = pv.id),
         'snapshot_prix_achat_old', (SELECT ps3.prix_achat
            FROM product_snapshot ps3
-          WHERE ps3.variant_id = pv.id
+          WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
             AND ps3.quantite > 0
             AND COALESCE(ps3.prix_achat, 0) > 0
           ORDER BY ps3.created_at ASC, ps3.id ASC
           LIMIT 1),
          'snapshot_prix_vente_old', (SELECT ps3.prix_vente
             FROM product_snapshot ps3
-           WHERE ps3.variant_id = pv.id
+           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1),
          'snapshot_prix_vente_2_old', (SELECT ps3.prix_vente_2
             FROM product_snapshot ps3
-           WHERE ps3.variant_id = pv.id
+           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente_2, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1)
@@ -2209,7 +2222,7 @@ router.get('/', async (req, res, next) => {
                   ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.cout_revient, ps.prix_gros,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ps.product_id IN (?)
+           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [allProductIds]
         );
@@ -3108,7 +3121,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         const [totRows] = await pool.query(
           `SELECT COUNT(*) AS cnt, SUM(ps.quantite) AS total
            FROM product_snapshot ps
-           WHERE ps.product_id = ?`,
+           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?`,
           [id]
         );
         const hasProdSnapshots = Number(totRows?.[0]?.cnt ?? 0) > 0;
@@ -3121,7 +3134,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
                   ps.prix_vente_pourcentage,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ps.product_id = ?
+           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [id]
@@ -3145,7 +3158,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         const [oldRows] = await pool.query(
           `SELECT ps.id, ps.prix_achat, ps.prix_vente, ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ps.product_id = ?
+           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
              AND ps.quantite > 0
            ORDER BY ps.created_at ASC, ps.id ASC
@@ -3155,7 +3168,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         const [newRows] = await pool.query(
           `SELECT ps.id, ps.prix_achat, ps.prix_vente, ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ps.product_id = ?
+           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
              AND ps.quantite > 0
            ORDER BY ps.created_at DESC, ps.id DESC
@@ -3192,7 +3205,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
           const [vtot] = await pool.query(
             `SELECT ps.variant_id, COALESCE(SUM(ps.quantite), 0) AS total
              FROM product_snapshot ps
-             WHERE ps.variant_id IN (?)
+             WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.variant_id IN (?)
              GROUP BY ps.variant_id`,
             [variantIds]
           );
@@ -3207,7 +3220,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
                     ps.prix_vente_pourcentage,
                     ps.quantite, ps.bon_commande_id, ps.created_at
              FROM product_snapshot ps
-             WHERE ps.variant_id IN (?)
+             WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.variant_id IN (?)
              ORDER BY ps.variant_id ASC, ps.created_at ASC, ps.id ASC`,
             [variantIds]
           );
@@ -3418,7 +3431,7 @@ router.post('/', upload.fields([
     const fiche_technique_zh = req.body?.fiche_technique_zh ?? null;
 
     const requestedPrixAchat = Number(prix_achat ?? 0);
-    const pgp = Number(prix_gros_pourcentage ?? 0);
+    const pgp = Number(prix_gros_pourcentage ?? 15);
     const pvp = Number(prix_vente_pourcentage ?? 0);
 
     const isService = est_service === 'true' || est_service === true || est_service === '1' || est_service === 1;
@@ -3433,7 +3446,7 @@ router.post('/', upload.fields([
     const isStockPartage = stock_partage_ecom === 'true' || stock_partage_ecom === true || stock_partage_ecom === '1' || stock_partage_ecom === 1;
     const isHasVariants = has_variants === 'true' || has_variants === true || has_variants === '1' || has_variants === 1;
     const pa = isService ? 0 : requestedPrixAchat;
-    const crp = isService ? 0 : Number(cout_revient_pourcentage ?? 0);
+    const crp = isService ? 0 : Number(cout_revient_pourcentage ?? 2);
 
     const obligVarRaw = req.body?.isObligatoireVariant ?? req.body?.is_obligatoire_variant;
     const isObligatoireVariant = obligVarRaw === 'true' || obligVarRaw === true || obligVarRaw === '1' || obligVarRaw === 1;
@@ -3578,6 +3591,9 @@ router.post('/', upload.fields([
             ? Number(lockedVariantPrixVente ?? 0)
             : Number(v.prix_vente ?? 0);
           const variantPrixVente2 = Number(v.prix_vente_2 ?? 0);
+          const variantPrices = resolveVariantPrices({ ...v, prix_vente: variantPrixVente, prix_vente_2: variantPrixVente2 }, {
+            prix_achat: pa, cout_revient_pourcentage: crp, prix_gros_pourcentage: pgp,
+          }, { isService });
           await pool.query(
             `INSERT INTO product_variants (
                   product_id,
@@ -3599,11 +3615,11 @@ router.post('/', upload.fields([
               normalizeVariantColorName(v),
               v.variant_type || 'Autre',
               v.reference,
-              isService ? 0 : Number(v.prix_achat ?? 0),
-              isService ? 0 : Number(v.cout_revient ?? 0),
-              isService ? 0 : Number(v.cout_revient_pourcentage ?? 0),
-              Number(v.prix_gros ?? 0),
-              Number(v.prix_gros_pourcentage ?? 0),
+              variantPrices.prix_achat,
+              variantPrices.cout_revient,
+              variantPrices.cout_revient_pourcentage,
+              variantPrices.prix_gros,
+              variantPrices.prix_gros_pourcentage,
               variantPrixVentePourcentage,
               variantPrixVente,
               variantPrixVente2,
@@ -3848,13 +3864,13 @@ router.put('/:id', upload.fields([
     // Pricing
     const pa = isService ? 0 : ((prix_achat !== undefined && prix_achat !== null && prix_achat !== '') ? Number(prix_achat) : Number(existing.prix_achat ?? 0));
     const crp = isService ? 0 : (canEditCoutRevient && cout_revient_pourcentage !== undefined && cout_revient_pourcentage !== null && cout_revient_pourcentage !== ''
-      ? Number(cout_revient_pourcentage)
-      : Number(existing.cout_revient_pourcentage ?? 0));
+      ? Math.max(0,Number(cout_revient_pourcentage))
+      : Math.max(0,Number(existing.cout_revient_pourcentage ?? 0)));
     const pgp = (prix_gros_pourcentage !== undefined && prix_gros_pourcentage !== null && prix_gros_pourcentage !== '') ? Number(prix_gros_pourcentage) : Number(existing.prix_gros_pourcentage ?? 0);
     const pvp = (prix_vente_pourcentage !== undefined && prix_vente_pourcentage !== null && prix_vente_pourcentage !== '') ? Number(prix_vente_pourcentage) : Number(existing.prix_vente_pourcentage ?? 0);
-    const cr = isService ? 0 : canEditCoutRevient
+    const cr = isService ? 0 : (canEditCoutRevient || !(Number(existing.cout_revient) > 0))
       ? pa * (1 + crp / 100)
-      : Number(existing.cout_revient ?? 0);
+      : normalizePurchaseCost(pa,existing.cout_revient,crp).cost;
     const pg = pa * (1 + pgp / 100);
     const pvExplicit = (prix_vente !== undefined && prix_vente !== null && prix_vente !== '') ? Number(prix_vente) : null;
     const pv = (pvExplicit !== null && Number.isFinite(pvExplicit)) ? pvExplicit : pa * (1 + pvp / 100);
@@ -3993,7 +4009,7 @@ router.put('/:id', upload.fields([
       try { parsed = typeof variantsJson === 'string' ? JSON.parse(variantsJson) : variantsJson; } catch { }
       if (Array.isArray(parsed)) {
         const [existingVariantRows] = await pool.query(
-          'SELECT id, cout_revient, cout_revient_pourcentage FROM product_variants WHERE product_id = ?',
+          'SELECT id, prix_achat, cout_revient, cout_revient_pourcentage FROM product_variants WHERE product_id = ?',
           [id]
         );
         const existingVariantsById = new Map(
@@ -4040,17 +4056,14 @@ router.put('/:id', upload.fields([
           for (const v of parsed) {
             const variantId = Number(v?.id ?? 0);
             const existingVariant = existingVariantsById.get(variantId);
-            const variantCoutRevient = isService ? 0 : canEditCoutRevient
-              ? Number(v?.cout_revient ?? 0)
-              : Number(existingVariant?.cout_revient ?? existing.cout_revient ?? 0);
-            const variantCoutRevientPourcentage = isService ? 0 : canEditCoutRevient
-              ? Number(v?.cout_revient_pourcentage ?? 0)
-              : Number(existingVariant?.cout_revient_pourcentage ?? existing.cout_revient_pourcentage ?? 0);
             const variantPrixVentePourcentage = lockVariantPrixVente ? 0 : Number(v?.prix_vente_pourcentage ?? 0);
             const variantPrixVente = lockVariantPrixVente
               ? Number(lockedVariantPrixVente ?? 0)
               : Number(v?.prix_vente ?? 0);
             const variantPrixVente2 = Number(v?.prix_vente_2 ?? 0);
+            const variantPrices = resolveVariantPrices({ ...v, prix_vente: variantPrixVente, prix_vente_2: variantPrixVente2 }, {
+              prix_achat: pa, cout_revient_pourcentage: crp, prix_gros_pourcentage: pgp,
+            }, { isService, existing: existingVariant, canEditCost: canEditCoutRevient });
             const payloadVals = [
               v?.variant_name,
               v?.variant_name_ar || null,
@@ -4059,11 +4072,11 @@ router.put('/:id', upload.fields([
               normalizeVariantColorName(v),
               v?.variant_type || 'Autre',
               v?.reference,
-              isService ? 0 : Number(v?.prix_achat ?? 0),
-              variantCoutRevient,
-              variantCoutRevientPourcentage,
-              Number(v?.prix_gros ?? 0),
-              Number(v?.prix_gros_pourcentage ?? 0),
+              variantPrices.prix_achat,
+              variantPrices.cout_revient,
+              variantPrices.cout_revient_pourcentage,
+              variantPrices.prix_gros,
+              variantPrices.prix_gros_pourcentage,
               variantPrixVentePourcentage,
               variantPrixVente,
               variantPrixVente2,

@@ -22,7 +22,7 @@ router.post('/',async(req,res,next)=>{let conn;try{
  const input=employeeBonInput(req.body,req.user);conn=await pool.getConnection();await conn.beginTransaction();
  const [[employee]]=await conn.query('SELECT id FROM employees WHERE id=? AND deleted_at IS NULL FOR UPDATE',[input.id]);
  if(!employee){await conn.rollback();return res.status(404).json({message:'Employé introuvable ou archivé.'});}
- const [result]=await conn.query('INSERT INTO employe_salaire (employe_id,montant,note,statut,created_by,updated_by,created_at,updated_at) VALUES (?,?,?,?,?,?,NOW(),NOW())',[input.id,input.amount,input.note,input.status,req.user.id,req.user.id]);
+ const [result]=await conn.query('INSERT INTO employe_salaire (employe_id,montant,note,statut,created_by,updated_by,created_at,updated_at) VALUES (?,?,?,?,?,?,COALESCE(?,NOW()),NOW())',[input.id,input.amount,input.note,input.status,req.user.id,req.user.id,input.createdAt]);
  await conn.commit();res.status(201).json({id:result.insertId,statut:input.status,message:'Bon employé enregistré dans le suivi des montants de l’employé.'});
  }catch(e){if(conn)await conn.rollback();if(e.statusCode)return res.status(e.statusCode).json({message:e.message});next(e);}finally{conn?.release();}});
 export default router;

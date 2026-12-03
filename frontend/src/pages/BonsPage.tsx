@@ -293,6 +293,7 @@ const BonsPage = () => {
   // État pour la modal de duplication
   const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
   const [selectedBonForDuplicate, setSelectedBonForDuplicate] = useState<any>(null);
+  const [duplicatePaymentMode, setDuplicatePaymentMode] = useState('');
   const [duplicateType, setDuplicateType] = useState<'fournisseur' | 'client' | 'comptant' | 'avoirClient' | 'avoirFournisseur' | 'avoirComptant'>('client');
   const [selectedContactForDuplicate, setSelectedContactForDuplicate] = useState<string>('');
   const [comptantClientName, setComptantClientName] = useState<string>('');
@@ -336,6 +337,7 @@ const BonsPage = () => {
   const canDuplicateBon = (bon: any) =>
     (currentUser?.role === 'PDG' || currentUser?.role === 'ManagerPlus' || isManager) && bon.statut !== 'Annulé';
   const openDuplicateModal = (bon: any) => {
+    setDuplicatePaymentMode(['Espèces', 'Virement', 'TPE'].includes(bon.mode_paiement) ? bon.mode_paiement : '');
     const sourceType = bon.type || effectiveCurrentTab;
     const targetBySource: Record<string, typeof duplicateType> = {
       Commande: 'fournisseur',
@@ -2706,6 +2708,8 @@ const BonsPage = () => {
           lieu_chargement: selectedBonForDuplicate.lieu_chargement || selectedBonForDuplicate.lieu_charge || '',
           adresse_livraison: selectedBonForDuplicate.adresse_livraison || '',
           statut: 'En attente',
+          allocate_stock_snapshots: true,
+          duplicate_source_type: selectedBonForDuplicate.type || currentTab,
           montant_total: selectedBonForDuplicate.montant_total || 0,
           created_by: currentUser?.id || 1,
           items: selectedBonForDuplicate.items || []
@@ -2750,7 +2754,7 @@ const BonsPage = () => {
           const mapped = itemsToDuplicate.map((it: any) => {
             // Prix d'achat / coût de revient depuis l'item ou le produit
             const purchaseUnit = resolveCostWithVariantUnit(it);
-            return toCommandeDuplicateItem(it, purchaseUnit);
+            return toCommandeDuplicateItem(it, purchaseUnit, newBonData.duplicate_source_type);
           }).filter((it: any) => it.product_id && it.quantite > 0);
 
           const newTotal = mapped.reduce((sum: number, it: any) => sum + (Number(it.total) || 0), 0);
@@ -2772,6 +2776,7 @@ const BonsPage = () => {
           }
         } else if (duplicateType === 'comptant') {
           newBonData.type = 'Comptant';
+          newBonData.mode_paiement = duplicatePaymentMode;
           newBonData.client_nom = comptantClientName;
           newBonData.items = itemsToDuplicate;
           
@@ -5882,6 +5887,13 @@ const BonsPage = () => {
                   </div>
                 )}
 
+                {duplicateType === 'comptant' && <div>
+                  <label htmlFor="duplicate-payment-mode" className="mb-2 block text-sm font-medium text-gray-700">Mode de paiement</label>
+                  <select id="duplicate-payment-mode" value={duplicatePaymentMode} onChange={event => setDuplicatePaymentMode(event.target.value)} className="w-full rounded-md border border-gray-300 px-3 py-2">
+                    <option value="">Choisir un mode de paiement</option>
+                    {['Espèces', 'Virement', 'TPE'].map(mode => <option key={mode} value={mode}>{mode}</option>)}
+                  </select>
+                </div>}
                 <div className="flex justify-end space-x-3 pt-4">
                   <button
                     onClick={() => {
@@ -5900,6 +5912,7 @@ const BonsPage = () => {
                     onClick={handleDuplicateAwatef}
                     disabled={
                       !selectedBonForDuplicate ||
+                      (duplicateType === 'comptant' && !duplicatePaymentMode) ||
                       ((duplicateType === 'client' || duplicateType === 'avoirClient') && !selectedContactForDuplicate) ||
                       ((duplicateType === 'fournisseur' || duplicateType === 'avoirFournisseur') && !selectedContactForDuplicate) ||
                       ((duplicateType === 'comptant' || duplicateType === 'avoirComptant') && !comptantClientName.trim()) ||

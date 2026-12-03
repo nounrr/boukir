@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import type { DropResult } from '@hello-pangea/dnd';
-import { useGetClientsQuery, useLazyGetClientsQuery, useGetContactHistoryQuery, useGetContactQuery, useDeleteContactMutation, useUpdateContactMutation } from '../store/api/contactsApi';
+import { contactsApi, useGetClientsQuery, useLazyGetClientsQuery, useGetContactHistoryQuery, useGetContactQuery, useDeleteContactMutation, useUpdateContactMutation } from '../store/api/contactsApi';
 import { useGetProductsQuery } from '../store/api/productsApi';
 import type { ContactsSortBy, SortDirection } from '../store/api/contactsApi';
 import type { Contact } from '../types';
@@ -35,8 +35,8 @@ import RemiseEditorBar from '../components/RemiseEditorBar';
 import { useGetUiSettingsQuery } from '../store/api/uiSettingsApi';
 import { getUiBadgeStyle, getUiDraggableRowStyle, getUiLineConfig, getUiRowStyle } from '../utils/uiSettings';
 import { showConfirmation, showError, showSuccess } from '../utils/notifications';
-import { useSelector } from 'react-redux';
-import type { RootState } from '../store';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch, RootState } from '../store';
 import { printContactList } from '../utils/contactListPrint';
 import { isProductNonCalcule } from '../utils/productNonCalcule';
 import ContactCommentsRow from '../components/contactComments/ContactCommentsRow';
@@ -772,6 +772,33 @@ const BON_META: Record<string, { label: string; badgeClass: string; accentClass:
 };
 
 // A checkbox only invalidates its document/line; expensive cells keep their rendered tree.
+function RemisePriceInput({ price, onChange, className }: {
+  price: number | '';
+  onChange: (value: number) => void;
+  className: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label="Prix remise"
+      placeholder="0.000"
+      value={draft ?? String(price)}
+      onChange={event => {
+        const text = event.currentTarget.value;
+        if (!/^\d*(?:[.,]\d*)?$/.test(text)) return;
+        const value = Number(text.replace(',', '.'));
+        if (!Number.isFinite(value) && text !== '.' && text !== ',') return;
+        setDraft(text);
+        onChange(Number.isFinite(value) ? value : 0);
+      }}
+      onBlur={() => setDraft(null)}
+      className={className}
+    />
+  );
+}
+
 const HistoryRenderPart = React.memo(({ render }: { revision: object; selection: string; render: () => React.ReactNode }) => <>{render()}</>,
   (previous, next) => previous.revision === next.revision && previous.selection === next.selection);
 
@@ -1219,16 +1246,9 @@ const CompletTable: React.FC<CompletTableProps> = ({ rows, detail, soldeInitial,
                       return (
                         <>
                           <td className="px-3 py-2 text-right text-xs bg-orange-50/40">
-                            <input
-                              type="number"
-                              step="0.001"
-                              min="0"
-                              placeholder="0.000"
-                              value={(price as unknown) === '' ? '' : String(price)}
-                              onChange={(e) => {
-                                const v = parseFloat(e.target.value) || 0;
-                                remiseEditor.setItemPrice(eligibleId, v);
-                              }}
+                            <RemisePriceInput
+                              price={price}
+                              onChange={value => remiseEditor.setItemPrice(eligibleId, value)}
                               className="w-20 px-2 py-1 text-xs border border-gray-300 rounded focus:ring-2 focus:ring-orange-500 focus:border-orange-500 text-right"
                             />
                           </td>
@@ -1314,7 +1334,7 @@ const MobileCompletCards: React.FC<CompletTableProps> = ({ rows, detail, soldeIn
           {onToggleSelect && <label className="flex min-h-9 items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={selectedIds?.has(id) ?? false} onChange={() => onToggleSelect(id)} className="h-4 w-4 accent-blue-600" /> Bon</label>}
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3 border-t border-gray-200 pt-3"><div><p className="text-xs text-gray-500">Montant</p><p className="font-bold text-gray-900">{fmt(amount)}</p></div><div className="text-right"><p className="text-xs text-gray-500">Solde cumulé</p><p className={`font-bold ${(balances.get(lastKey) ?? 0) > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{fmt(balances.get(lastKey) ?? 0)}</p></div></div>
-        {payment ? <div className="mt-3 space-y-1 text-xs text-gray-600"><p>Mode : {b.mode_paiement ?? '—'}</p><p>RIB / Réf : {b.code_reglement || b.reference_virement || b.reference || '—'}</p><p>Montant ignoré : {fmt(Number(b.montant_ignorer ?? 0))}</p>{b.date_echeance && <p>Échéance : {fmtDate(b.date_echeance)}</p>}</div> : <><p className="mt-3 text-xs text-gray-600">Statut : <span className={`rounded px-2 py-0.5 ${statutColor(b.statut ?? '')}`}>{b.statut ?? '—'}</span></p>{detail && <div className="mt-3 space-y-2">{items.length === 0 ? <label className="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={selectedItemIds?.has(`${id}-item-0`) ?? false} onChange={() => onToggleItem?.(`${id}-item-0`)} className="h-4 w-4 accent-purple-600" /> Ligne sans produit</label> : groupDisplayItems(items).map(({ item, sourceIndices, sourceItems }) => { const head = sourceItems[0]; const eligibleId = `${row.kind}-${b.id}-item-${head?.id}`; const totalQte = sourceItems.reduce((sum, src) => sum + (Number(src.quantite ?? 0) || 0), 0); const price = remiseEditor?.remisePrices[eligibleId] ?? ''; const totalRem = (Number(price) || 0) * totalQte; return <div key={sourceIndices.join('-')} className="rounded-lg bg-gray-50 p-3 text-xs"><div className="flex items-start gap-2"><input type="checkbox" checked={sourceIndices.every(i => selectedItemIds?.has(`${id}-item-${i}`))} onChange={() => onToggleAllItems?.(sourceIndices.map(i => `${id}-item-${i}`))} className="mt-0.5 h-4 w-4 shrink-0 accent-purple-600" aria-label="Sélectionner cette ligne pour impression" /><div className="min-w-0 flex-1"><p className="font-semibold text-gray-900">{item.designation ?? item.product_designation ?? '—'}</p><p className="mt-1 text-gray-500">{getDisplayReference(item)} · {getHistoryVariantLabel(item, products)} · {getHistoryUnitLabel(item, products)}</p><p className="mt-2">Qté {Number(item.quantite ?? 0)} × {fmt(Number(item.prix_unitaire ?? 0))}</p><p className="mt-1 font-bold text-gray-900">{fmt(Number(item.total ?? 0))}</p>{remiseEditor?.showRemiseMode && row.kind === 'sortie' && head?.id && <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2"><label className="text-xs font-semibold text-orange-800">Prix Remise<input type="number" step="0.001" min="0" placeholder="0.000" value={(price as unknown) === '' ? '' : String(price)} onChange={e => remiseEditor.setItemPrice(eligibleId, parseFloat(e.target.value) || 0)} className="mt-1 w-full rounded border border-orange-300 bg-white px-2 py-2 text-right text-sm focus:ring-2 focus:ring-orange-500" /></label><div className="text-right"><p className="text-xs font-semibold text-orange-800">Total Remise</p><p className="mt-2 font-bold text-emerald-700">{totalRem > 0 ? `${totalRem.toFixed(3)} DH` : '—'}</p></div></div>}</div></div></div>; })}</div>}{b.adresse_livraison && <p className="mt-2 text-xs text-gray-500">Livraison : {b.adresse_livraison}</p>}</>}
+        {payment ? <div className="mt-3 space-y-1 text-xs text-gray-600"><p>Mode : {b.mode_paiement ?? '—'}</p><p>RIB / Réf : {b.code_reglement || b.reference_virement || b.reference || '—'}</p><p>Montant ignoré : {fmt(Number(b.montant_ignorer ?? 0))}</p>{b.date_echeance && <p>Échéance : {fmtDate(b.date_echeance)}</p>}</div> : <><p className="mt-3 text-xs text-gray-600">Statut : <span className={`rounded px-2 py-0.5 ${statutColor(b.statut ?? '')}`}>{b.statut ?? '—'}</span></p>{detail && <div className="mt-3 space-y-2">{items.length === 0 ? <label className="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" checked={selectedItemIds?.has(`${id}-item-0`) ?? false} onChange={() => onToggleItem?.(`${id}-item-0`)} className="h-4 w-4 accent-purple-600" /> Ligne sans produit</label> : groupDisplayItems(items).map(({ item, sourceIndices, sourceItems }) => { const head = sourceItems[0]; const eligibleId = `${row.kind}-${b.id}-item-${head?.id}`; const totalQte = sourceItems.reduce((sum, src) => sum + (Number(src.quantite ?? 0) || 0), 0); const price = remiseEditor?.remisePrices[eligibleId] ?? ''; const totalRem = (Number(price) || 0) * totalQte; return <div key={sourceIndices.join('-')} className="rounded-lg bg-gray-50 p-3 text-xs"><div className="flex items-start gap-2"><input type="checkbox" checked={sourceIndices.every(i => selectedItemIds?.has(`${id}-item-${i}`))} onChange={() => onToggleAllItems?.(sourceIndices.map(i => `${id}-item-${i}`))} className="mt-0.5 h-4 w-4 shrink-0 accent-purple-600" aria-label="Sélectionner cette ligne pour impression" /><div className="min-w-0 flex-1"><p className="font-semibold text-gray-900">{item.designation ?? item.product_designation ?? '—'}</p><p className="mt-1 text-gray-500">{getDisplayReference(item)} · {getHistoryVariantLabel(item, products)} · {getHistoryUnitLabel(item, products)}</p><p className="mt-2">Qté {Number(item.quantite ?? 0)} × {fmt(Number(item.prix_unitaire ?? 0))}</p><p className="mt-1 font-bold text-gray-900">{fmt(Number(item.total ?? 0))}</p>{remiseEditor?.showRemiseMode && row.kind === 'sortie' && head?.id && <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2"><label className="text-xs font-semibold text-orange-800">Prix Remise<RemisePriceInput price={price} onChange={value => remiseEditor.setItemPrice(eligibleId, value)} className="mt-1 w-full rounded border border-orange-300 bg-white px-2 py-2 text-right text-sm focus:ring-2 focus:ring-orange-500" /></label><div className="text-right"><p className="text-xs font-semibold text-orange-800">Total Remise</p><p className="mt-2 font-bold text-emerald-700">{totalRem > 0 ? `${totalRem.toFixed(3)} DH` : '—'}</p></div></div>}</div></div></div>; })}</div>}{b.adresse_livraison && <p className="mt-2 text-xs text-gray-500">Livraison : {b.adresse_livraison}</p>}</>}
         {payment && onCompletDragEnd && <div className="mt-3 flex gap-2 border-t border-emerald-100 pt-3"><button type="button" disabled={rowIndex === 0} onClick={() => movePayment(rowIndex, rowIndex - 1)} className="min-h-9 rounded-lg border border-emerald-200 px-3 text-xs font-medium text-emerald-800 disabled:opacity-40">Monter</button><button type="button" disabled={rowIndex === displayed.length - 1} onClick={() => movePayment(rowIndex, rowIndex + 1)} className="min-h-9 rounded-lg border border-emerald-200 px-3 text-xs font-medium text-emerald-800 disabled:opacity-40">Descendre</button></div>}
       </article>;
     })}
@@ -1407,6 +1427,27 @@ const ClientDetailPage: React.FC = () => {
 
   const [reorderPayments] = useReorderPaymentsMutation();
 
+  const dispatch = useDispatch<AppDispatch>();
+  const savingPaymentOrder = useRef(false);
+  const savePaymentPosition = async (paymentId: number, newDate: string) => {
+    if (savingPaymentOrder.current) return;
+    savingPaymentOrder.current = true;
+    const patch = dispatch(contactsApi.util.updateQueryData(
+      'getContactHistory', { id: clientId, limit: 30000 }, draft => {
+        const payment = draft?.payments?.find((p: { id: number }) => Number(p.id) === paymentId);
+        if (payment) payment.date_paiement = newDate.replace(' ', 'T');
+      },
+    ));
+    try {
+      await reorderPayments({ contactId: clientId, paymentOrders: [{ id: paymentId, newDate }] }).unwrap();
+    } catch {
+      patch.undo();
+      showError("Le déplacement du paiement n’a pas pu être enregistré.");
+    } finally {
+      savingPaymentOrder.current = false;
+    }
+  };
+
   const toMySQLDateTime = (date: Date): string => {
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
@@ -1429,19 +1470,15 @@ const ClientDetailPage: React.FC = () => {
     if (prevTs && nextTs) {
       newDate = toMySQLDateTime(new Date((prevTs + nextTs) / 2));
     } else if (prevTs) {
-      newDate = toMySQLDateTime(new Date(prevTs + 60000));
+      newDate = toMySQLDateTime(new Date(prevTs + (paySort.dir === 'asc' ? 60000 : -60000)));
     } else if (nextTs) {
-      newDate = toMySQLDateTime(new Date(nextTs - 60000));
+      newDate = toMySQLDateTime(new Date(nextTs - (paySort.dir === 'asc' ? 60000 : -60000)));
     } else {
       return;
     }
 
     const paymentId = typeof moved.id === 'string' ? parseInt(String(moved.id).replace(/\D/g, '')) : moved.id;
-    try {
-      await reorderPayments({ contactId: clientId, paymentOrders: [{ id: paymentId, newDate }] }).unwrap();
-    } catch (e) {
-      console.error('Erreur reorder paiement', e);
-    }
+    await savePaymentPosition(paymentId, newDate);
   };
 
   const getCompletDragItems = () => {
@@ -1532,13 +1569,7 @@ const ClientDetailPage: React.FC = () => {
     }
 
     const paymentId = typeof movedItem.paymentId === 'string' ? parseInt(String(movedItem.paymentId).replace(/\D/g, '')) : movedItem.paymentId;
-    console.log('[CompletDragEnd:Client] sending request paymentId=', paymentId, 'newDate=', newDate, 'movingDown=', movingDown);
-    try {
-      const res = await reorderPayments({ contactId: clientId, paymentOrders: [{ id: paymentId, newDate }] }).unwrap();
-      console.log('[CompletDragEnd:Client] success', res);
-    } catch (e) {
-      console.error('[CompletDragEnd:Client] Erreur reorder paiement complet', e);
-    }
+    await savePaymentPosition(paymentId, newDate);
   };
 
   const inDateRange = (dateStr: string | undefined | null): boolean => {
@@ -2467,7 +2498,20 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
     }
   }, [visibleClientIds, openCommentsClientId]);
 
-  const saveListScroll = useListScrollRestoration(listScrollKey, !isLoading && !isFetching && !permissionsLoading);
+  const expandedGroupId = useMemo(() => {
+    for (const key of expandedGroupKeys) {
+      if (!key.startsWith('clients:')) continue;
+      const rawId = key.slice('clients:'.length);
+      const groupId = Number(rawId);
+      return Number.isFinite(groupId) ? groupId : null;
+    }
+    return null;
+  }, [expandedGroupKeys]);
+
+  const saveListScroll = useListScrollRestoration(
+    expandedGroupId ? `${listScrollKey}:group:${expandedGroupId}` : listScrollKey,
+    !isLoading && !isFetching && !permissionsLoading,
+  );
   React.useEffect(() => () => {
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
   }, []);
@@ -2641,6 +2685,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
   }, [clients]);
 
   const toggleGroupExpanded = React.useCallback((groupId: number) => {
+    saveListScroll();
     const key = `clients:${groupId}`;
     setExpandedGroupKeys((prev) => {
       const next = new Set(prev);
@@ -2654,9 +2699,10 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
       }
       return next;
     });
-  }, []);
+  }, [saveListScroll]);
 
   useEffect(() => {
+    if (isLoading || isFetching || !data) return;
     setExpandedGroupKeys((prev) => {
       const validKeys = new Set(
         accordionRows
@@ -2666,17 +2712,7 @@ export const ClientsListPage: React.FC<{ source?: 'backoffice' | 'ecommerce' }> 
       const next = new Set(Array.from(prev).filter((key) => validKeys.has(key)));
       return next.size === prev.size ? prev : next;
     });
-  }, [accordionRows]);
-
-  const expandedGroupId = useMemo(() => {
-    for (const key of expandedGroupKeys) {
-      if (!key.startsWith('clients:')) continue;
-      const rawId = key.slice('clients:'.length);
-      const groupId = Number(rawId);
-      return Number.isFinite(groupId) ? groupId : null;
-    }
-    return null;
-  }, [expandedGroupKeys]);
+  }, [accordionRows, isLoading, isFetching, data]);
 
   const visibleAccordionRows = useMemo(() => {
     if (!expandedGroupId) return accordionRows;

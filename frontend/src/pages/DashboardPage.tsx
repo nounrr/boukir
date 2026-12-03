@@ -1,5 +1,7 @@
 import { verifyPagePassword } from '../utils/pagePassword';
 import PagePasswordHelp from '../components/auth/PagePasswordHelp';
+import PriceAnomalyAlerts from '../components/PriceAnomalyAlerts';
+import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/redux';
@@ -26,6 +28,7 @@ const VehicleConsumptionCharts = React.lazy(() => import('../components/VehicleC
 const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const canSeePrices = useCanViewInternalPrices();
   
   // États pour la popup de mot de passe
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -383,6 +386,7 @@ const DashboardPage: React.FC = () => {
       )}
 
       {/* Alerts & Quick Actions */}
+      {canSeePrices && <PriceAnomalyAlerts />}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
         {/* Alerts */}
         <div className="bg-white rounded-lg shadow">
