@@ -46,14 +46,14 @@ test('changed catalogue can be deliberately acknowledged without bypassing revis
  const writes=[];
  let newer=false;
  const db={async query(sql,params){
-   if(sql.startsWith('SELECT id, COALESCE(date_creation')) return [[{id:5815,bon_date:'2026-12-01'}]];
-   if(sql.includes('ps.bon_commande_id <> ?')) return [newer ? [{id:2,prix_achat:95,bon_commande_id:5816}] : []];
    if(sql.startsWith('SELECT DISTINCT')) return [[{bon_commande_id:5815}]];
    if(sql.startsWith('SELECT id FROM bons')) return [[{id:5815}]];
    if(sql.startsWith('SELECT * FROM purchase_price_reviews')) return [[row]];
    if(sql.startsWith('SELECT statut')) return [[{statut:'Validé'}]];
    if(sql.startsWith('SELECT * FROM products')) return [[{id:7735,...current}]];
-   if(sql.startsWith('SELECT ps.id')) return [[...(newer?[{id:2,prix_achat:95,bon_commande_id:5816}]:[]),{id:1,prix_achat:90,bon_commande_id:5815}]];
+   if(sql.startsWith('SELECT id, COALESCE(date_creation')) return [[{id:5815,bon_date:'2026-11-01'}]];
+   if(sql.startsWith('SELECT ps.id,ps.prix_achat FROM product_snapshot ps')) return [[{id:1,prix_achat:90}]];
+   if(sql.startsWith('SELECT ps.id, ps.prix_achat, ps.bon_commande_id')) return [newer?[{id:2,prix_achat:95,bon_commande_id:5816}]:[]];
    if(sql.startsWith('UPDATE')) {writes.push({sql,params});return [{affectedRows:1}];}
    throw new Error(sql);
  }};
