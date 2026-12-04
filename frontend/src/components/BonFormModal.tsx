@@ -2,6 +2,7 @@ import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
 import { isOnlyBonReduction } from '../../../shared/bonReduction.js';
+import { unitCostFactor } from '../../../shared/unitCostFactor.js';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
 import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
 import { snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
@@ -770,11 +771,7 @@ const resolveItemCostContext = (
   if (unitId && product?.units?.length) {
     const unitObj = (product.units as any[]).find((u: any) => String(u?.id) === String(unitId));
     if (unitObj) {
-      const isBase = unitObj.is_default || unitObj.facteur_isNormal;
-      if (!isBase) {
-        const f = Number(unitObj.conversion_factor) || 1;
-        if (f > 0) convFactor = f;
-      }
+      convFactor = unitCostFactor(unitObj);
     } else if (item?.conversion_factor) {
       const f = Number(item.conversion_factor) || 1;
       if (f > 0) convFactor = f;
@@ -2577,11 +2574,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
         if (unitId && productFound?.units?.length) {
           const unitObj = (productFound.units as any[]).find((u: any) => String(u.id) === String(unitId));
           if (unitObj) {
-            const isBase = unitObj.is_default || unitObj.facteur_isNormal;
-            if (!isBase) {
-              const f = Number(unitObj.conversion_factor) || 1;
-              if (f > 0) convFactor = f;
-            }
+            convFactor = unitCostFactor(unitObj);
           }
         }
 
@@ -3028,11 +3021,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
       if (item.unit_id && prod?.units?.length) {
         const unitObj = (prod.units as any[]).find((u: any) => String(u.id) === String(item.unit_id));
         if (unitObj) {
-          const isBase = unitObj.is_default || unitObj.facteur_isNormal;
-          if (!isBase) {
-            const f = Number(unitObj.conversion_factor) || 1;
-            if (f > 0) convFactor = f;
-          }
+          convFactor = unitCostFactor(unitObj);
         }
       }
 

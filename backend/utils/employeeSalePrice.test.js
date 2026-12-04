@@ -55,11 +55,14 @@ test('weighted snapshot cost and unit conversion take precedence over catalog co
   assert.equal(await validateEmployeeSalePrices(db, [line(721, selection)], employee), null);
 });
 
-test('variant fallback and normal units match product pricing semantics', async () => {
+test('variant fallback, and every unit costs its factor whether its price is automatic or manual', async () => {
   const db = database({ variants: [{ id: 2, product_id: 1, cout_revient: 50 }],
-    units: [{ id: 3, product_id: 1, conversion_factor: 10, facteur_isNormal: 1 }] });
-  assert.equal(await validateEmployeeSalePrices(db, [line(51.5, { variant_id: 2, unit_id: 3 })], employee), null);
-  assert.ok(await validateEmployeeSalePrices(db, [line(51.49, { variant_id: 2, unit_id: 3 })], employee));
+    units: [{ id: 3, product_id: 1, conversion_factor: 10, facteur_isNormal: 1 }, { id: 4, product_id: 1, conversion_factor: 0.01, facteur_isNormal: 1 }] });
+  assert.equal(await validateEmployeeSalePrices(db, [line(515, { variant_id: 2, unit_id: 3 })], employee), null);
+  assert.ok(await validateEmployeeSalePrices(db, [line(514.99, { variant_id: 2, unit_id: 3 })], employee));
+  // One piece of a pack of 100: the minimum is the cost of one piece, not of the whole pack.
+  assert.equal(await validateEmployeeSalePrices(db, [line(0.52, { variant_id: 2, unit_id: 4 })], employee), null);
+  assert.ok(await validateEmployeeSalePrices(db, [line(0.5, { variant_id: 2, unit_id: 4 })], employee));
 });
 
 test('foreign variants, units and snapshots cannot lower the minimum', async () => {

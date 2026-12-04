@@ -1,3 +1,4 @@
+import { unitCostFactor } from '../../shared/unitCostFactor.js';
 const SALE_TYPES = new Set(['Sortie', 'Comptant', 'Devis']);
 
 export function meetsEmployeeSalePrice(price, cost) {
@@ -60,8 +61,8 @@ export async function validateEmployeeSalePrices(connection, rawItems, { role, t
       invalidRows.push(index + 1);
       continue;
     }
-    const factor = !unit || Number(unit.is_default) === 1 || Number(unit.facteur_isNormal) === 1
-      ? 1 : Number(unit.conversion_factor);
+    // An unreadable factor blocks the line rather than letting it pass at the base cost.
+    const factor = unit && Number(unit.is_default) !== 1 && !(Number(unit.conversion_factor) > 0) ? NaN : unitCostFactor(unit);
     const fallbackCost = Number(variant?.cout_revient) || Number(variant?.prix_achat)
       || Number(product.cout_revient) || Number(product.prix_achat)
       || Number(snapshot?.cout_revient) || Number(snapshot?.prix_achat) || 0;
