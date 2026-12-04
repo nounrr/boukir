@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import pool from '../db/pool.js';
+
+// Cancelling, re-validating, deleting or turning a bon into an avoir must move
+// the catalogue quantity and the displayed stock (sum of lots) by exactly the
+// bon quantity, once. Runs on a throw-away copy of the local database schema.
+test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly once',
+  { skip: process.env.RUN_STOCK_DB_TESTS !== '1', timeout: 240000 }, async () => {
+  const connection = await pool.getConnection();
+  const [[{ sourceDb }]] = await connection.query('SELECT DATABASE() sourceDb');
+  assert.match(sourceDb, /^[a-zA-Z0-9_]+$/);
+  assert.doesNotMatch(sourceDb, /prod/i, 'never run against a production database');
+  const fixture = 'boukir_stock_lifecycle_test_' + Date.now();
+  const saved = { query: pool.query, execute: pool.execute, getConnection: pool.getConnection };
+  let server; let fixtureCreated = false;
+  try {
+    const [tables] = await connection.query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE'", [sourceDb]);
+    await connection.query('CREATE DATABASE `' + fixture + '`');
+    fixtureCreated = true;
+    for (const { TABLE_NAME: table } of tables) {
+      assert.match(table, /^[a-zA-Z0-9_]+$/);
+      await connection.query(`CREATE TABLE \`${fixture}\`.\`${table}\` LIKE \`${sourceDb}\`.\`${table}\``);
+    }
+    await connection.query('USE `' + fixture + '`');
+    pool.query = connection.query.bind(connection); pool.execute = connection.execute.bind(connection);
+    pool.getConnection = async () => ({ query: connection.query.bind(connection), execute: connection.execute.bind(connection), beginTransaction: connection.beginTransaction.bind(connection), commit: connection.commit.bind(connection), rollback: connection.rollback.bind(connection), release() {} });
+    const routes = { Commande: 'commandes', Sortie: 'sorties', Comptant: 'comptant', Avoir: 'avoirs_client' };
+    const app = express(); app.use(express.json());
+    app.use((req, _res, next) => { req.user = { _currentUserValidated: true, id: 1, role: 'PDG' }; next(); });
+    for (const path of Object.values(routes)) {
+      const { default: router } = await import('./' + path + '.js'); app.use('/' + path, router);
+    }
+    app.use((error, _req, res, _next) => res.status(500).json({ message: error.message }));
+    server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+    const call = async (type, method, body, id = '', expected = 200) => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/${routes[type]}${id ? '/' + id : ''}`, {
+        method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const data = await response.json();
+      if (expected === 200) assert.ok(response.ok, `${type} ${method} ${id}: ${JSON.stringify(data)}`);
+      else assert.equal(response.status, expected, `${type} ${method} ${id}: ${JSON.stringify(data)}`);
+      return data;
+    };
+    const setStatus = (type, id, statut) => call(type, 'PATCH', { statut }, id + '/statut');
+    const payload = (items, extra = {}) => ({ date_creation: '2026-12-03', client_id: 1, fournisseur_id: 1, client_nom: 'Fixture', mode_paiement: 'Espèces',
+      montant_total: items.reduce((sum, item) => sum + Number(item.total), 0), statut: 'En attente', created_by: 1, items, ...extra });
+    const line = (productId, quantite, extra = {}) => ({ product_id: productId, variant_id: null, quantite, prix_unitaire: 10, total: quantite * 10, ...extra });
+
+    let sequence = 0;
+    const seed = async (catalogue, lots = []) => {
+      const id = ++sequence;
+      await connection.query("INSERT INTO products (id,designation,quantite,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros,has_variants,is_obligatoire_variant) VALUES (?, ?, ?, 5, 10, 9, 5.1, 6, 0, 0)", [id, 'Fixture ' + id, catalogue]);
+      const lotIds = [];
+      for (const quantity of lots) {
+        const [lot] = await connection.query('INSERT INTO product_snapshot (product_id,variant_id,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros,quantite,en_validation,created_at) VALUES (?,NULL,5,10,9,5.1,6,?,1,NOW())', [id, quantity]);
+        lotIds.push(lot.insertId);
+      }
+      return { id, lots: lotIds };
+    };
+    // Same rule as the Stock page: the sum of the lots not owned by a cancelled purchase, else the catalogue quantity.
+    const stock = async (productId) => {
+      const [[row]] = await connection.query('SELECT quantite FROM products WHERE id=?', [productId]);
+      const [[lots]] = await connection.query(`SELECT COUNT(*) n, SUM(ps.quantite) qty FROM product_snapshot ps WHERE ps.product_id=?
+        AND NOT EXISTS (SELECT 1 FROM bons_commande bc WHERE bc.id=ps.bon_commande_id AND bc.statut='Annulé')`, [productId]);
+      return { catalogue: Number(row.quantite), display: Number(lots.n) ? Number(lots.qty) : Number(row.quantite) };
+    };
+    const lotQuantity = async (lotId) => Number((await connection.query('SELECT quantite FROM product_snapshot WHERE id=?', [lotId]))[0][0].quantite);
+    const same = (value) => ({ catalogue: value, display: value });
+
+    for (const type of ['Sortie', 'Comptant']) {
+      // 1. Only 2 in stock, 5 sold: the bon form books 2 on the lot and the 3 missing on the same lot.
+      //    Cancelling used to put 5 back on a lot that had given 2: 3 phantom units appeared.
+      const short = await seed(2, [2]);
+      const sale = await call(type, 'POST', payload([line(short.id, 2, { product_snapshot_id: short.lots[0] }), line(short.id, 3, { product_snapshot_id: short.lots[0], is_indisponible: true })]));
+      assert.deepEqual(await stock(short.id), same(-3), `${type}: selling 5 of 2`);
+      await setStatus(type, sale.id, 'Annulé');
+      assert.deepEqual(await stock(short.id), same(2), `${type}: cancelling gives back exactly what was taken`);
+      assert.equal(await lotQuantity(short.lots[0]), 2, `${type}: no phantom units on the lot`);
+      await setStatus(type, sale.id, 'Annulé');
+      assert.deepEqual(await stock(short.id), same(2), `${type}: cancelling twice changes nothing`);
+      await setStatus(type, sale.id, 'Validé');
+      assert.deepEqual(await stock(short.id), same(-3), `${type}: re-validating takes it again, once`);
+      await call(type, 'DELETE', undefined, sale.id);
+      assert.deepEqual(await stock(short.id), same(2), `${type}: deleting gives it back`);
+
+      // 2. A line without a lot on a product whose lots are exhausted used to lower only the catalogue.
+      const empty = await seed(0, [0]);
+      const noLot = await call(type, 'POST', payload([line(empty.id, 5000)]));
+      assert.deepEqual(await stock(empty.id), same(-5000), `${type}: line without lot`);
+      await setStatus(type, noLot.id, 'Annulé');
+      assert.deepEqual(await stock(empty.id), same(0), `${type}: line without lot cancelled`);
+
+      // 3. Negative quantity (correction / return on a sale) moves the lot in the other direction, symmetrically.
+      const negative = await seed(10, [10]);
+      const filler = await seed(100);
+      const correction = await call(type, 'POST', payload([line(negative.id, -4, { product_snapshot_id: negative.lots[0] }), line(filler.id, 5)]));
+      assert.deepEqual(await stock(negative.id), same(14), `${type}: negative line adds`);
+      await setStatus(type, correction.id, 'Annulé');
+      assert.deepEqual(await stock(negative.id), same(10), `${type}: negative line cancelled`);
+
+      // 4. Turning a sale into an avoir gives the stock back once; the bon then no longer moves stock.
+      const returned = await seed(20, [20]);
+      const sold = await call(type, 'POST', payload([line(returned.id, 10, { product_snapshot_id: returned.lots[0] })]));
+      assert.deepEqual(await stock(returned.id), same(10));
+      await call(type, 'POST', { created_by: 1 }, sold.id + '/mark-avoir');
+      assert.deepEqual(await stock(returned.id), same(20), `${type}: avoir gives back`);
+      await call(type, 'POST', { created_by: 1 }, sold.id + '/mark-avoir', 409);
+      await setStatus(type, sold.id, 'Annulé');
+      await call(type, 'DELETE', undefined, sold.id);
+      assert.deepEqual(await stock(returned.id), same(20), `${type}: second avoir, cancel or delete of an « Avoir » bon give nothing back again`);
+      const cancelled = await call(type, 'POST', payload([line(returned.id, 1, { product_snapshot_id: returned.lots[0] })], { statut: 'Annulé' }));
+      await call(type, 'POST', { created_by: 1 }, cancelled.id + '/mark-avoir', 409);
+      assert.deepEqual(await stock(returned.id), same(20), `${type}: a cancelled bon cannot become an avoir`);
+    }
+
+    // 5. The user's example: stock 0, a bon de sortie of 5000 gives -5000; cancelling it gives 0, not -10000.
+    const example = await seed(0);
+    const sortie = await call('Sortie', 'POST', payload([line(example.id, 5000)]));
+    assert.deepEqual(await stock(example.id), same(-5000));
+    await setStatus('Sortie', sortie.id, 'Annulé');
+    assert.deepEqual(await stock(example.id), same(0), 'cancelled sale of 5000');
+
+    // A purchase (Commande) of 5000 adds 5000; two sales duplicated from it take 5000 each;
+    // cancelling the purchase then really leaves -10000 (two sales, no purchase); cancelling the sales gives 0.
+    const purchase = await call('Commande', 'POST', payload([line(example.id, 5000)]));
+    assert.deepEqual(await stock(example.id), same(5000), 'purchase of 5000');
+    const [purchaseItems] = await connection.query('SELECT product_id,variant_id,unit_id,quantite,prix_unitaire,total,product_snapshot_id FROM commande_items WHERE bon_commande_id=?', [purchase.id]);
+    const duplicated = [];
+    for (let i = 0; i < 2; i++) {
+      duplicated.push(await call('Sortie', 'POST', payload(purchaseItems.map(item => ({ ...item })), { allocate_stock_snapshots: true, duplicate_source_type: 'Commande' })));
+    }
+    assert.deepEqual(await stock(example.id), same(-5000), 'two duplicated sales of 5000');
+    await setStatus('Commande', purchase.id, 'Annulé');
+    assert.deepEqual(await stock(example.id), same(-10000), 'purchase cancelled while both sales stay');
+    for (const bon of duplicated) await setStatus('Sortie', bon.id, 'Annulé');
+    assert.deepEqual(await stock(example.id), same(0), 'everything cancelled');
+
+    // 6. An avoir client cancelled after its returned units were sold takes them back, even below zero.
+    const back = await seed(0, [0]);
+    const avoir = await call('Avoir', 'POST', payload([line(back.id, 10, { product_snapshot_id: back.lots[0] })]));
+    assert.deepEqual(await stock(back.id), same(10));
+    await call('Sortie', 'POST', payload([line(back.id, 10, { product_snapshot_id: back.lots[0] })]));
+    assert.deepEqual(await stock(back.id), same(0));
+    await setStatus('Avoir', avoir.id, 'Annulé');
+    assert.deepEqual(await stock(back.id), same(-10), 'cancelled avoir');
+    console.log('STOCK_LIFECYCLE_PASSED');
+  } finally {
+    if (server) await new Promise(resolve => server.close(resolve));
+    Object.assign(pool, saved);
+    await connection.rollback().catch(() => {});
+    await connection.query('USE `' + sourceDb + '`');
+    assert.match(fixture, /^boukir_stock_lifecycle_test_\d+$/);
+    if (fixtureCreated) await connection.query('DROP DATABASE IF EXISTS `' + fixture + '`');
+    connection.release();
+    await pool.end();
+  }
+});

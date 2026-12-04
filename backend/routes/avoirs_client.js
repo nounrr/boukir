@@ -7,7 +7,7 @@ import express from 'express';
 import pool from '../db/pool.js';
 import { forbidRoles } from '../middleware/auth.js';
 import { verifyToken } from '../middleware/auth.js';
-import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 
 const router = express.Router();
@@ -224,6 +224,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       items = await allocateDuplicateReturnItems(connection,items,req.body?.duplicate_source_type);
     }
 
+    items = await attachLatestStockLots(connection, items);
     const [resAvoir] = await connection.execute(`
       INSERT INTO avoirs_client (
         date_creation, client_id, fournisseur_id, vendre_au_fournisseur, phone,
@@ -403,6 +404,7 @@ router.put('/:id', async (req, res) => {
         lieu_chargement = ?, adresse_livraison = ?, montant_total = ?, statut = ?, isNotCalculated = ?
       WHERE id = ?
     `, [date_creation, cId, fId, vendreAuFournisseur, phone, lieu, adresse_livraison ?? null, montant_total, st, isNotCalculated, id]);
+    items = await attachLatestStockLots(connection, items);
 
     // ✅ bonne colonne FK pour purge des items
     await connection.execute('DELETE FROM avoir_client_items WHERE avoir_client_id = ?', [id]);
@@ -441,7 +443,7 @@ router.put('/:id', async (req, res) => {
       for (const oldItem of oldItemsStock) {
         if (oldItem.product_snapshot_id) {
           await connection.execute(
-            'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
             [Number(oldItem.quantite) || 0, oldItem.product_snapshot_id]
           );
         }
@@ -557,7 +559,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       for (const sit of itemsStock) {
         if (sit.product_snapshot_id) {
           if (enteringCancelled) {
-            await connection.execute('UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
+            await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           } else {
             await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           }
@@ -636,7 +638,7 @@ router.delete('/:id', async (req, res) => {
       // Deduct snapshot quantities (reverse avoir)
       for (const sit of itemsStock) {
         if (sit.product_snapshot_id) {
-          await connection.execute('UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
+          await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
         }
       }
     }

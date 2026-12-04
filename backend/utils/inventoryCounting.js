@@ -54,7 +54,16 @@ export async function loadCountUnits(db, productId) {
  const [units] = await db.query(`SELECT id, unit_name, conversion_factor FROM product_units
   WHERE product_id = ? AND conversion_factor > 0 ORDER BY conversion_factor, id`, [id]);
  const base = String(product.base_unit || 'u');
- return { base_unit: base, units: [{ id: null, name: base, factor: 1 }, ...units.map(unit => ({ id: Number(unit.id), name: String(unit.unit_name || `Unité #${unit.id}`), factor: Number(unit.conversion_factor) }))] };
+ // Only this product's units, each once: a repeated unit (same name and factor) or a copy of the base unit is not offered twice.
+ const key = (name, factor) => `${String(name).trim().toLocaleLowerCase('fr')}|${Number(factor)}`;
+ const seen = new Set([key(base, 1)]);
+ const list = [{ id: null, name: base, factor: 1 }];
+ for (const unit of units) {
+  const item = { id: Number(unit.id), name: String(unit.unit_name || `Unité #${unit.id}`), factor: Number(unit.conversion_factor) };
+  if (seen.has(key(item.name, item.factor))) continue;
+  seen.add(key(item.name, item.factor)); list.push(item);
+ }
+ return { base_unit: base, units: list };
 }
 export const hashCountToken = token => createHash('sha256').update(token).digest('hex');
 export const validCountToken = token => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);

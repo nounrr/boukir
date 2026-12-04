@@ -14,6 +14,8 @@ interface DevisTransformModalProps {
   onClose: () => void;
   devis: any; // Le devis à transformer
   onTransformComplete?: () => void;
+  /** Opens the duplication to a supplier order, priced at purchase cost. */
+  onTransformToCommande?: (devis: any) => void;
 }
 
 const DevisTransformModal: React.FC<DevisTransformModalProps> = ({
@@ -21,6 +23,7 @@ const DevisTransformModal: React.FC<DevisTransformModalProps> = ({
   onClose,
   devis,
   onTransformComplete,
+  onTransformToCommande,
 }) => {
   const { user } = useSelector((state: RootState) => state.auth);
   const [transformDevis, { isLoading: isTransforming } ] = useTransformDevisMutation();
@@ -179,6 +182,17 @@ const DevisTransformModal: React.FC<DevisTransformModalProps> = ({
                     Transformer en Bon de Sortie (avec client)
                   </button>
                 </>
+              )}
+
+              {onTransformToCommande && (
+                <button
+                  type="button"
+                  onClick={() => onTransformToCommande(devis)}
+                  className="w-full px-4 py-3 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors"
+                >
+                  Transformer en Bon de Commande (fournisseur)
+                  <span className="block text-xs font-normal text-amber-50">Aux prix d’achat, avec le fournisseur à choisir</span>
+                </button>
               )}
             </div>
           )}

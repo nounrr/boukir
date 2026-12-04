@@ -1,3 +1,5 @@
+import { stockSnapshotEligibilitySql } from './stockSnapshotEligibility.js';
+
 export function buildProductDeltaMap(items = [], multiplier = 1) {
   const map = new Map();
   if (!Array.isArray(items)) return map;
@@ -131,23 +133,60 @@ export async function applyStockDeltas(connection, deltaMaps, updatedBy = null) 
   );
 }
 
+// A bon moves stock unless it is cancelled, or was turned into an avoir: the
+// avoir created by « mark-avoir » then carries the stock given back.
+export function bonMovesStock(statut) {
+  const value = String(statut ?? '').trim().toLowerCase();
+  return !value.includes('annul') && value !== 'avoir';
+}
+
+// Lines without a lot leave the displayed stock (sum of lots) behind the
+// catalogue quantity. When the product already has lots, book such a line on
+// its latest active lot, as the bon form does for quantities beyond the stock.
+export async function attachLatestStockLots(connection, items = []) {
+  if (!Array.isArray(items) || !items.length) return items;
+  const missing = items.filter((item) => !(Number(item?.product_snapshot_id) > 0) && Number(item?.product_id) > 0
+    && Number.isFinite(Number(item?.quantite)) && Number(item.quantite) !== 0);
+  if (!missing.length) return items;
+  const productIds = [...new Set(missing.map((item) => Number(item.product_id)))];
+  const [lots] = await connection.query(
+    `SELECT ps.id, ps.product_id, ps.variant_id FROM product_snapshot ps
+      WHERE ps.product_id IN (?) AND ${stockSnapshotEligibilitySql('ps')}
+      ORDER BY ps.created_at DESC, ps.id DESC`,
+    [productIds]
+  );
+  const latest = new Map();
+  for (const lot of lots) {
+    const key = `${Number(lot.product_id)}:${Number(lot.variant_id || 0)}`;
+    if (!latest.has(key)) latest.set(key, Number(lot.id));
+  }
+  return items.map((item) => {
+    if (!missing.includes(item)) return item;
+    const lotId = latest.get(`${Number(item.product_id)}:${Number(item.variant_id || 0)}`);
+    return lotId ? { ...item, product_snapshot_id: lotId } : item;
+  });
+}
+
+// Lots move by exactly the bon quantity, never floored at zero: a cancellation
+// or a deletion gives back exactly what the bon took, so a lot can show a
+// negative stock (sold before it arrived) instead of inventing stock later.
 export async function decrementSnapshotQuantities(connection, items = []) {
   const quantities = new Map();
   for (const item of Array.isArray(items) ? items : []) {
     const snapshotId = Number(item?.product_snapshot_id);
     const quantity = Number(item?.quantite);
     if (!Number.isInteger(snapshotId) || snapshotId <= 0) continue;
-    if (!Number.isFinite(quantity) || quantity <= 0) continue;
+    if (!Number.isFinite(quantity) || quantity === 0) continue;
     quantities.set(snapshotId, (quantities.get(snapshotId) || 0) + quantity);
   }
   const snapshotIds = [...quantities.keys()].sort((a, b) => a - b);
   if (!snapshotIds.length) return;
 
-  await connection.execute('SELECT id FROM product_snapshot WHERE id IN (?) FOR UPDATE', [snapshotIds]);
+  await connection.query('SELECT id FROM product_snapshot WHERE id IN (?) FOR UPDATE', [snapshotIds]);
   const cases = [];
   const params = [];
   for (const snapshotId of snapshotIds) {
-    cases.push('WHEN ? THEN GREATEST(quantite - ?, 0)');
+    cases.push('WHEN ? THEN quantite - ?');
     params.push(snapshotId, quantities.get(snapshotId));
   }
   await connection.query(

@@ -5621,6 +5621,13 @@ const BonsPage = () => {
             onTransformComplete={() => {
               // Rafraîchir les données ou effectuer d'autres actions après la transformation
             }}
+            onTransformToCommande={(devis) => {
+              setIsDevisTransformModalOpen(false);
+              setSelectedDevisToTransform(null);
+              openDuplicateModal({ ...devis, type: devis.type || 'Devis' });
+              setDuplicateType('fournisseur');
+              setSelectedContactForDuplicate('');
+            }}
           />
         )}
 

@@ -6,7 +6,7 @@ import express from 'express';
 import pool from '../db/pool.js';
 import { verifyToken, forbidRoles } from '../middleware/auth.js';
 import { canManageBon, canValidate } from '../utils/permissions.js';
-import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
 
 const router = express.Router();
 
@@ -209,6 +209,7 @@ router.post('/', verifyToken, forbidRoles('ChefChauffeur'), async (req, res) => 
       items = await allocateDuplicateSaleItems(connection,items,req.body?.duplicate_source_type);
     }
 
+    items = await attachLatestStockLots(connection, items);
     const [ins] = await connection.execute(`
       INSERT INTO avoirs_fournisseur (
         date_creation, fournisseur_id, phone, lieu_chargement, adresse_livraison, montant_total, statut, created_by, isNotCalculated
@@ -252,7 +253,7 @@ router.post('/', verifyToken, forbidRoles('ChefChauffeur'), async (req, res) => 
       for (const item of items) {
         if (item.product_snapshot_id) {
           await connection.execute(
-            'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );
         }
@@ -386,6 +387,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         date_creation = ?, fournisseur_id = ?, phone = ?, lieu_chargement = ?, adresse_livraison = ?, montant_total = ?, statut = ?, isNotCalculated = ?
       WHERE id = ?
     `, [date_creation, fId, phone, lieu, adresseLiv, montant_total, st, isNotCalculated, id]);
+    items = await attachLatestStockLots(connection, items);
 
     await connection.execute('DELETE FROM avoir_fournisseur_items WHERE avoir_fournisseur_id = ?', [id]);
 
@@ -437,7 +439,7 @@ router.put('/:id', verifyToken, async (req, res) => {
       for (const item of items) {
         if (item.product_snapshot_id) {
           await connection.execute(
-            'UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?',
+            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
             [Number(item.quantite) || 0, item.product_snapshot_id]
           );
         }
@@ -541,7 +543,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
           if (enteringCancelled) {
             await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           } else {
-            await connection.execute('UPDATE product_snapshot SET quantite = GREATEST(quantite - ?, 0) WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
+            await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [Number(sit.quantite) || 0, sit.product_snapshot_id]);
           }
         }
       }
