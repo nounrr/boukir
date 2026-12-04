@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import pool, { requestContext } from '../db/pool.js';
 import { checkUserAccess } from './accessSchedule.js';
@@ -19,13 +20,23 @@ export function getJwtSecret() {
   return secret;
 }
 
+function inventoryCountSecret() {
+  return createHmac('sha256', getJwtSecret()).update('inventory-count-session').digest();
+}
+
+export function signInventoryCountToken(identity, sessionId) {
+  return jwt.sign({ ...identity, inventory_count_id: String(sessionId) }, inventoryCountSecret(), { expiresIn: '8h' });
+}
+
 export function verifyToken(req, res, next) {
   if (req.user?._currentUserValidated) return next();
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
   if (!token) return res.status(401).json({ message: 'Token manquant' });
   try {
-    const payload = jwt.verify(token, getJwtSecret());
+    const countId = req.countSession ? String(req.countSession.id) : undefined;
+    const payload = jwt.verify(token, countId ? inventoryCountSecret() : getJwtSecret());
+    if (payload.inventory_count_id !== countId) return res.status(401).json({ message: 'Session non autorisée pour cette page' });
     req.user = payload;
     // Met à jour le contexte d'audit si présent
     const store = requestContext.getStore();
@@ -63,7 +74,7 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
         await ensureEmployeePagePermissionSchema();
         await ensureChargePermissionSchema();
         const [rows] = await pool.query(
-          `SELECT id, cin, role, acces_commentaires_clients, acces_rappels_clients,
+          `SELECT id, cin, role, nom_complet, acces_commentaires_clients, acces_rappels_clients,
                   acces_avis_maalem, moderation_avis_maalem,
                   restauration_avis_maalem, details_prives_avis_maalem,
                   acces_gestion_absences, acces_statistiques_absences,
@@ -83,6 +94,7 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
           charge_permissions: normalizeChargePermissions(employee),
           id: employee.id,
           cin: employee.cin,
+          nom_complet: employee.nom_complet,
           role: employee.role,
           acces_commentaires_clients: employee.acces_commentaires_clients,
           acces_rappels_clients: employee.acces_rappels_clients,

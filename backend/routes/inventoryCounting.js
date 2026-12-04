@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import pool from '../db/pool.js';
-import { verifyToken, requireRoles } from '../middleware/auth.js';
-import { randomBytes } from 'node:crypto';
+import { verifyToken, verifyCurrentUserWithSchedule, requireRoles } from '../middleware/auth.js';
+import { loginEmployee } from './auth.js';
+import { enforceWeeklyPasswordChange } from '../middleware/passwordPolicy.js';
 import { canViewInternalPrices } from '../utils/internalPricePermissions.js';
 import { enrichCountItems } from '../utils/inventoryCountValuation.js';
 import { ensureInventoryCountSchema, findPublicCountSession, publicCountSession, appendCountEntry,
- parseCountCin, changePublicCountEntry, buildCountSearch, loadCountUnits, createCountSession, mapCountSession, positiveCountId, countError, hashCountToken, countLink, groupCountSummary } from '../utils/inventoryCounting.js';
+ parseCountCin, changePublicCountEntry, buildCountSearch, loadCountUnits, createCountSession, mapCountSession, positiveCountId, countError, groupCountSummary } from '../utils/inventoryCounting.js';
 
 function pagination(query, limit = 50) {
  const page = Number(query.page || 1);
@@ -16,12 +17,14 @@ const SESSION_SELECT = `SELECT s.*, COUNT(e.id) AS entry_count, COUNT(DISTINCT e
  COUNT(DISTINCT e.participant_key) AS participant_count, COALESCE(SUM(e.quantity), 0) AS total_quantity
  FROM inventory_count_sessions s LEFT JOIN inventory_count_entries e ON e.session_id = s.id`;
 
-export function createInventoryCountRouters(db = pool) {
+export function createInventoryCountRouters(db = pool, authenticateEmployee = verifyCurrentUserWithSchedule) {
  const publicRouter = Router(), adminRouter = Router();
  publicRouter.use((_req, res, next) => { res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); next(); });
  publicRouter.use('/:token', async (req, _res, next) => {
   try { req.countSession = await findPublicCountSession(db, req.params.token); next(); } catch (error) { next(error); }
  });
+ publicRouter.post('/:token/login', loginEmployee);
+ publicRouter.use('/:token', authenticateEmployee, enforceWeeklyPasswordChange);
  publicRouter.get('/:token', (req, res) => res.json({ session: publicCountSession(req.countSession) }));
  publicRouter.get('/:token/products', async (req, res, next) => {
   try {
@@ -37,12 +40,12 @@ export function createInventoryCountRouters(db = pool) {
   try { res.json(await loadCountUnits(db, req.params.productId)); } catch (error) { next(error); }
  });
  publicRouter.post('/:token/entries', async (req, res, next) => {
-  try { const result = await appendCountEntry(db, req.countSession, req.body); res.status(result.replayed ? 200 : 201).json(result); }
+  try { const result = await appendCountEntry(db, req.countSession, { ...req.body, cin: req.user.cin, name: req.user.nom_complet }); res.status(result.replayed ? 200 : 201).json(result); }
   catch (error) { next(error); }
  });
  publicRouter.post('/:token/history', async (req, res, next) => {
   try {
-   const { key } = parseCountCin(req.body?.cin);
+   const { key } = parseCountCin(req.user.cin);
    const [rows] = await db.query(`SELECT id, entity_key, product_id, variant_id, product_label AS designation,
     variant_label AS variant_name, reference, participant_name AS name, quantity, unit_name, unit_quantity, created_at
     FROM inventory_count_entries WHERE session_id = ? AND participant_key = ? ORDER BY id DESC`, [req.countSession.id, key]);
@@ -50,7 +53,7 @@ export function createInventoryCountRouters(db = pool) {
   } catch (error) { next(error); }
  });
  for (const method of ['patch', 'delete']) publicRouter[method]('/:token/entries/:id', async (req, res, next) => {
-  try { res.json(await changePublicCountEntry(db, req.countSession, req.params.id, req.body, method === 'delete')); }
+  try { res.json(await changePublicCountEntry(db, req.countSession, req.params.id, { ...req.body, cin: req.user.cin }, method === 'delete')); }
   catch (error) { next(error); }
  });
  publicRouter.use((_req, res) => res.status(404).json({ message: 'Lien de comptage indisponible.' }));
@@ -75,16 +78,6 @@ export function createInventoryCountRouters(db = pool) {
  adminRouter.post('/sessions', requireRoles('PDG', 'ManagerPlus'), async (req, res, next) => {
   try { res.set('Cache-Control', 'no-store').status(201).json(await createCountSession(db, req.body?.title, req.user.id)); }
   catch (error) { next(error); }
- });
- adminRouter.post('/sessions/:id/link', requireRoles('PDG', 'ManagerPlus'), async (req, res, next) => {
-  try {
-   const id = positiveCountId(req.params.id), session = await sessionById(id);
-   if (session.is_closed) throw countError('Rouvrez ce comptage avant de créer un nouveau lien.', 410);
-   const token = randomBytes(32).toString('base64url');
-   const [updated] = await db.query('UPDATE inventory_count_sessions SET token_hash = ? WHERE id = ? AND is_closed = 0', [hashCountToken(token), id]);
-   if (!updated.affectedRows) throw countError('Ce comptage est clôturé.', 410);
-   res.set('Cache-Control', 'no-store').json({ url: countLink(token) });
-  } catch (error) { next(error); }
  });
  adminRouter.patch('/sessions/:id', requireRoles('PDG', 'ManagerPlus'), async (req, res, next) => {
   try {

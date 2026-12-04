@@ -253,7 +253,7 @@ app.use((req, _res, next) => {
   );
 });
 
-// A counting link is its own capability. Finish before JWT/access logging.
+// Storefront counting has its own employee login and session-scoped token.
 app.use('/api/inventory-count/public', inventoryCountPublicRouter);
 
 // Optional authentication middleware (for public routes that benefit from auth data)

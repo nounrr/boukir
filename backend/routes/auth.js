@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import pagePasswordsRouter from './pagePasswords.js';
 import pool from '../db/pool.js';
-import { signToken, verifyToken } from '../middleware/auth.js';
+import { signInventoryCountToken, signToken, verifyToken } from '../middleware/auth.js';
 import { employeePasswordVersion, enforceWeeklyPasswordChange, getEmployeeWeeklyPasswordState, isEmployeePasswordSession } from '../middleware/passwordPolicy.js';
 import { checkUserAccess } from '../middleware/accessSchedule.js';
 import bcrypt from 'bcryptjs';
@@ -64,14 +64,16 @@ async function registerLoginFailure(key) {
 }
 
 // POST /api/auth/login
-router.post('/login', async (req, res, next) => {
+router.post('/login', loginEmployee);
+
+export async function loginEmployee(req, res, next) {
   try {
     await ensureInternalPricePermissionSchema();
     await ensurePurchaseHistoryPricePermissionSchema();
     await ensureEmployeePagePermissionSchema();
     await ensureChargePermissionSchema();
     const { cin, password } = req.body;
-    if (!cin || !password) return res.status(400).json({ message: 'CIN et mot de passe requis' });
+    if (typeof cin !== 'string' || !cin.trim() || typeof password !== 'string' || !password) return res.status(400).json({ message: 'CIN et mot de passe requis' });
     const attemptKey = loginAttemptKey(req, cin);
     const existingAttempt = await getLoginAttempt(attemptKey);
     if (existingAttempt?.count >= LOGIN_MAX_ATTEMPTS) {
@@ -127,6 +129,10 @@ router.post('/login', async (req, res, next) => {
     
     const user = { id: row.id, nom_complet: row.nom_complet, cin: row.cin, date_embauche: row.date_embauche, role: row.role, acces_prix_internes: row.acces_prix_internes, [PURCHASE_HISTORY_PRICE_COLUMN]: row[PURCHASE_HISTORY_PRICE_COLUMN] };
     const identity = { id: user.id, role: user.role, cin: user.cin, employee_password_version: passwordState.passwordVersion };
+    if (req.countSession) {
+      if (passwordChangeRequired) return res.status(403).json({ message: 'Changez votre mot de passe dans le back-office, puis reconnectez-vous ici.' });
+      return res.json({ name: user.nom_complet, token: signInventoryCountToken(identity, req.countSession.id) });
+    }
     const token = passwordChangeRequired
       ? signToken({ ...identity, weekly_password_change_week: passwordState.weekStart }, '15m')
       : signToken(identity);
@@ -141,7 +147,7 @@ router.post('/login', async (req, res, next) => {
       }
     });
   } catch (err) { next(err); }
-});
+}
 
 // GET /api/auth/me (requires Bearer token)
 router.get('/me', verifyToken, enforceWeeklyPasswordChange, async (req, res, next) => {

@@ -94,19 +94,23 @@ export function parseCountEntry(body) {
 export function publicCountSession(row) { return { id: Number(row.id), title: row.title }; }
 export function mapCountSession(row) {
  return { ...publicCountSession(row), is_closed: Number(row.is_closed) === 1, created_at: row.created_at,
- entry_count: Number(row.entry_count || 0), item_count: Number(row.item_count || 0), participant_count: Number(row.participant_count || 0), total_quantity: Number(row.total_quantity || 0) };
+ entry_count: Number(row.entry_count || 0), item_count: Number(row.item_count || 0), participant_count: Number(row.participant_count || 0), total_quantity: Number(row.total_quantity || 0), url: countLink('c' + row.id) };
 }
 export async function createCountSession(db, title, userId = null) {
  if (typeof title !== 'string' || !title.trim() || title.trim().length > 160 || /[\x00-\x1f\x7f]/.test(title)) throw countError('Nom du comptage requis (160 caractères maximum).');
  const token = randomBytes(32).toString('base64url');
  const [result] = await db.query('INSERT INTO inventory_count_sessions (title, token_hash, created_by) VALUES (?, ?, ?)', [title.trim(), hashCountToken(token), userId]);
  const [[row]] = await db.query('SELECT * FROM inventory_count_sessions WHERE id = ?', [result.insertId]);
- return { session: mapCountSession(row), url: countLink(token) };
+ return { session: mapCountSession(row), url: countLink('c' + row.id) };
 }
 export async function findPublicCountSession(db, token) {
- if (!validCountToken(token)) throw countError('Lien de comptage indisponible.', 404);
+ const short = /^c[1-9][0-9]{0,15}$/.test(token);
+ if (!short && !validCountToken(token)) throw countError('Lien de comptage indisponible.', 404);
  await ensureInventoryCountSchema(db);
- const [[row]] = await db.query('SELECT id, title, is_closed, token_hash FROM inventory_count_sessions WHERE token_hash = ? LIMIT 1', [hashCountToken(token)]);
+ const [[row]] = await db.query(
+  `SELECT id, title, is_closed, token_hash FROM inventory_count_sessions WHERE ${short ? 'id' : 'token_hash'} = ? LIMIT 1`,
+  [short ? token.slice(1) : hashCountToken(token)],
+ );
  if (!row) throw countError('Lien de comptage indisponible.', 404);
  if (Number(row.is_closed) === 1) throw countError('Ce comptage est clôturé.', 410);
  return row;

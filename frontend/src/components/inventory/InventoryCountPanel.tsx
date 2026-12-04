@@ -2,10 +2,10 @@ import { inventoryCountAmounts } from '../../utils/inventoryCountAmounts';
 import InventoryCountPdfButton from './InventoryCountPdfButton';
 import { useCanViewInternalPrices } from '../../hooks/useCanViewInternalPrices';
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Clipboard, History, Link2, Loader2, Plus, RefreshCw, Search, Users, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Clipboard, History, Loader2, Plus, RefreshCw, Search, Users, X } from 'lucide-react';
 import {
   useListInventoryCountSessionsQuery, useCreateInventoryCountSessionMutation,
-  useRotateInventoryCountLinkMutation, useCloseInventoryCountSessionMutation,
+  useCloseInventoryCountSessionMutation,
   useGetInventoryCountFinalQuery, useGetInventoryCountEntriesQuery,
 } from '../../store/api/inventoryCountingApi';
 import type { CountEntry, CountPagination, CountSession, CountSummaryItem } from '../../store/api/inventoryCountingApi';
@@ -69,7 +69,6 @@ export default function InventoryCountPanel({ canManage }: { canManage: boolean 
   const [historySearch, setHistorySearch] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
   useEffect(() => { const timer = window.setTimeout(() => { setHistoryQuery(historySearch.trim()); setHistoryPage(1); }, 300); return () => window.clearTimeout(timer); }, [historySearch]);
-  const [generatedLink, setGeneratedLink] = useState<{ id: number; url: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const linkInput = useRef<HTMLInputElement>(null);
   const { currentData: sessionsData, isLoading: loadingSessions, isFetching: fetchingSessions, isError: sessionsError, refetch: refreshSessions } = useListInventoryCountSessionsQuery(undefined, { pollingInterval: 30000 });
@@ -81,9 +80,8 @@ export default function InventoryCountPanel({ canManage }: { canManage: boolean 
   const summaryData = report ? { items: filteredItems.slice((page - 1) * 50, page * 50), pagination: { page, limit: 50, total: filteredItems.length } } : undefined;
   const { currentData: entriesData, isFetching: fetchingEntries, isError: entriesError, refetch: refreshEntries } = useGetInventoryCountEntriesQuery({ id: id || 0, entity_key: historyEntity?.key, page: historyPage, q: historyQuery || undefined }, { skip: !id || !showHistory, pollingInterval: showHistory ? 30000 : 0 });
   const [create, { isLoading: creating }] = useCreateInventoryCountSessionMutation();
-  const [rotate, { isLoading: rotating }] = useRotateInventoryCountLinkMutation();
   const [close, { isLoading: closing }] = useCloseInventoryCountSessionMutation();
-  const busy = creating || rotating || closing;
+  const busy = creating || closing;
   useEffect(() => { setPage(1); setSearch(''); setShowHistory(false); setHistoryEntity(null); setHistoryPage(1); setCopied(false); }, [id]);
 
   const createSession = async (event: React.FormEvent) => {
@@ -91,22 +89,18 @@ export default function InventoryCountPanel({ canManage }: { canManage: boolean 
     if (!title.trim() || busy) return;
     try {
       const result = await create({ title: title.trim() }).unwrap();
-      setCreatedSession(result.session); setSelectedId(result.session.id); setGeneratedLink({ id: result.session.id, url: result.url }); setCopied(false);
+      setCreatedSession(result.session); setSelectedId(result.session.id); setCopied(false);
     } catch (error) { showError(errorMessage(error)); }
-  };
-  const replaceLink = async () => {
-    if (!id || busy) return;
-    try { const result = await rotate(id).unwrap(); setGeneratedLink({ id, url: result.url }); setCopied(false); }
-    catch (error) { showError(errorMessage(error)); }
   };
   const toggleClosed = async () => {
     if (!selected || busy) return;
     try { const result = await close({ id: selected.id, is_closed: !selected.is_closed }).unwrap(); setCreatedSession(result.session); }
     catch (error) { showError(errorMessage(error)); }
   };
+  const activeLink = selected?.url;
   const copyLink = async () => {
-    if (!generatedLink || generatedLink.id !== id) return;
-    try { await navigator.clipboard.writeText(generatedLink.url); setCopied(true); }
+    if (!activeLink) return;
+    try { await navigator.clipboard.writeText(activeLink); setCopied(true); }
     catch {
       linkInput.current?.focus(); linkInput.current?.select();
       try { if (document.execCommand('copy')) setCopied(true); else throw new Error('copy unavailable'); }
@@ -115,15 +109,18 @@ export default function InventoryCountPanel({ canManage }: { canManage: boolean 
   };
   const refresh = () => { void refreshSessions(); if (id) void refreshSummary(); if (id && showHistory) void refreshEntries(); };
   const openHistory = (item?: CountSummaryItem) => { setHistoryEntity(item ? { key: item.entity_key, label: [item.designation, item.variant_name].filter(Boolean).join(' · ') } : null); setHistoryPage(1); setShowHistory(true); };
-  const activeLink = canManage && generatedLink?.id === id ? generatedLink : null;
 
   return <section className="overflow-hidden rounded-xl border border-indigo-200 bg-white shadow-sm" aria-labelledby="inventory-count-heading">
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5"><div><p className="mb-1 text-[11px] font-bold uppercase tracking-widest text-indigo-700">Comptage partagé</p><h2 id="inventory-count-heading" className="text-lg font-bold text-slate-950">Comptages par lien</h2><p className="mt-1 text-sm text-slate-600">Quantités déclarées par chaque personne, regroupées par produit ou variante.</p></div><button type="button" disabled={fetchingSessions || fetchingSummary} onClick={refresh} className={buttonClass}><RefreshCw size={15} className={fetchingSessions || fetchingSummary ? 'animate-spin' : ''} />Actualiser</button></header>
     {canManage && <form onSubmit={createSession} className="flex flex-col gap-3 border-b border-indigo-100 bg-indigo-50/50 p-4 sm:flex-row sm:items-end sm:px-5"><label className="min-w-0 flex-1 text-xs font-semibold text-indigo-950">Nom du nouveau comptage<input required maxLength={160} value={title} onChange={event => setTitle(event.target.value)} className={`${inputClass} mt-1.5`} /></label><button disabled={busy || !title.trim()} className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-50">{creating ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}Créer un lien de comptage</button></form>}
     {sessionsError ? <p role="alert" className="p-5 text-sm text-red-700">Impossible de charger les comptages. <button type="button" onClick={() => refreshSessions()} className="underline">Réessayer</button></p> : loadingSessions ? <p role="status" className="p-5 text-sm text-slate-600">Chargement des comptages…</p> : !id ? <div className="px-5 py-8 text-center"><Link2 className="mx-auto mb-3 text-indigo-400" size={24} /><p className="font-semibold text-slate-800">Aucun comptage par lien pour le moment.</p><p className="mt-1 text-sm text-slate-500">{canManage ? 'Créez un lien et partagez-le aux personnes qui comptent les produits.' : 'Un responsable peut créer un lien depuis cette page.'}</p></div> : <>
-      <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-4 sm:px-5"><label className="min-w-0 flex-1 text-xs font-semibold text-slate-600">Comptage consulté<select value={id} onChange={event => setSelectedId(Number(event.target.value))} className={`${inputClass} mt-1.5`}>{createdSession && !sessions.some(session => session.id === createdSession.id) && <option value={createdSession.id}>{createdSession.title}</option>}{sessions.map(session => <option key={session.id} value={session.id}>{session.title}{session.is_closed ? ' · Clôturé' : ''}</option>)}</select></label>{selected && <span className={`mb-2 inline-flex rounded-md px-2 py-1 text-xs font-bold ${selected.is_closed ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-800'}`}>{selected.is_closed ? 'Clôturé' : 'Ouvert aux saisies'}</span>}{canManage && selected && <div className="flex flex-wrap gap-2"><button type="button" disabled={busy || selected.is_closed} onClick={replaceLink} className={buttonClass}><Link2 size={15} />Remplacer le lien</button><button type="button" disabled={busy} onClick={toggleClosed} className={buttonClass}>{closing && <Loader2 size={15} className="animate-spin" />}{selected.is_closed ? 'Rouvrir les saisies' : 'Clôturer les saisies'}</button></div>}</div>
-      {activeLink && <div className="space-y-2 border-b border-indigo-100 bg-indigo-50/50 p-4 sm:px-5"><label className="block text-xs font-semibold text-indigo-950">Lien spécial à partager<input ref={linkInput} readOnly value={activeLink.url} onFocus={event => event.target.select()} className={`${inputClass} mt-1.5 font-mono text-xs`} /></label><div className="flex flex-wrap items-center gap-3"><button type="button" onClick={copyLink} className={buttonClass}>{copied ? <Check size={15} /> : <Clipboard size={15} />}{copied ? 'Lien copié' : 'Copier le lien'}</button><span aria-live="polite" className="text-xs text-indigo-800">Copiez le lien maintenant : il est affiché uniquement à sa génération.</span></div></div>}
-      {canManage && <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500 sm:px-5">Remplacer le lien invalide l’ancien. Clôturer le comptage bloque les nouvelles saisies et conserve les données.</p>}
+      <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-4 sm:px-5"><label className="min-w-0 flex-1 text-xs font-semibold text-slate-600">Comptage consulté<select value={id} onChange={event => setSelectedId(Number(event.target.value))} className={`${inputClass} mt-1.5`}>{createdSession && !sessions.some(session => session.id === createdSession.id) && <option value={createdSession.id}>{createdSession.title}</option>}{sessions.map(session => <option key={session.id} value={session.id}>{session.title}{session.is_closed ? ' · Clôturé' : ''}</option>)}</select></label>{selected && <span className={`mb-2 inline-flex rounded-md px-2 py-1 text-xs font-bold ${selected.is_closed ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-800'}`}>{selected.is_closed ? 'Clôturé' : 'Ouvert aux saisies'}</span>}{canManage && selected && <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={toggleClosed} className={buttonClass}>{closing && <Loader2 size={15} className="animate-spin" />}{selected.is_closed ? 'Rouvrir les saisies' : 'Clôturer les saisies'}</button></div>}</div>
+      {activeLink && <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2 sm:px-5">
+        <a href={activeLink} target="_blank" rel="noreferrer" className="text-xs font-semibold text-indigo-700 underline underline-offset-4">Ouvrir le lien de comptage</a>
+        <input ref={linkInput} readOnly value={activeLink} aria-label="Lien de comptage" onFocus={event => event.target.select()} className="min-w-0 max-w-full flex-1 rounded border border-slate-200 px-2 py-1 text-xs sm:max-w-72" />
+        <button type="button" onClick={copyLink} className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs font-semibold">{copied ? <Check size={13} /> : <Clipboard size={13} />}{copied ? 'Copié' : 'Copier'}</button>
+        <span className="sr-only" role="status">{copied ? 'Lien copié' : ''}</span>
+      </div>}
       <div className="border-b border-slate-200 p-4 sm:px-5"><InventoryCountPdfButton key={id} sessionId={id} report={report} /><p className="mt-2 text-xs text-slate-500">Tous les articles du comptage, avec leur quantité finale cumulée. Le PDF inclut toutes les pages, indépendamment de la recherche.</p></div>
       {selected && <div className="grid grid-cols-2 border-b border-slate-200 sm:grid-cols-4">{[{ label: 'Produits / variantes', value: selected.item_count }, { label: 'Personnes', value: selected.participant_count }, { label: 'Saisies enregistrées', value: selected.entry_count }, { label: 'Quantité déclarée', value: quantityLabel(selected.total_quantity) }].map(stat => <div key={stat.label} className="border-r border-slate-100 px-4 py-3"><p className="text-xs text-slate-500">{stat.label}</p><p className="mt-1 text-xl font-bold tabular-nums text-slate-950">{stat.value}</p></div>)}</div>}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 p-4 sm:px-5"><label className="min-w-0 flex-1 text-xs font-semibold text-slate-600">Rechercher un produit ou une variante<span className="relative mt-1.5 block"><Search size={16} className="pointer-events-none absolute left-3 top-3 text-slate-400" /><input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Désignation ou référence…" className={`${inputClass} pl-9`} /></span></label><button type="button" onClick={() => openHistory()} className={buttonClass}><History size={15} />Historique des saisies</button></div>
@@ -131,6 +128,6 @@ export default function InventoryCountPanel({ canManage }: { canManage: boolean 
       {summaryData && !summaryError && <CountPaginationControls pagination={summaryData.pagination} onPageChange={setPage} loading={fetchingSummary} />}
       {showHistory && <section aria-label="Historique des saisies de comptage" className="border-t-4 border-slate-100"><header className="flex items-start justify-between gap-3 p-4 sm:px-5"><div><h3 className="font-bold text-slate-900">Historique des saisies</h3><p className="mt-1 text-xs text-slate-500">{historyEntity?.label || 'Tous les produits et toutes les personnes'} · Chaque enregistrement est conservé.</p></div><button type="button" onClick={() => setShowHistory(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Fermer l’historique des saisies"><X size={17} /></button></header><div className="border-b border-slate-100 px-4 pb-3 sm:px-5"><label className="relative block"><span className="sr-only">Rechercher dans l’historique des saisies</span><Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input type="text" enterKeyHint="search" value={historySearch} onChange={event => setHistorySearch(event.target.value)} maxLength={120} placeholder="Rechercher : produit, variante, référence ou personne…" className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-9 text-sm focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-100" />{historySearch && <button type="button" onClick={() => setHistorySearch('')} aria-label="Effacer la recherche de l’historique" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X size={14} /></button>}</label>{historyQuery && entriesData && <p className="mt-1.5 text-xs text-slate-500" role="status">{entriesData.pagination.total} saisie{entriesData.pagination.total > 1 ? 's' : ''} trouvée{entriesData.pagination.total > 1 ? 's' : ''} pour « {historyQuery} »</p>}</div>{entriesError ? <p role="alert" className="p-4 text-sm text-red-700">Impossible de charger l’historique. <button type="button" onClick={() => refreshEntries()} className="underline">Réessayer</button></p> : !entriesData ? <p role="status" className="p-4 text-sm text-slate-600">Chargement des saisies…</p> : entriesData.entries.length ? <InventoryCountEntriesTable entries={entriesData.entries} /> : <p className="p-5 text-sm text-slate-500">{historyQuery ? 'Aucune saisie ne correspond à cette recherche.' : 'Aucune saisie à afficher.'}</p>}{entriesData && !entriesError && <CountPaginationControls pagination={entriesData.pagination} onPageChange={setHistoryPage} loading={fetchingEntries} />}</section>}
     </>}
-    <footer className="flex items-start gap-2 border-t border-slate-100 px-4 py-3 text-xs leading-relaxed text-slate-500 sm:px-5"><Users size={14} className="mt-0.5 shrink-0" />Les quantités d’une même personne s’additionnent à chaque enregistrement. Les noms sont déclarés lors du comptage ; les produits et leurs variantes restent séparés.</footer>
+    <footer className="flex items-start gap-2 border-t border-slate-100 px-4 py-3 text-xs leading-relaxed text-slate-500 sm:px-5"><Users size={14} className="mt-0.5 shrink-0" />Les quantités d’une même personne s’additionnent à chaque enregistrement. Les saisies sont associées au compte employé ; les produits et leurs variantes restent séparés.</footer>
   </section>;
 }

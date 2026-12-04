@@ -14,6 +14,7 @@ function fixture() {
   if(sql.includes('FROM product_units WHERE id = ? AND product_id'))return [Number(params[0])===40&&Number(params[1])===7?[{id:40,unit_name:'Boîte de 12',conversion_factor:'12.0000'}]:[]];
   if(sql.includes('FROM products WHERE id = ? AND COALESCE(is_deleted'))return [Number(params[0])===7?[{id:7,base_unit:'pièce'}]:[]];
   if(sql.includes('FROM product_units') && sql.includes('ORDER BY conversion_factor'))return [Number(params[0])===7?[{id:40,unit_name:'Boîte de 12',conversion_factor:'12.0000'}]:[]];
+  if(sql.includes('FROM inventory_count_sessions WHERE id = ? LIMIT 1'))return [String(params[0])==='1'?[{...session,is_closed:closed?1:0}]:[]];
   if(sql.includes('FROM inventory_count_sessions WHERE token_hash'))return [params[0]===currentHash?[{...session,is_closed:closed?1:0}]:[]];
   if(sql.includes('FROM inventory_count_sessions WHERE id = ? AND token_hash'))return [params[1]===currentHash?[{id:1,is_closed:closed?1:0}]:[]];
   if(sql.includes('FROM inventory_count_entries WHERE session_id = ? AND request_key'))return [entries.filter(row=>row.request_key===params[1])];
@@ -70,29 +71,35 @@ test('summary retains variant separation, same-name totals, decimals and zero qu
  const rows=[{entity_key:'p:7',product_id:7,variant_id:null,designation:'Produit',reference:'P7',name:'Ali',quantity:'3.500',entry_count:2},{entity_key:'p:7',product_id:7,variant_id:null,designation:'Produit',reference:'P7',name:'Sara',quantity:'3.000',entry_count:1},{entity_key:'p:7:v:3',product_id:7,variant_id:3,designation:'Produit',variant_name:'Rouge',reference:'V3',name:'Ali',quantity:'0.000',entry_count:1}];
  const items=groupCountSummary(rows);assert.equal(items.length,2);assert.equal(items[0].quantity,6.5);assert.equal(items[0].participants.length,2);assert.equal(items[1].quantity,0);assert.equal(items[1].entry_count,1);
 });
-test('new session returns a special link while storing only its hash',async()=>{
+test('new session returns a permanent short link and retains a legacy token hash',async()=>{
  let saved;
  const db={query:async(sql,params)=>{
   if(sql.startsWith('INSERT')){saved=params;return [{insertId:2}];}
   return [[{id:2,title:'Inventaire',is_closed:0}]];
  }};
  const result=await createCountSession(db,'Inventaire',1);const raw=result.url.split('/').at(-1);
- assert.ok(validCountToken(raw));assert.equal(saved[1],hashCountToken(raw));assert.notEqual(saved[1],raw);assert.match(result.url,/^https:\/\/boukirdiamond\.com\/fr\/comptage\//);
+ assert.equal(raw,'c2');assert.match(saved[1],/^[a-f0-9]{64}$/);assert.match(result.url,/^https:\/\/boukirdiamond\.com\/fr\/comptage\//);
 });
-test('HTTP special link bypasses login only for bounded public counting, staff management is protected',async t=>{
- const f=fixture(),{publicRouter,adminRouter}=createInventoryCountRouters(f.db);
- const app=express();app.use(express.json());app.use('/public',publicRouter);
- app.use((req,_res,next)=>{if(req.headers['x-test-role'])req.user={id:1,role:req.headers['x-test-role'],_currentUserValidated:true};next();});app.use('/admin',adminRouter);
+function testEmployee(req, res, next) {
+ const cin = req.headers['x-test-employee'];
+ if (!cin) return res.sendStatus(401);
+ req.user = { id: 1, role: 'Employé', cin, nom_complet: 'Ali Test' };
+ req.weeklyPasswordState = {};
+ next();
+}
+
+test('short and legacy links require employee authentication',async t=>{
+ const f=fixture(),{publicRouter,adminRouter}=createInventoryCountRouters(f.db,testEmployee);
+ const app=express();app.use(express.json());app.use('/public',publicRouter);app.use('/admin',adminRouter);
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));const url=`http://127.0.0.1:${server.address().port}`;
  assert.equal((await fetch(`${url}/public/unknown`)).status,404);
- const meta=await fetch(`${url}/public/${token}`);assert.equal(meta.status,200);assert.match(meta.headers.get('Cache-Control'),/no-store/);assert.deepEqual(await meta.json(),{session:{id:1,title:'Comptage test'}});
- const submit=()=>fetch(`${url}/public/${token}/entries`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body())});
- assert.equal((await submit()).status,201);assert.equal((await submit()).status,200);assert.equal(f.entries.length,1);
+ for (const link of ['c1', token]) {
+  assert.equal((await fetch(`${url}/public/${link}`)).status,401);
+  const meta=await fetch(`${url}/public/${link}`,{headers:{'x-test-employee':'AB12345'}});
+  assert.equal(meta.status,200);assert.match(meta.headers.get('Cache-Control'),/no-store/);
+  assert.deepEqual(await meta.json(),{session:{id:1,title:'Comptage test'}});
+ }
  assert.equal((await fetch(`${url}/admin/sessions`)).status,401);
- const rotate=role=>fetch(`${url}/admin/sessions/1/link`,{method:'POST',headers:{'x-test-role':role}});
- assert.equal((await rotate('Employé')).status,403);
- assert.equal((await rotate('ManagerPlus')).status,200);
- assert.equal((await fetch(`${url}/public/${token}`)).status,404);
 });
 
 test('final report exports every counted entity regardless of search/page and respects price access', async t => {
@@ -133,13 +140,13 @@ test('CIN normalizes identity independently of name, and rejects malformed ident
 });
 
 test('returning by CIN restores full personal history, edits/deletes only owned entries and updates totals', async t => {
- const f=fixture(), {publicRouter, adminRouter}=createInventoryCountRouters(f.db), app=express();
+ const f=fixture(), {publicRouter, adminRouter}=createInventoryCountRouters(f.db,testEmployee), app=express();
  app.use(express.json());app.use('/public',publicRouter);
  app.use((req,_res,next)=>{ req.user={id:1,role:'PDG',_currentUserValidated:true};next(); });app.use('/admin',adminRouter);
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
  t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
  const base=`http://127.0.0.1:${server.address().port}`;
- const send=(path,method,body)=>fetch(`${base}/public/${token}${path}`,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const send=(path,method,body)=>fetch(`${base}/public/${token}${path}`,{method,headers:{'Content-Type':'application/json','x-test-employee':path==='/entries'?(body.cin || 'AB12345'):'AB12345'},body:JSON.stringify({...body,cin:'FORGED',name:'Forged name'})});
  const first=await (await send('/entries','POST',body({cin:'AB12345'}))).json();
  await send('/entries','POST',body({cin:'AB12345',quantity:'1.25',variant_id:3,request_key:'request-key-second'}));
  const other=await (await send('/entries','POST',body({cin:'CD98765',request_key:'request-key-other'}))).json();

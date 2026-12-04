@@ -6,7 +6,7 @@ import jwt from 'jsonwebtoken';
 import pool from '../db/pool.js';
 import { signToken, verifyToken } from '../middleware/auth.js';
 import { employeePasswordVersion, enforceWeeklyPasswordChange } from '../middleware/passwordPolicy.js';
-import authRouter from './auth.js';
+import authRouter, { loginEmployee } from './auth.js';
 
 test('the weekly password change requires a new CIN and password login before allowing a reset', async t => {
   const previousSecret = process.env.JWT_SECRET;
@@ -50,6 +50,14 @@ test('the weekly password change requires a new CIN and password login before al
   const app = express();
   app.use(express.json());
   app.use('/api/auth', authRouter);
+  app.post('/api/count/:id/login', (req, _res, next) => {
+    req.countSession = { id: req.params.id };
+    next();
+  }, loginEmployee);
+  app.get('/api/count/:id', (req, _res, next) => {
+    req.countSession = { id: req.params.id };
+    next();
+  }, verifyToken, enforceWeeklyPasswordChange, (_req, res) => res.json({ ok: true }));
   app.get('/api/private', verifyToken, enforceWeeklyPasswordChange, (_req, res) => res.json({ ok: true }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -79,6 +87,8 @@ test('the weekly password change requires a new CIN and password login before al
   assert.equal(writes, 0);
   assert.equal((await request('auth/login', null, { cin: employee.cin, password: 'incorrect' })).status, 401);
 
+  assert.equal((await request('count/5/login', null, { cin: employee.cin, password: 'ancien-07' })).status, 403);
+
   const loggedIn = await request('auth/login', null, { cin: employee.cin, password: 'ancien-07' });
   assert.equal(loggedIn.status, 200);
   const login = await loggedIn.json();
@@ -100,4 +110,11 @@ test('the weekly password change requires a new CIN and password login before al
   assert.equal((await request('private', oldSession)).status, 403);
   assert.equal((await request('private', login.token)).status, 403);
   assert.equal((await request('auth/change-password', token, newPassword)).status, 400, 'manual change still requires the old password');
+  const countLogin = await request('count/5/login', null, { cin: employee.cin, password: 'nouveau-07' });
+  assert.equal(countLogin.status, 200);
+  const countToken = (await countLogin.json()).token;
+  assert.equal((await request('count/5', countToken)).status, 200);
+  assert.equal((await request('count/6', countToken)).status, 401);
+  assert.equal((await request('private', countToken)).status, 401);
+
 });
