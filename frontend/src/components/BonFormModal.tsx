@@ -4,7 +4,8 @@ import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCr
 import { isOnlyBonReduction } from '../../../shared/bonReduction.js';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
 import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
-import { snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
+import { mergeBonSnapshotProducts, snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
+import { withBonCatalogPurchasePrices } from '../utils/bonCatalogPurchasePrices';
 import { selectRequiredBonVariant } from '../utils/bonRequiredVariant';
 import PurchasePriceIncreaseAlert from './PurchasePriceIncreaseAlert';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
@@ -245,6 +246,11 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
                   e.preventDefault();
                   setHighlightIndex((i) => Math.max((i < 0 ? 0 : i) - 1, 0));
                 } else if (e.key === 'Enter') {
+                  if (loading) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                  }
                   if (highlightIndex >= 0 && filteredOptions[highlightIndex]) {
                     const opt = filteredOptions[highlightIndex];
                     if (!opt.disabled) {
@@ -760,7 +766,8 @@ const resolveItemCostContext = (
         })
         .sort((a: any, b: any) => (Number(a?.fifo_priority) || 999) - (Number(b?.fifo_priority) || 999))
     : [];
-  const snapshot = explicitSnapshot || mergedSnapshots[0] || null;
+  const snapshot = explicitSnapshot || mergedSnapshots[0]
+    || findLatestSnapshotForProductVariant(snapshotProducts, item?.product_id, variantId);
   const variant = variantId && product?.variants?.length
     ? (product.variants as any[]).find((v: any) => String(v?.id) === String(variantId)) || null
     : null;
@@ -797,7 +804,7 @@ const resolveItemCostContext = (
 
   const basePA = snapshotPA || variantPA || productPA || itemPA || 0;
   const isService = isServiceItem(item, product, snapshot);
-  const baseCR = isService ? 0 : (averageSnapshotCR ?? (variantCR || productCR || snapshotCR || itemCR || basePA || 0));
+  const baseCR = isService ? 0 : (averageSnapshotCR ?? (snapshotCR || variantCR || productCR || itemCR || basePA || 0));
 
   return {
     product,
@@ -1342,6 +1349,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   const [heavyDataReady, setHeavyDataReady] = useState<boolean>(() => loadImmediately);
   const [productSearchTerm, setProductSearchTerm] = useState('');
   const [selectedProductCache, setSelectedProductCache] = useState<Record<string, any>>({});
+  const [selectedSnapshotCache, setSelectedSnapshotCache] = useState<any[]>([]);
   const debouncedProductSearchTerm = useDebouncedValue(productSearchTerm.trim(), 250);
   // Listes de CONTACTS (clients/fournisseurs complets) : même en édition on NE charge
   // PAS toute la liste — le contact déjà choisi est récupéré par son ID (GET /contacts/:id).
@@ -1349,7 +1357,10 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   useEffect(() => {
     // Quand on rouvre le formulaire, repartir de l'état initial.
     setHeavyDataReady(loadImmediately);
-    if (!isOpen) setSelectedProductCache({});
+    if (!isOpen) {
+      setSelectedProductCache({});
+      setSelectedSnapshotCache([]);
+    }
   }, [isOpen, loadImmediately]);
   // N'attacher les déclencheurs d'interaction que tant qu'au moins une liste reste à charger.
 
@@ -1463,7 +1474,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
     { q: debouncedProductSearchTerm, limit: 120 },
     { skip: !remoteProductSearchEnabled || !useSnapshotPricing }
   );
-  const products = heavyDataReady
+  const catalogProducts = heavyDataReady
     ? allProducts
     : mergeProductsById(
         mergeProductsById(
@@ -1472,9 +1483,15 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
         ),
         currentBaseUnits
       );
-  const snapshotProducts = heavyDataReady ? allSnapshotProducts : searchedSnapshotProducts;
-  const productSelectLoading = !heavyDataReady && remoteProductSearchEnabled && (
-    useSnapshotSelection ? isSearchingSnapshotProducts : isSearchingProducts
+  const products = useMemo(() => catalogProducts.map((product: any) => withBonCatalogPurchasePrices(product)), [catalogProducts]);
+  const snapshotProducts = useMemo(
+    () => heavyDataReady ? allSnapshotProducts : mergeBonSnapshotProducts(selectedSnapshotCache, searchedSnapshotProducts),
+    [heavyDataReady, allSnapshotProducts, selectedSnapshotCache, searchedSnapshotProducts]
+  );
+  // Commande/Devis also need the purchase lots before a product can be selected.
+  const productSelectLoading = !heavyDataReady && (
+    productSearchTerm.trim() !== debouncedProductSearchTerm ||
+    (remoteProductSearchEnabled && (isSearchingProducts || (useSnapshotPricing && isSearchingSnapshotProducts)))
   );
 
   // Smart filtering for snapshot products:
@@ -6358,6 +6375,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
 
                                       if (product) {
                                         const catalog = (products as any[]).find((entry: any) => String(entry.id) === String(product.id)) || product;
+                                        if (!product.snapshot_id && !product._isMerged) product = withBonCatalogPurchasePrices(product, catalog);
                                         const selection = selectRequiredBonVariant(product, selectedVariant, catalog);
                                         product = selection.product;
                                         selectedVariant = selection.variant;
@@ -6374,6 +6392,10 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                             ...previous,
                                             [String(product.id)]: selectedCatalogProduct,
                                           }));
+                                          setSelectedSnapshotCache((previous) => mergeBonSnapshotProducts(
+                                            previous.filter((entry: any) => String(entry.id) !== String(product.id)),
+                                            snapshotProducts.filter((entry: any) => String(entry.id) === String(product.id))
+                                          ));
                                           // 🔍 DEBUG: Product selection
                                           console.log('🟢 [PRODUCT SELECT]', {
                                             row: index,
