@@ -16,6 +16,7 @@ export type GoogleMapsApi = {
     InfoWindow: new () => { setContent: (content: HTMLElement) => void; open: (options: Record<string, unknown>) => void; close: () => void };
     SymbolPath: { CIRCLE: unknown };
     Point: new (x: number, y: number) => unknown;
+    Size: new (width: number, height: number) => unknown;
     event: { clearInstanceListeners: (target: unknown) => void; addListenerOnce: (target: unknown, name: string, callback: () => void) => MapsListener };
     Geocoder: new () => { geocode: (request: { address: string; region?: string }) => Promise<{ results: { geometry: { location: { lat: () => number; lng: () => number } } }[] }> };
   };
