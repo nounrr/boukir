@@ -241,9 +241,9 @@ async function loadAverageSnapshotCoutRevient(productIds) {
     `SELECT
        ps.product_id,
        ps.variant_id,
-       SUM(COALESCE(ps.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient_moyen
+       SUM(COALESCE(ci.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient_moyen
      FROM product_snapshot ps
-     JOIN commande_items ci ON ci.product_snapshot_id = ps.id
+     JOIN inventory_cost_quantities ci ON ci.product_snapshot_id = ps.id
      WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
        AND ci.quantite IS NOT NULL
        AND ci.quantite <> 0

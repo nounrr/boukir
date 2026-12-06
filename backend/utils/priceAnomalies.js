@@ -51,8 +51,8 @@ export async function loadPriceAnomalies(db) {
     WHERE ${NORMAL_PRODUCT_SQL} AND ${stockSnapshotEligibilitySql('s')}
     ORDER BY s.created_at DESC,s.id DESC`);
   const [averages]=await db.query(`SELECT s.product_id,s.variant_id,
-    SUM(COALESCE(s.cout_revient,0)*ci.quantite)/NULLIF(SUM(ci.quantite),0) AS average_cost
-    FROM product_snapshot s JOIN products p ON p.id=s.product_id JOIN commande_items ci ON ci.product_snapshot_id=s.id
+    SUM(COALESCE(ci.cout_revient, 0) * ci.quantite)/NULLIF(SUM(ci.quantite),0) AS average_cost
+    FROM product_snapshot s JOIN products p ON p.id=s.product_id JOIN inventory_cost_quantities ci ON ci.product_snapshot_id = s.id
     WHERE ${NORMAL_PRODUCT_SQL} AND ${stockSnapshotEligibilitySql('s')}
       AND ci.quantite IS NOT NULL AND ci.quantite<>0 AND s.cout_revient IS NOT NULL GROUP BY s.product_id,s.variant_id`);
   const grouped=new Map();const byProduct=new Map();

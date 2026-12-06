@@ -53,9 +53,9 @@ const averageSnapshotCoutRevientExpr = (
   variantAlias = 'pv',
   includeHistoricalAverage = true
 ) => `(CASE WHEN COALESCE(${productAlias}.est_service, 0) = 1 THEN 0 ELSE COALESCE(${includeHistoricalAverage ? `(
-  SELECT SUM(COALESCE(ps_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
+  SELECT SUM(COALESCE(ci_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
   FROM product_snapshot ps_avg
-  JOIN commande_items ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
+  JOIN inventory_cost_quantities ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
   WHERE ps_avg.product_id = ${itemAlias}.product_id
     AND ((COALESCE(${itemAlias}.variant_id, ${snapshotAlias}.variant_id) IS NULL AND ps_avg.variant_id IS NULL)
       OR ps_avg.variant_id <=> COALESCE(${itemAlias}.variant_id, ${snapshotAlias}.variant_id))
@@ -368,9 +368,9 @@ async function loadAverageSnapshotCosts(items) {
     `SELECT
        ps.product_id,
        ps.variant_id,
-       SUM(COALESCE(ps.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient
+       SUM(COALESCE(ci.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient
      FROM product_snapshot ps
-     JOIN commande_items ci ON ci.product_snapshot_id = ps.id
+     JOIN inventory_cost_quantities ci ON ci.product_snapshot_id = ps.id
      WHERE ps.product_id IN (?)
        AND ci.quantite IS NOT NULL
        AND ci.quantite <> 0

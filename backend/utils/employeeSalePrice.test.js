@@ -7,7 +7,7 @@ const employee = { role: 'Employé', type: 'Sortie' };
 const line = (price, extra = {}) => ({ product_id: 1, quantite: 1, prix_unitaire: price, ...extra });
 function database({ products = [{ id: 1, cout_revient: 100, prix_achat: 80 }], variants = [], units = [], averages = [], snapshots = [] } = {}) {
   return { query: async (sql) => {
-    if (sql.includes('JOIN commande_items')) return [averages];
+    if (sql.includes('JOIN inventory_cost_quantities')) return [averages];
     if (sql.includes('FROM products ')) return [products];
     if (sql.includes('FROM product_variants ')) return [variants];
     if (sql.includes('FROM product_units ')) return [units];

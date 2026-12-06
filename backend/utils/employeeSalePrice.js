@@ -28,9 +28,9 @@ export async function validateEmployeeSalePrices(connection, rawItems, { role, t
   );
   const [averages] = await connection.query(
     `SELECT ps.product_id, ps.variant_id,
-       SUM(ps.cout_revient * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient
+       SUM(ci.cout_revient * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient
      FROM product_snapshot ps
-     JOIN commande_items ci ON ci.product_snapshot_id = ps.id
+     JOIN inventory_cost_quantities ci ON ci.product_snapshot_id = ps.id
      WHERE ps.product_id IN (?) AND ci.quantite IS NOT NULL AND ci.quantite <> 0
        AND ps.cout_revient IS NOT NULL
      GROUP BY ps.product_id, ps.variant_id`, [productIds]
