@@ -51,7 +51,7 @@ export async function findUnitStockRepairs(connection, { since, until }) {
         JOIN product_snapshot ps ON ps.id = i.product_snapshot_id
        WHERE ${inEffectSql('b')}
          AND ps.created_at >= ? AND b.created_at < ?
-         AND pu.conversion_factor > 0 AND pu.conversion_factor <> 1
+         AND pu.conversion_factor > 0 AND pu.conversion_factor <> 1 AND COALESCE(pu.is_default, 0) = 0
          AND i.quantite <> 0
          ${Number(logTable.n) ? `AND NOT EXISTS (SELECT 1 FROM ${LOG_TABLE} l WHERE l.line_type = ? AND l.line_id = i.id)` : ''}
        ORDER BY b.created_at, i.id`,

@@ -169,6 +169,14 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       close(await stock(roll.id), 1.04, `${type}: avoir client of 10 ML`);
       await call('Avoir', 'DELETE', undefined, avoirMl.id);
       close(await stock(roll.id), 0.84, `${type}: avoir client of 10 ML deleted`);
+      // Sold in the base unit (rouleau, no unit chosen): the typed quantity, unconverted.
+      const rolls = await call(type, 'POST', payload([line(roll.id, 0.5, { product_snapshot_id: roll.lots[0] })]));
+      close(await stock(roll.id), 0.34, `${type}: 0.5 rouleau sold`);
+      // Mixed bon: 0.5 rouleau + 10 ML = 0.7 rouleau.
+      await call(type, 'PUT', payload([line(roll.id, 0.5, { product_snapshot_id: roll.lots[0] }), mlLine(10)]), rolls.id);
+      close(await stock(roll.id), 0.14, `${type}: 0.5 rouleau + 10 ML`);
+      await call(type, 'DELETE', undefined, rolls.id);
+      close(await stock(roll.id), 0.84, `${type}: mixed bon deleted`);
     }
     console.log('STOCK_LIFECYCLE_PASSED');
   } finally {

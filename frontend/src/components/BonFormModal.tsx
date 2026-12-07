@@ -1243,8 +1243,7 @@ const lineStockFactor = (products: any[], productId: any, unitId: any): number =
   if (!unitId) return 1;
   const product = (products || []).find((p: any) => String(p?.id) === String(productId));
   const unit = (product?.units || []).find((u: any) => String(u?.id) === String(unitId));
-  const factor = Number(unit?.conversion_factor);
-  return Number.isFinite(factor) && factor > 0 ? factor : 1;
+  return unitCostFactor(unit);
 };
 
 const BonFormModal: React.FC<BonFormModalProps> = ({

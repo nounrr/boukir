@@ -1,4 +1,5 @@
 import { stockSnapshotEligibilitySql } from './stockSnapshotEligibility.js';
+import { unitCostFactor } from '../../shared/unitCostFactor.js';
 import { loadReviewCatalog } from './purchasePriceReviews.js';
 
 async function duplicateBaseItems(connection,items,sourceType) {
@@ -78,13 +79,9 @@ export async function allocateDuplicateReturnItems(connection, items, sourceType
 async function unitFactors(connection, items) {
   const ids=[...new Set(items.map(item=>Number(item.unit_id)).filter(id=>Number.isInteger(id)&&id>0))];
   const [units]=ids.length
-    ? await connection.query('SELECT id,product_id,conversion_factor FROM product_units WHERE id IN (?)',[ids])
+    ? await connection.query('SELECT id,product_id,conversion_factor,is_default FROM product_units WHERE id IN (?)',[ids])
     : [[]];
-  return item=>{
-    const unit=units.find(unit=>Number(unit.id)===Number(item.unit_id)&&Number(unit.product_id)===Number(item.product_id));
-    const factor=Number(unit?.conversion_factor);
-    return Number.isFinite(factor)&&factor>0 ? factor : 1;
-  };
+  return item=>unitCostFactor(units.find(unit=>Number(unit.id)===Number(item.unit_id)&&Number(unit.product_id)===Number(item.product_id)));
 }
 
 // A duplicated sale is a new stock movement. Allocate its own lots instead of
