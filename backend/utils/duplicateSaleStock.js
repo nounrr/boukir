@@ -75,9 +75,21 @@ export async function allocateDuplicateReturnItems(connection, items, sourceType
   return result;
 }
 
+async function unitFactors(connection, items) {
+  const ids=[...new Set(items.map(item=>Number(item.unit_id)).filter(id=>Number.isInteger(id)&&id>0))];
+  const [units]=ids.length
+    ? await connection.query('SELECT id,product_id,conversion_factor FROM product_units WHERE id IN (?)',[ids])
+    : [[]];
+  return item=>{
+    const unit=units.find(unit=>Number(unit.id)===Number(item.unit_id)&&Number(unit.product_id)===Number(item.product_id));
+    const factor=Number(unit?.conversion_factor);
+    return Number.isFinite(factor)&&factor>0 ? factor : 1;
+  };
+}
+
 // A duplicated sale is a new stock movement. Allocate its own lots instead of
 // blindly reusing the source sale's (possibly exhausted) snapshot allocation.
-// Quantities follow the same base-quantity convention as sortie/comptant items.
+// Line quantities stay in their chosen unit; lot capacity is compared in base units.
 export async function allocateDuplicateSaleItems(connection, items, sourceType) {
   items=await duplicateBaseItems(connection,items,sourceType);
   const productIds = [...new Set(items.map(item => Number(item.product_id)).filter(id => id > 0))].sort((a, b) => a - b);
@@ -88,19 +100,23 @@ export async function allocateDuplicateSaleItems(connection, items, sourceType) 
       AND COALESCE(p.est_service,0)=0 AND ${stockSnapshotEligibilitySql('ps')}
     ORDER BY ps.product_id,ps.variant_id,ps.created_at,ps.id FOR UPDATE`, [productIds]);
   const available = new Map(snapshots.map(snapshot => [Number(snapshot.id), Number(snapshot.quantite)]));
+  // Lots hold base units; a line keeps the quantity typed in its own unit.
+  const factors = await unitFactors(connection, items);
   return items.flatMap(item => {
     const quantity = Number(item.quantite);
     if (!Number.isFinite(quantity) || quantity <= 0) return [{ ...item, product_snapshot_id: null }];
     const lots = snapshots.filter(snapshot => Number(snapshot.product_id) === Number(item.product_id)
       && Number(snapshot.variant_id || 0) === Number(item.variant_id || 0));
     if (!lots.length) return [{ ...item, product_snapshot_id: null }];
+    const factor = factors(item);
     const allocations = [];
     let remaining = quantity;
     for (const lot of lots) {
-      const take = Math.min(remaining, available.get(Number(lot.id)) || 0);
+      const lotUnits = Number(((available.get(Number(lot.id)) || 0) / factor).toFixed(6));
+      const take = Math.min(remaining, lotUnits);
       if (take <= 0) continue;
       allocations.push({ quantity: take, id: Number(lot.id) });
-      available.set(Number(lot.id), Number((available.get(Number(lot.id)) - take).toFixed(6)));
+      available.set(Number(lot.id), Number((available.get(Number(lot.id)) - take * factor).toFixed(12)));
       remaining = Math.max(0, Number((remaining - take).toFixed(6)));
       if (!remaining) break;
     }
