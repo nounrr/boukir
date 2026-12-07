@@ -1007,7 +1007,6 @@ async function runProductSearch(query) {
       )`);
     }
 
-    const whereSql = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
     const orderParams = [];
     let orderBySql = 'ORDER BY p.id DESC';
     const stockQuantityOrderSql = useSnapshot
@@ -1031,6 +1030,21 @@ async function runProductSearch(query) {
         END
       `
       : 'COALESCE(p.quantite, 0)';
+
+    // Same quantity as the Stock column: sum of eligible lots, else the catalogue.
+    // A variant row below zero also counts, as the Stock page lists variants as rows.
+    if (isMissingImageFilterEnabled(query.negative_stock)) {
+      const variantNegativeSql = useSnapshot
+        ? `COALESCE((SELECT SUM(psv_neg.quantite) FROM product_snapshot psv_neg
+             WHERE ${stockSnapshotEligibilitySql('psv_neg')} AND psv_neg.variant_id = pv_neg.id), pv_neg.stock_quantity, 0)`
+        : 'COALESCE(pv_neg.stock_quantity, 0)';
+      conditions.push(`(${stockQuantityOrderSql} < 0 OR EXISTS (
+        SELECT 1 FROM product_variants pv_neg
+         WHERE pv_neg.product_id = p.id AND COALESCE(pv_neg.is_deleted, 0) = 0
+           AND ${variantNegativeSql} < 0
+      ))`);
+    }
+    const whereSql = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
 
     if (sortBy === 'quantite') {
       orderBySql = `ORDER BY ${stockQuantityOrderSql} ${sortDir}, p.id DESC`;
