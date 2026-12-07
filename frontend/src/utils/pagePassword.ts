@@ -1,4 +1,4 @@
-export const PAGE_PASSWORD_STORAGE_PREFIX = 'employee-page-password-v2:';
+export const PAGE_PASSWORD_STORAGE_PREFIX = 'employee-page-password-v3:';
 
 export async function pagePasswordRequest(path: string, body?: object, method = 'POST') {
   const token = localStorage.getItem('token');
@@ -9,7 +9,7 @@ export async function pagePasswordRequest(path: string, body?: object, method = 
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.message || 'Vérification impossible. Veuillez réessayer.');
-  return data as { configured?: boolean; verified?: boolean };
+  return data as { configured?: boolean; verified?: boolean; mode?: 'login' | 'separate' };
 }
 
 export async function verifyPagePassword(password: string) {
@@ -20,7 +20,7 @@ export async function verifyPagePassword(password: string) {
 export function clearPagePasswordUnlocks() {
   try {
     for (const key of Object.keys(sessionStorage)) {
-      if (key.startsWith(PAGE_PASSWORD_STORAGE_PREFIX) || key.startsWith('page-password-gate:')) sessionStorage.removeItem(key);
+      if (key.startsWith('employee-page-password-') || key.startsWith('page-password-gate:')) sessionStorage.removeItem(key);
     }
   } catch { /* In-memory gates still work if session storage is unavailable. */ }
 }

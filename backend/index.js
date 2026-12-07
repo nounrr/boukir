@@ -1,3 +1,8 @@
+import { ensureCommercialSalesSchema } from './utils/commercialSales.js';
+import commercialManagementRouter from './routes/commercialManagement.js';
+import { ensureCommercialManagementSchema } from './utils/commercialManagement.js';
+import { ensureCommercialPriceSchema } from './utils/commercialPrices.js';
+import { enforceOperationPermissions } from './utils/operationPermissions.js';
 import { startVisualSearchIndexWorker } from './workers/visualSearchIndexWorker.js';
 import { ensureVisualSearchSchema } from './utils/visualSearch.js';
 import ecommerceOrderNotificationsRouter from './routes/ecommerce/orderNotifications.js';
@@ -197,6 +202,9 @@ async function ensureSchemas() {
   await ensureSalePriceCorrectionPermissionSchema();
   await ensurePdgBoardSchema();
   await ensureProjetsSchema();
+  await ensureCommercialManagementSchema();
+  await ensureCommercialSalesSchema();
+  await ensureCommercialPriceSchema();
   await ensureFactureSchema();
   await ensurePaymentModesAndSaisieSchema();
   await ensureClientEcheancierSchema();
@@ -441,6 +449,7 @@ app.get('/api/db/info', requireRole('PDG'), (_req, res) => {
 });
 
 // Routes
+app.use(enforceOperationPermissions);
 app.use('/api/employees', employeesRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/staff', staffPushTokensRouter); // team phones' push tokens
@@ -531,6 +540,7 @@ app.use('/api/absences', absencesRouter);
 app.use('/api/pointage', pointageRouter);
 app.use('/api/pdg-board', pdgBoardRouter);
 app.use('/api/projets', projetsRouter);
+app.use('/api/commercial-management', commercialManagementRouter);
 app.use('/api/factures', facturesRouter);
 
 app.use('/api/audit', auditRouter);

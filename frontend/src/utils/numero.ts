@@ -13,6 +13,8 @@ export function bonPrefix(type?: string) {
       return 'COM';
     case 'Charge':
       return 'CHG';
+    case 'Commercial':
+      return 'BCL';
     case 'Sortie':
       return 'SOR';
     case 'Commande':
@@ -41,7 +43,7 @@ const isVendreAuFournisseur = (bon: any) =>
   bon?.vendre_au_fournisseur === true ||
   String(bon?.vendre_au_fournisseur) === '1';
 
-export function getBonNumeroDisplay(bon: { id?: number | string; type?: string; numero?: string; vendre_au_fournisseur?: number | boolean | string }, width = 2) {
+export function getBonNumeroDisplay(bon: { id?: number | string; type?: string; numero?: string; vendre_au_fournisseur?: number | boolean | string; is_commercial?: number | boolean | string }, width = 2) {
   const id = bon?.id;
   const type = bon?.type;
   const numericPart = (() => {
@@ -50,7 +52,7 @@ export function getBonNumeroDisplay(bon: { id?: number | string; type?: string; 
     return match?.[1] || padId(id ?? '', width);
   })();
 
-  let prefix = bonPrefix(type);
+  let prefix = ((type === 'Sortie' || type === 'Commercial') && (bon.is_commercial === true || Number(bon.is_commercial) === 1 || /^BCL/i.test(String(bon.numero || '')))) ? 'BCL' : bonPrefix(type);
   if ((type === 'Sortie' || type === 'Avoir') && isVendreAuFournisseur(bon)) {
     prefix = type === 'Sortie' ? 'SORF' : 'AVVF';
   }
@@ -61,14 +63,14 @@ export function getBonNumeroDisplay(bon: { id?: number | string; type?: string; 
 
 // Standardized display (business) prefixes: Commande=CMD, Sortie=SOR, Comptant=CMP
 // Falls back to bonPrefix for other types. Always strips any existing leading letters from stored numero.
-export function displayBonNumero(bon: { id?: number | string; type?: string; numero?: string }, width = 2) {
+export function displayBonNumero(bon: { id?: number | string; type?: string; numero?: string; is_commercial?: boolean | number | string }, width = 2) {
   if (!bon) return '';
   const prefixMap: Record<string, string> = {
     'Commande': 'CMD',
     'Sortie': 'SOR',
     'Comptant': 'CMP',
   };
-  const prefix = prefixMap[bon.type || ''] || bonPrefix(bon.type);
+  const prefix = (bon.type === 'Sortie' && (bon.is_commercial === true || Number(bon.is_commercial) === 1 || /^BCL/i.test(String(bon.numero || '')))) ? 'BCL' : prefixMap[bon.type || ''] || bonPrefix(bon.type);
   const raw = bon.numero || '';
   const regex = /(\d+)/;
   const execRes = regex.exec(raw);

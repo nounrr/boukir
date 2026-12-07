@@ -1,3 +1,4 @@
+import { ensureCommercialSalesSchema, commercialFlag } from '../utils/commercialSales.js';
 import { canMarkClientTaoufik, parseClientTaoufik } from '../utils/clientTaoufik.js';
 import { canDeleteClient, canDeleteContact } from '../../shared/clientDeletionPermission.js';
 import { CONTACT_BALANCE_JOINS, TOTAL_CUMULE_EXPR, contactBalanceJoins } from '../utils/contactBalanceSql.js';
@@ -21,6 +22,20 @@ import { clientChequeEcheancierJoinSql, clientChequeEcheancierTotalSql, clientCh
 
 const router = express.Router();
 router.use('/ecommerce-clients', ecommerceClientsRouter);
+router.use(async (req, res, next) => {
+  try {
+    await ensureCommercialSalesSchema();
+    if (req.user?.role !== 'PDG' || req.user?.type_compte != null) {
+      if (req.query.clientSubTab === 'commercial') return res.status(403).json({ message: 'Les clients commerciaux sont réservés au PDG.' });
+      const id = Number(decodeURIComponent(req.path.split('/')[1] || ''));
+      if (Number.isSafeInteger(id) && id > 0) {
+        const [[contact]] = await pool.query('SELECT is_commercial FROM contacts WHERE id = ?', [id]);
+        if (commercialFlag(contact?.is_commercial)) return res.status(403).json({ message: 'Les clients commerciaux sont réservés au PDG.' });
+      }
+    }
+    next();
+  } catch (error) { next(error); }
+});
 const GROUPED_CONTACT_COUNT_SQL = `COUNT(*) - COUNT(NULLIF(c.group_id, 0)) + COUNT(DISTINCT NULLIF(c.group_id, 0))`;
 
 const REMINDER_RESPONSE_FIELDS = [
@@ -43,9 +58,11 @@ function protectReminderFields(value, user) {
 
 const isProd = process.env.NODE_ENV === 'production';
 
-const applyContactsFilters = ({ type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge, onlyCharge }) => {
+const applyContactsFilters = ({ user, type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge, onlyCharge }) => {
   let whereSql = ' WHERE c.deleted_at IS NULL AND c.archived_at IS NULL';
   const params = [];
+  if (user?.role !== 'PDG' || user?.type_compte != null) whereSql += ' AND COALESCE(c.is_commercial, 0) = 0';
+  if (clientSubTab === 'commercial') whereSql += " AND c.type = 'Client' AND COALESCE(c.is_commercial, 0) = 1";
 
   if (type && (type === 'Client' || type === 'Fournisseur')) {
     whereSql += ' AND c.type = ?';
@@ -354,7 +371,7 @@ router.get('/', async (req, res) => {
     const isReferenceSearch = /^\d+$/.test(referenceSearch);
 
     // RequÃªte pour compter le total
-    const { whereSql: countWhereSql, params: countParams } = applyContactsFilters({ type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge: exclude_charge === 'true', onlyCharge: only_charge === 'true' });
+    const { whereSql: countWhereSql, params: countParams } = applyContactsFilters({ user: req.user, type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge: exclude_charge === 'true', onlyCharge: only_charge === 'true' });
     const countQuery = `
       SELECT COUNT(*) AS total,
              ${GROUPED_CONTACT_COUNT_SQL} AS totalGrouped
@@ -403,7 +420,7 @@ router.get('/', async (req, res) => {
       ${CONTACT_BALANCE_JOINS}
     `;
 
-    const { whereSql, params } = applyContactsFilters({ type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge: exclude_charge === 'true', onlyCharge: only_charge === 'true' });
+    const { whereSql, params } = applyContactsFilters({ user: req.user, type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge: exclude_charge === 'true', onlyCharge: only_charge === 'true' });
     query += whereSql;
     // IMPORTANT: ordering must be done in SQL to keep pagination correct.
     // Use a whitelist to prevent SQL injection.
@@ -474,7 +491,7 @@ router.get('/', async (req, res) => {
     }
 
     // Calcul des totaux globaux (tous les clients filtrÃ©s, pas seulement la page)
-    const { whereSql: totalWhereSql, params: totalParams } = applyContactsFilters({ type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge: exclude_charge === 'true', onlyCharge: only_charge === 'true' });
+    const { whereSql: totalWhereSql, params: totalParams } = applyContactsFilters({ user: req.user, type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge: exclude_charge === 'true', onlyCharge: only_charge === 'true' });
     const totalCumuleQuery = `
       SELECT
         COALESCE(SUM(CASE 
@@ -668,7 +685,7 @@ router.patch('/:id/archive', requireRoles('PDG'), async (req, res, next) => {
 router.get('/summary', async (req, res) => {
   try {
     const { type, search, clientSubTab, groupId, exclude_charge, only_charge } = req.query;
-    const { whereSql, params } = applyContactsFilters({ type, search, clientSubTab, groupId, excludeCharge: exclude_charge === 'true', onlyCharge: only_charge === 'true' });
+    const { whereSql, params } = applyContactsFilters({ user: req.user, type, search, clientSubTab, groupId, excludeCharge: exclude_charge === 'true', onlyCharge: only_charge === 'true' });
 
     const summaryQuery = `
       SELECT

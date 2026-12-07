@@ -1,3 +1,4 @@
+import { OPERATION_PERMISSION_COLUMNS, ensureOperationPermissionSchema, normalizeOperationPermissions } from '../utils/operationPermissions.js';
 import { Router } from 'express';
 import pagePasswordsRouter from './pagePasswords.js';
 import pool from '../db/pool.js';
@@ -72,6 +73,7 @@ export async function loginEmployee(req, res, next) {
     await ensurePurchaseHistoryPricePermissionSchema();
     await ensureEmployeePagePermissionSchema();
     await ensureChargePermissionSchema();
+    await ensureOperationPermissionSchema();
     const { cin, password } = req.body;
     if (typeof cin !== 'string' || !cin.trim() || typeof password !== 'string' || !password) return res.status(400).json({ message: 'CIN et mot de passe requis' });
     const attemptKey = loginAttemptKey(req, cin);
@@ -83,7 +85,7 @@ export async function loginEmployee(req, res, next) {
     }
     
     const [rows] = await pool.query(
-      `SELECT id, nom_complet, cin, date_embauche, role, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, password, password_changed_at, password_change_required_week_start FROM employees WHERE cin = ? AND deleted_at IS NULL`,
+      `SELECT id, nom_complet, cin, date_embauche, role, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, ${OPERATION_PERMISSION_COLUMNS.join(', ')}, password, password_changed_at, password_change_required_week_start FROM employees WHERE cin = ? AND deleted_at IS NULL`,
       [cin]
     );
     const row = rows[0];
@@ -138,7 +140,7 @@ export async function loginEmployee(req, res, next) {
       : signToken(identity);
     
     res.json({ 
-      user: { ...user, employee_page_permissions: normalizeEmployeePagePermissions(row), charge_permissions: normalizeChargePermissions(row) },
+      user: { ...user, operation_permissions: normalizeOperationPermissions(row), employee_page_permissions: normalizeEmployeePagePermissions(row), charge_permissions: normalizeChargePermissions(row) },
       token,
       password_change_required: passwordChangeRequired,
       access_info: {
@@ -156,10 +158,11 @@ router.get('/me', verifyToken, enforceWeeklyPasswordChange, async (req, res, nex
     await ensurePurchaseHistoryPricePermissionSchema();
     await ensureEmployeePagePermissionSchema();
     await ensureChargePermissionSchema();
+    await ensureOperationPermissionSchema();
     const { id } = req.user || {};
     if (!isEmployeePasswordSession(req.user)) return res.status(401).json({ message: 'Non autorisé' });
     const [rows] = await pool.query(
-      `SELECT id, nom_complet, cin, date_embauche, role, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, password_changed_at, password_change_required_week_start FROM employees WHERE id = ? AND deleted_at IS NULL`,
+      `SELECT id, nom_complet, cin, date_embauche, role, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, ${OPERATION_PERMISSION_COLUMNS.join(', ')}, password_changed_at, password_change_required_week_start FROM employees WHERE id = ? AND deleted_at IS NULL`,
       [id]
     );
     const row = rows[0];
@@ -168,7 +171,7 @@ router.get('/me', verifyToken, enforceWeeklyPasswordChange, async (req, res, nex
       : null;
     if (!user) return res.status(404).json({ message: 'Utilisateur introuvable' });
 
-    res.json({ ...user, employee_page_permissions: normalizeEmployeePagePermissions(row), charge_permissions: normalizeChargePermissions(row), password_change_required: req.weeklyPasswordState.required });
+    res.json({ ...user, operation_permissions: normalizeOperationPermissions(row), employee_page_permissions: normalizeEmployeePagePermissions(row), charge_permissions: normalizeChargePermissions(row), password_change_required: req.weeklyPasswordState.required });
   } catch (err) { next(err); }
 });
 

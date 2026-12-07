@@ -1327,7 +1327,7 @@ const SalePriceCorrectionsPage: React.FC = () => {
     return <div role="alert" className="mx-auto mt-12 max-w-md rounded-lg border border-red-200 bg-white p-6 text-center text-sm text-red-800">Impossible de vérifier votre accès.<button type="button" onClick={() => refetch()} className="mt-4 block w-full rounded-lg bg-stone-900 px-4 py-2 font-semibold text-white">Réessayer</button></div>;
   }
   if (!data?.allowed) {
-    return <div role="alert" className="mx-auto mt-12 max-w-md rounded-lg border border-amber-200 bg-white p-6 text-center text-sm text-stone-700"><h1 className="text-lg font-bold text-stone-900">Accès non autorisé</h1><p className="mt-2">Demandez au PDG l’autorisation « Correction prix ventes » dans « Autorisations par page ».</p></div>;
+    return <div role="alert" className="mx-auto mt-12 max-w-md rounded-lg border border-amber-200 bg-white p-6 text-center text-sm text-stone-700"><h1 className="text-lg font-bold text-stone-900">Accès non autorisé</h1><p className="mt-2">Demandez au PDG l’autorisation « Correction prix ventes » dans « Autorisations ».</p></div>;
   }
   return <SalePriceCorrectionsContent canValidate={Boolean(data.can_validate)} />;
 };

@@ -1,3 +1,7 @@
+import CommercialBonFields from './CommercialBonFields';
+import CommercialClientForm from './CommercialClientForm';
+import { useGetCommercialClientsQuery } from '../store/api/commercialManagementApi';
+import { commercialBonUnitPrice, type CommercialPriceTier } from '../utils/commercialBonPricing';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
@@ -1213,7 +1217,11 @@ interface BonFormModalProps {
   initialValues?: any;
   onBonAdded?: (bon: any) => void;
   comptantPartialPaymentMode?: 'hidden' | 'required';
+  defaultChargeNonPaye?: boolean;
   defaultVendreAuFournisseur?: boolean;
+  commercialMode?: boolean;
+  defaultCommercialClientId?: number;
+  defaultCommercialId?: number;
   /**
    * Mode projet (page Projets) : même saisie que les bons, mais sans client ni
    * fournisseur, et la validation est confiée à `onSubmit` au lieu de l'API des
@@ -1253,7 +1261,11 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   initialValues,
   onBonAdded,
   comptantPartialPaymentMode = 'hidden',
+  defaultChargeNonPaye = false,
   defaultVendreAuFournisseur = false,
+  commercialMode = false,
+  defaultCommercialClientId,
+  defaultCommercialId,
   projectMode,
 }) => {
 
@@ -1264,6 +1276,9 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   const isProjectMode = Boolean(projectMode);
   const isEditMode = !isProjectMode && Boolean((initialValues as any)?.id);
   const isPDG = user?.role === 'PDG';
+  const isCommercialMode = currentTab === 'Sortie' && (commercialMode || Number(initialValues?.is_commercial) === 1);
+  const commercialClients = useGetCommercialClientsQuery(undefined, { skip: !isOpen || !isCommercialMode || !isPDG });
+  const [commercialClientModal, setCommercialClientModal] = useState(false);
   const showInternalPrices = useCanViewInternalPrices();
   const showBonPrices = isProjectMode || showInternalPrices || !['Commande', 'AvoirFournisseur', 'Charge', 'AvoirCharge'].includes(currentTab);
   const formatPrixAchatOption = (value: any) => showInternalPrices ? formatPurchasePrice(value) : '';
@@ -1723,7 +1738,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   const [isSelectingClient, setIsSelectingClient] = useState(false);
   const selectingClient = useRef(false);
 
-  const initialClientId = Number((initialValues as any)?.client_id ?? (initialValues as any)?.contact_id) || 0;
+  const initialClientId = Number((initialValues as any)?.client_id ?? (initialValues as any)?.contact_id ?? defaultCommercialClientId) || 0;
   const initialFournisseurId = Number((initialValues as any)?.fournisseur_id) || 0;
   const { currentData: initialClient } = useGetBonContactQuery(initialClientId, { skip: !isOpen || initialClientId <= 0 });
   const { currentData: initialFournisseur } = useGetBonContactQuery(initialFournisseurId, { skip: !isOpen || initialFournisseurId <= 0 });
@@ -1738,8 +1753,8 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   };
 
   const clients = useMemo(
-    () => includeInitialContact(directoryClients, initialClient?.type === 'Client' && !Number(initialClient.is_charge) ? initialClient : undefined),
-    [directoryClients, initialClient]
+    () => includeInitialContact(isCommercialMode ? commercialClients.data || [] : directoryClients, initialClient?.type === 'Client' && !Number(initialClient.is_charge) && (!isCommercialMode || Number((initialClient as any).is_commercial) === 1) ? initialClient : undefined),
+    [directoryClients, initialClient, isCommercialMode, commercialClients.data]
   );
   const chargeClients = useMemo(
     () => includeInitialContact(directoryCharges, initialClient?.type === 'Client' && Number(initialClient.is_charge) ? initialClient : undefined),
@@ -2627,7 +2642,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
             const baseCR = Number((productFound as any)?.cout_revient) || 0;
             cout_revient = baseCR ? scaleDecimal(baseCR, convFactor) : cout_revient;
           }
-          if (!isProjectMode && (!prix_unitaire || prix_unitaire === 0)) {
+          if (!isProjectMode && !isCommercialMode && (!prix_unitaire || prix_unitaire === 0)) {
             prix_unitaire = Number((productFound as any)?.prix_vente) || prix_unitaire;
           }
         }
@@ -2660,7 +2675,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
         // Preserve variant/unit selection in edit mode
         const variant_id = toIdString(it.variant_id ?? it.variantId ?? it.variant?.id);
         const unit_id = toIdString(it.unit_id ?? it.unitId ?? it.unit?.id);
-        if (!isProjectMode && initialValues?.type !== 'Commande' && variant_id && productFound?.variants?.length) {
+        if (!isProjectMode && !isCommercialMode && initialValues?.type !== 'Commande' && variant_id && productFound?.variants?.length) {
           const catalogVariant = (productFound.variants as any[]).find((v: any) => String(v.id) === String(variant_id));
           if (catalogVariant) {
             const variantPrixVente = Number(catalogVariant.prix_vente ?? (productFound as any)?.prix_vente ?? prix_unitaire) || 0;
@@ -2725,7 +2740,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
           mergedItems.push({ ...item, merged_snapshot_ids: Array.isArray(item._merged_snapshot_ids) ? item._merged_snapshot_ids : (item.product_snapshot_id ? [item.product_snapshot_id] : []) });
           continue;
         }
-        const key = `${item.product_id}:${item.variant_id || ''}`;
+        const key = `${item.product_id}:${item.variant_id || ''}${isCommercialMode ? `:${item.unit_id || ''}:${item.prix_unitaire}` : ''}`;
         if (mergeMap.has(key)) {
           const existing = mergeMap.get(key)!;
           existing.quantite = Number(existing.quantite) + Number(item.quantite || 0);
@@ -2750,6 +2765,10 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
 
       return {
         ...initialValues,
+        is_commercial: isCommercialMode ? 1 : 0,
+        commercial_id: String(initialValues.commercial_id || defaultCommercialId || ''),
+        commercial_projet_id: String(initialValues.commercial_projet_id || ''),
+        commercial_price_tier: initialValues.commercial_price_tier || 'commercial',
         client_id: (initialValues.client_id || '').toString(),
         fournisseur_id: (initialValues.fournisseur_id || '').toString(),
         vehicule_id: (initialValues.vehicule_id || '').toString(),
@@ -2777,7 +2796,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
   adresse_livraison: initialValues.adresse_livraison || initialValues.adresse_livraison || '',
   phone: initialValues.phone || initialValues.customer_phone || '',
   numero_gerant: initialValues.numero_gerant || '',
-        vendre_au_fournisseur: initialValues.vendre_au_fournisseur === true || initialValues.vendre_au_fournisseur === 1 || String(initialValues.vendre_au_fournisseur) === '1',
+        vendre_au_fournisseur: !isCommercialMode && (initialValues.vendre_au_fournisseur === true || initialValues.vendre_au_fournisseur === 1 || String(initialValues.vendre_au_fournisseur) === '1'),
         isNotCalculated: initialValues.isNotCalculated === true || initialValues.isNotCalculated === 1 ? true : false,
         payer_partiellement: initialValues.non_paye === true || initialValues.non_paye === 1 || false,
         reste: initialValues.reste || 0,
@@ -2798,7 +2817,11 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
   statut: 'En attente',
   phone: '',
   numero_gerant: '',
-      client_id: '',
+      is_commercial: isCommercialMode ? 1 : 0,
+      commercial_id: String(defaultCommercialId || ''),
+      commercial_projet_id: '',
+      commercial_price_tier: 'commercial',
+      client_id: defaultCommercialClientId ? String(defaultCommercialClientId) : '',
       client_nom: currentTab === 'AvoirComptant' ? 'client' : '',
       client_adresse: '',
       client_societe: '',
@@ -2806,7 +2829,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
       fournisseur_nom: '',
       fournisseur_adresse: '',
       fournisseur_societe: '',
-      vendre_au_fournisseur: (currentTab === 'Sortie' || currentTab === 'Avoir') && defaultVendreAuFournisseur,
+      vendre_au_fournisseur: !isCommercialMode && (currentTab === 'Sortie' || currentTab === 'Avoir') && defaultVendreAuFournisseur,
     ecommerce_order_id: '',
     order_number: '',
     customer_name: '',
@@ -2817,7 +2840,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
       montant_ignorer: 0,
       mode_paiement: '',
       isNotCalculated: false,
-      payer_partiellement: isRequiredUnpaidComptant,
+      payer_partiellement: isRequiredUnpaidComptant || (currentTab === 'Charge' && defaultChargeNonPaye),
       reste: 0,
       montant_paye_saisi: isRequiredUnpaidComptant ? '0' : '',
       items: [
@@ -2858,7 +2881,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
   // Mémoïser les initial values pour éviter les resets Formik intempestifs
   const initialFormValues = useMemo(
     () => getInitialValues(),
-    [currentTab, initialValues?.id, comptantPartialPaymentMode, defaultVendreAuFournisseur] // ne PAS inclure products ici
+    [currentTab, initialValues?.id, comptantPartialPaymentMode, defaultChargeNonPaye, defaultVendreAuFournisseur, isCommercialMode, defaultCommercialClientId, defaultCommercialId] // ne PAS inclure products ici
   );
 
   // Seed la saisie brute quand initial values changent / modal ouvre
@@ -3445,7 +3468,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       }
     }
 
-    if (!isEditMode && user?.role === 'Employé' && ['Sortie', 'Comptant', 'Devis'].includes(values.type)) {
+    if (!isEditMode && ['Employé', 'Commercial'].includes(user?.role || '') && ['Sortie', 'Comptant', 'Devis'].includes(values.type)) {
       const invalidRows: number[] = [];
       (values.items || []).forEach((item: any, index: number) => {
         const raw = unitPriceRaw[index] !== undefined && unitPriceRaw[index] !== ''
@@ -3482,6 +3505,11 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
     }, 0);
 
     const requestType = values.type;
+    if (isCommercialMode) {
+      if (!isPDG) { showError('Les bons commerciaux sont réservés au PDG.'); return; }
+      if (!Number(values.commercial_id)) { showError('Choisissez le commercial responsable du bon.'); return; }
+      if (!commercialClients.data?.some(client => Number(client.id) === Number(values.client_id))) { showError('Choisissez un client commercial.'); return; }
+    }
     let vehiculeId: number | undefined = undefined;
     if (!['Avoir', 'AvoirCharge', 'AvoirFournisseur', 'AvoirComptant', 'AvoirEcommerce'].includes(requestType) && values.vehicule_id) {
       vehiculeId = parseInt(values.vehicule_id);
@@ -3591,6 +3619,12 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       : { remise_is_client: values.client_id ? 1 : 0, remise_id: null, remise_client_nom: undefined };
 
     let cleanBonData: any = {
+      ...(isCommercialMode ? {
+        is_commercial: 1,
+        commercial_id: Number(values.commercial_id),
+        commercial_projet_id: values.commercial_projet_id ? Number(values.commercial_projet_id) : null,
+        commercial_price_tier: values.commercial_price_tier || 'commercial',
+      } : {}),
   date_creation: formatDateInputToMySQL(values.date_bon) || new Date().toISOString().slice(0,19).replace('T',' '), // assure string
       vehicule_id: vehiculeId,
       lieu_chargement: values.lieu_charge || '',
@@ -3605,7 +3639,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
   montant_ignorer: requestType === 'Comptant' ? (Number(values.montant_ignorer || 0) || 0) : undefined,
   mode_paiement: requestType === 'Comptant' ? values.mode_paiement : undefined,
   reste: (requestType === 'Comptant' && values.payer_partiellement) ? (values.reste || 0) : 0,
-  non_paye: requestType === 'Comptant' ? !!values.payer_partiellement : undefined,
+  non_paye: ['Comptant', 'Charge'].includes(requestType) ? !!values.payer_partiellement : undefined,
       fournisseur_id: values.fournisseur_id ? parseInt(values.fournisseur_id) : undefined,
       inclus_en_caisse: (requestType === 'Charge' || requestType === 'Commande') ? (values.inclus_en_caisse ? 1 : 0) : undefined,
       ...(requestType === 'AvoirEcommerce'
@@ -4791,6 +4825,15 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
 
   /* ------------------------------ Appliquer produit ------------------------------ */
   /* ------------------------------ Appliquer produit ------------------------------ */
+const commercialSelectionPrice = (values: any, product: any, variantId: any, unitId: any, fallback: number) => {
+  if (!isCommercialMode) return fallback;
+  const baseProduct = (products as any[]).find(candidate => String(candidate.id) === String(product?.id)) || product;
+  const variant = baseProduct?.variants?.find((candidate: any) => String(candidate.id) === String(variantId));
+  const unit = baseProduct?.units?.find((candidate: any) => String(candidate.id) === String(unitId));
+  const factor = unitId ? Number(unit?.conversion_factor || 1) : 1;
+  return commercialBonUnitPrice(baseProduct, variant, (values.commercial_price_tier || 'commercial') as CommercialPriceTier, factor, fallback);
+};
+
 const applyProductToRow = async (rowIndex: number, product: any) => {
   if (!formikRef.current) return;
   const selection = selectRequiredBonVariant(product);
@@ -4815,7 +4858,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
     isProjectMode ? '' : values.items?.[rowIndex]?.unit_id,
     values.type === 'Commande' ? pa : unit
   );
-  const salePrice = values.type === 'Charge' ? chargePrice : preferredPrice;
+  const salePrice = values.type === 'Charge' ? chargePrice : commercialSelectionPrice(values, product, selection.variant?.id ?? product.variant_id, values.items?.[rowIndex]?.unit_id, preferredPrice);
   const priceForDisplay = values.type === 'Commande' ? preferredPrice : salePrice;
   const totalPrice = q * priceForDisplay;
 
@@ -4872,6 +4915,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
 };
 
 
+  if (isCommercialMode && !isPDG) return null;
   if (!isOpen) return null;
 
   /* ---------------------------------- Render --------------------------------- */
@@ -4904,7 +4948,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
         {/* Header */}
         <div className="bg-blue-600 px-4 sm:px-6 py-3 rounded-t-lg flex items-center justify-between sticky top-0 z-10">
           <h2 className="text-base sm:text-lg font-semibold text-white truncate">
-            {projectMode ? projectMode.title : <>{isEditMode ? 'Modifier' : 'Créer'} un {currentTab}</>}
+            {projectMode ? projectMode.title : <>{isEditMode ? 'Modifier' : 'Créer'} un {isCommercialMode ? 'bon commercial' : currentTab}</>}
           </h2>
           <button
             onClick={onClose}
@@ -4955,6 +4999,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                 </p>
               )}
               {isEditMode && <BonModificationNote id={Number(initialValues?.id)} type={currentModalType} />}
+              {isCommercialMode && <CommercialBonFields />}
               <AutoCheckNonCalculatedForAwatif isOpen={isOpen} clients={clients as any[]} />
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
 
@@ -5193,6 +5238,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                       disabled={isQtyOnlyEdit}
                       onClick={() => {
                         if (isQtyOnlyEdit) return;
+                        if (isCommercialMode) { setCommercialClientModal(true); return; }
                         setIsContactModalOpen('Client');
                       }}
                     >
@@ -5200,7 +5246,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                     </button>
                   </div>
                   <SearchableSelect
-                    loading={isContactDirectoryLoading}
+                    loading={isCommercialMode ? commercialClients.isLoading : isContactDirectoryLoading}
                     options={clientOptions}
                     value={values.client_id}
                     valueLabelFallback={values.client_nom || ''}
@@ -5435,6 +5481,16 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                   {values.type === 'AvoirEcommerce' && (
                     <ErrorMessage name="client_nom" component="div" className="text-red-500 text-sm mt-1" />
                   )}
+                </div>
+              )}
+
+              {values.type === 'Charge' && !isProjectMode && (
+                <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <Field type="checkbox" name="payer_partiellement" disabled={isQtyOnlyEdit || Number(initialValues?.non_paye) === 1} />
+                    Charge non payée
+                  </label>
+                  {values.payer_partiellement && <p className="mt-2 text-sm text-gray-600">Enregistrez les règlements depuis les paiements de la charge. Le reste à payer est calculé automatiquement.</p>}
                 </div>
               )}
 
@@ -5813,7 +5869,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                     <th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[80px]">Qté</th>
                                     {showInternalPrices && (<th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[110px]">Prix achat</th>)}
                                     {showInternalPrices && (<th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[110px]">Cout revient</th>)}
-                                    {showInternalPrices && (<th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[110px]">Prix gros</th>)}
+                                    {user?.role === 'PDG' && (<th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[110px]">Prix gros</th>)}
                                     <th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[110px]">Prix vente</th>
                                     <th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[100px]">Total</th>
                                     <th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[50px]">Actions</th>
@@ -5899,7 +5955,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                             disabled={isQtyOnlyEdit}
                                           />
                                         </td>
-                                        {(['prix_achat', 'cout_revient', 'prix_gros', 'prix_unitaire'] as const).filter((field) => showInternalPrices || field === 'prix_unitaire').map((field) => (
+                                        {(['prix_achat', 'cout_revient', 'prix_gros', 'prix_unitaire'] as const).filter((field) => (user?.role === 'PDG' || field !== 'prix_gros') && (showInternalPrices || field === 'prix_unitaire')).map((field) => (
                                           <td key={field} className="px-1 py-2">
                                             <input
                                               type="text"
@@ -6541,7 +6597,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         );
                                         const effectiveUnitPrice = values.type === 'Charge'
                                           ? effectiveChargePrice
-                                          : preferredPrice;
+                                          : commercialSelectionPrice(values, product, productVariantId, values.items[index]?.unit_id, preferredPrice);
                                         if (values.type === 'Commande') {
                                           setFieldValue(`items.${index}.prix_achat`, preferredPrice);
                                         }
@@ -6710,6 +6766,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                               if (values.type === 'Commande') {
                                                 setFieldValue(`items.${index}.prix_achat`, effectivePrice);
                                               } else {
+                                                effectivePrice = commercialSelectionPrice(values, product, vId, unitIdSel, effectivePrice);
                                                 setFieldValue(`items.${index}.prix_unitaire`, effectivePrice);
                                               }
                                               setUnitPriceRaw((prev) => ({ ...prev, [index]: String(effectivePrice) }));
@@ -6808,7 +6865,8 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                           if (values.type === 'Commande') {
                                             setFieldValue(`items.${index}.prix_achat`, effectivePrice);
                                           } else {
-                                            setFieldValue(`items.${index}.prix_unitaire`, effectivePrice);
+                                            effectivePrice = commercialSelectionPrice(values, product, vId, unitIdSel, effectivePrice);
+                                                setFieldValue(`items.${index}.prix_unitaire`, effectivePrice);
                                           }
                                           setUnitPriceRaw((prev) => ({ ...prev, [index]: String(effectivePrice) }));
                                           setFieldValue(`items.${index}.total`, q * effectivePrice);
@@ -6973,6 +7031,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                                 setFieldValue(`items.${index}.prix_achat`, newPrice);
                                               } else if (values.type === 'Charge') {
                                                 newPrice = scaleDecimal(baseCR, factor);
+                                                newPrice = commercialSelectionPrice(values, product, values.items[index].variant_id, uId, newPrice);
                                                 setFieldValue(`items.${index}.prix_unitaire`, newPrice);
                                               } else {
                                                 // If unit has an explicit selling price override, prefer it (only when no variant is selected)
@@ -6990,6 +7049,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                                   uId,
                                                   newPrice
                                                 );
+                                                newPrice = commercialSelectionPrice(values, product, values.items[index].variant_id, uId, newPrice);
                                                 setFieldValue(`items.${index}.prix_unitaire`, newPrice);
                                               }
                                               setUnitPriceRaw((prev) => ({ ...prev, [index]: String(newPrice) }));
@@ -7043,7 +7103,8 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                                   newPrice
                                                 );
                                               }
-                                              setFieldValue(`items.${index}.prix_unitaire`, newPrice);
+                                              newPrice = commercialSelectionPrice(values, product, values.items[index].variant_id, uId, newPrice);
+                                                setFieldValue(`items.${index}.prix_unitaire`, newPrice);
                                             }
                                             setUnitPriceRaw((prev) => ({ ...prev, [index]: String(newPrice) }));
                                             setFieldValue(`items.${index}.total`, q * newPrice);
@@ -7913,7 +7974,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         disabled={isQtyOnlyEdit}
                                       />
                                     </div>
-                                    {(['prix_achat', 'cout_revient', 'prix_gros', 'prix_unitaire'] as const).filter((field) => showInternalPrices || field === 'prix_unitaire').map((field) => (
+                                    {(['prix_achat', 'cout_revient', 'prix_gros', 'prix_unitaire'] as const).filter((field) => (user?.role === 'PDG' || field !== 'prix_gros') && (showInternalPrices || field === 'prix_unitaire')).map((field) => (
                                       <div key={field} className={field === 'prix_unitaire' ? '' : 'hidden'}>
                                         <label className="mb-1 block text-xs font-medium text-gray-700">
                                           {field === 'prix_achat' ? 'Prix achat' : field === 'cout_revient' ? 'Cout revient' : field === 'prix_gros' ? 'Prix gros' : values.type === 'Commande' ? 'Prix achat' : 'Prix unitaire'}
@@ -8299,6 +8360,12 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
       />
 
   {/* Modal Contact */}
+      {commercialClientModal && isCommercialMode && <CommercialClientForm defaultCommercialId={Number(formikRef.current?.values?.commercial_id) || undefined} onClose={() => setCommercialClientModal(false)} onSaved={client => {
+        void formikRef.current?.setFieldValue('client_id', String(client.id));
+        void formikRef.current?.setFieldValue('client_nom', client.nom_complet || '');
+        if (client.commercial_id) void formikRef.current?.setFieldValue('commercial_id', String(client.commercial_id));
+        setCommercialClientModal(false);
+      }} />}
       <ContactFormModal
         isOpen={!!isContactModalOpen}
         onClose={() => setIsContactModalOpen(null)}

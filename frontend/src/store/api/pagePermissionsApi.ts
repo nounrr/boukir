@@ -44,7 +44,7 @@ export const pagePermissionsApi = api.injectEndpoints({
   endpoints: (builder) => ({
     getPagePermissionMatrix: builder.query<PagePermissionMatrix, void>({
       query: () => '/page-permissions',
-      providesTags: ['PagePermissions'],
+      providesTags: ['PagePermissions', 'DeliveryAccess', 'Employee', 'ClientCollaborationPermissions', 'MaalemReviewPermissions', 'AbsencePermissions', 'FondCaissePermissions', 'StatsDetailsPermissions'],
     }),
     updatePagePermissions: builder.mutation<
       PagePermissionEmployee,
@@ -58,6 +58,8 @@ export const pagePermissionsApi = api.injectEndpoints({
       invalidatesTags: [
         'Auth',
         'PagePermissions',
+        'DeliveryAccess',
+        'Employee',
         'ClientCollaborationPermissions',
         'MaalemReviewPermissions',
         'AbsencePermissions',

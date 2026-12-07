@@ -5,6 +5,7 @@
  */
 
 const TYPE_TO_CODE: Record<string, string> = {
+  Commercial: 'BCL',
   Sortie: 'SOR',
   Commande: 'CMD',
   Comptant: 'COM',
@@ -22,6 +23,7 @@ const TYPE_TO_CODE: Record<string, string> = {
 
 /** Codes acceptés en lecture, y compris les numéros affichés (SORF = vendre au fournisseur…). */
 const CODE_TO_TYPE: Record<string, string> = {
+  BCL: 'Sortie',
   SOR: 'Sortie', SORF: 'Sortie', SVF: 'Sortie',
   CMD: 'Commande',
   COM: 'Comptant', CPT: 'Comptant',

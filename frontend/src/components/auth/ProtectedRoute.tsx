@@ -12,7 +12,7 @@ interface ProtectedRouteProps {
   requiredRoles?: Role[];
   forbiddenRoles?: Role[];
   employeePermission?: EmployeePagePermission;
-  /** Page Charges : PDG ou employé autorisé (Autorisations par page). */
+  /** Page Charges : PDG ou employé autorisé (Autorisations). */
   chargePermission?: 'view' | 'fixed';
   allowOwnEmployee?: boolean;
 }

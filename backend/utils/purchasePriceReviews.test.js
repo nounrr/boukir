@@ -73,6 +73,14 @@ test('changed catalogue can be deliberately acknowledged without bypassing revis
  assert.deepEqual(writes[0].params.slice(0,5),[90,120,110,92,105]);
  assert.match(writes[1].sql,/WHERE bon_commande_id=\?/);
  assert.deepEqual(writes[1].params.slice(-3),[5815,7735,null]);
+ writes.length=0;
+ const hiddenGrossCatalog={...current};delete hiddenGrossCatalog.prix_gros;
+ const limited={...acknowledged,catalog_prices:hiddenGrossCatalog,prices:{sale_price:121,sale_price_2:111,cost_price:93,wholesale_price:1}};
+ assert.equal(await decidePurchasePriceReviews(db,[limited],2,true,{allowWholesaleEdit:false}),1);
+ assert.doesNotMatch(writes[0].sql,/prix_gros=/);
+ assert.doesNotMatch(writes[1].sql,/prix_gros=/);
+ assert.deepEqual(writes[0].params.slice(0,6),[90,121,111,93,34.44,3.33]);
+
 });
 
 test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cannot be applied twice', {skip:process.env.RUN_DB_TESTS!=='1'}, async()=>{

@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveVariantPrices, cappedWholesalePrice } from './variantPrices.js';
 
+test('hidden wholesale prices cannot be overwritten by a non-PDG variant edit', () => {
+  const existing = { prix_achat: 100, prix_gros: 127, prix_gros_pourcentage: 27 };
+  const result = resolveVariantPrices({ prix_achat: 120, prix_gros: 1, prix_gros_pourcentage: 1 }, {}, { existing, canEditWholesale: false });
+  assert.equal(result.prix_gros, 127);
+  assert.equal(result.prix_gros_pourcentage, 27);
+});
+
 test('stale variant costs are repaired even for protected edits, while valid custom costs remain protected',()=>{
  const old={prix_achat:120,cout_revient:102,cout_revient_pourcentage:2};
  const result=resolveVariantPrices({...old,cout_revient:1},{},{existing:old,canEditCost:false});

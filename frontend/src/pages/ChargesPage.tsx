@@ -2102,6 +2102,10 @@ const ChargesListPage: React.FC = () => {
         </div>
       </div>
 
+      <Link to="/bons?tab=ChargeNonPaye" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 font-medium text-rose-700 hover:bg-rose-100">
+        <CreditCard className="h-4 w-4" /> Charges non payées
+      </Link>
+
       <FixedChargesSection />
 
       <div className="grid grid-cols-1 gap-3">

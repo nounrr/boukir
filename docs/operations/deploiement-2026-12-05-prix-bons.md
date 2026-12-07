@@ -1,0 +1,11 @@
+# Prix d’achat et coût de revient dans les bons — 5 décembre 2026
+
+Déployé et vérifié. Release : `/var/www/releases/bon-snapshot-prices-20261205-150916`. Commit production : `88c5e881f682956abaf12dcd6f8ac9c2e98d15c8`. Version frontend : `2026-12-05T15:09:26.374Z`.
+
+Le produit 7475 avait un PA et un coût catalogue à zéro. Son unique lot, 16449, rattaché à la commande 4418 en attente, porte un PA de 972 DH et un coût de 991,44 DH. Stock affiche ces prix ; le sélecteur des bons exclut les lots non validés. Le formulaire utilise désormais les métadonnées d’affichage de Stock lorsque les coûts catalogue sont à zéro, sans sélectionner ni consommer le lot en attente. Les variantes utilisent leur propre historique. Les lots des produits sélectionnés sont conservés lorsque la recherche change. Le sélecteur attend aussi les prix des lots avant sélection, y compris avec Entrée.
+
+Livraison construite à partir du commit de production précédent, limitée à cinq fichiers frontend, en conservant les autres sources et les anciens assets. Quatorze tests ciblés et compilation Vite réussis sur le serveur. Contrôle authentifié en lecture seule de la recherche 7475 et résolution avec le module livré : PA 972, coût 991,44, aucun lot en attente sélectionné. Version, HTML des pages bons/stock, empreintes des assets principaux et santé API vérifiés après publication. Aucune écriture métier et aucun redémarrage backend.
+
+État et sauvegardes dans `state.json` et `backup/` de la release ; copie locale dans `output/bon-snapshot-deploy/local-state.json`. Ancien build : `/var/www/releases/count-login-dec04-PpqWXe/boukir/source/frontend/dist`. Retour arrière : restaurer les trois fichiers précédents depuis `backup/`, supprimer les deux nouveaux fichiers `bonCatalogPurchasePrices.ts` et `bonCatalogPurchasePrices.test.ts`, rétablir atomiquement le lien `frontend/dist` vers cet ancien build, puis enregistrer le retour arrière dans Git en préservant les changements ultérieurs.
+
+Une première publication a été restaurée automatiquement après un refus de lecture Nginx dû aux permissions du dossier de release. La livraison finale autorise la traversée du dossier public et conserve les sauvegardes et fichiers d’environnement privés.

@@ -1,10 +1,11 @@
+import { OPERATION_PERMISSION_COLUMNS, enforceOperationPermissions } from '../utils/operationPermissions.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import bcrypt from 'bcryptjs';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import pool from '../db/pool.js';
-import { signToken, verifyToken } from '../middleware/auth.js';
+import { signToken, verifyToken, verifyCurrentUserWithSchedule } from '../middleware/auth.js';
 import { employeePasswordVersion, enforceWeeklyPasswordChange } from '../middleware/passwordPolicy.js';
 import authRouter, { loginEmployee } from './auth.js';
 
@@ -18,7 +19,7 @@ test('the weekly password change requires a new CIN and password login before al
 
   t.mock.method(pool, 'query', async (sql, params) => {
     const statement = sql.trim();
-    if (statement.startsWith('SHOW COLUMNS')) return [[{ Field: 'present' }]];
+    if (statement.startsWith('SHOW COLUMNS')) return [[{ Field: 'present' }, ...OPERATION_PERMISSION_COLUMNS.map(Field => ({ Field }))]];
     if (statement.startsWith('CREATE TABLE') || statement.startsWith('DELETE FROM employee_login_attempts') ||
       statement.startsWith('INSERT INTO employee_login_attempts') ||
       statement.startsWith('UPDATE employees SET last_login_at') ||
@@ -58,6 +59,7 @@ test('the weekly password change requires a new CIN and password login before al
     req.countSession = { id: req.params.id };
     next();
   }, verifyToken, enforceWeeklyPasswordChange, (_req, res) => res.json({ ok: true }));
+  app.post('/api/charges/7/paiements', verifyCurrentUserWithSchedule, enforceOperationPermissions, (_req, res) => res.json({ ok: true }));
   app.get('/api/private', verifyToken, enforceWeeklyPasswordChange, (_req, res) => res.json({ ok: true }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -110,6 +112,12 @@ test('the weekly password change requires a new CIN and password login before al
   assert.equal((await request('private', oldSession)).status, 403);
   assert.equal((await request('private', login.token)).status, 403);
   assert.equal((await request('auth/change-password', token, newPassword)).status, 400, 'manual change still requires the old password');
+  const action = () => request('charges/7/paiements', token, { montant: 10 });
+  assert.equal((await action()).status, 200);
+  employee.autor_charge_regler = 0;
+  assert.equal((await action()).status, 403, 'revoking an action invalidates access with the same JWT');
+  employee.autor_charge_regler = 1;
+  assert.equal((await action()).status, 200, 'granting the action is effective without another login');
   const countLogin = await request('count/5/login', null, { cin: employee.cin, password: 'nouveau-07' });
   assert.equal(countLogin.status, 200);
   const countToken = (await countLogin.json()).token;

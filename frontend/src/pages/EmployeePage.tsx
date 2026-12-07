@@ -407,7 +407,7 @@ const validationSchemaCreate = Yup.object({
   cin: Yup.string().required('CIN requis'),
   nom_complet: Yup.string().optional(),
   date_embauche: Yup.string().optional(),
-  role: Yup.string().oneOf(['PDG', 'Manager', 'ManagerPlus', 'Chauffeur', 'ChefChauffeur', 'Employé']).optional(),
+  role: Yup.string().oneOf(['PDG', 'Manager', 'ManagerPlus', 'Chauffeur', 'ChefChauffeur', 'Commercial', 'Employé']).optional(),
   salaire: Yup.number().typeError('Salaire invalide').nullable().optional(),
   bon_plafond_autorisations: Yup.number().integer('Nombre entier requis').min(0, 'Minimum 0').required('Requis'),
   bon_client_bloque_autorisations: Yup.number().integer('Nombre entier requis').min(0, 'Minimum 0').required('Requis'),
@@ -418,7 +418,7 @@ const validationSchemaEdit = Yup.object({
   cin: Yup.string().required('CIN requis'),
   nom_complet: Yup.string().optional(),
   date_embauche: Yup.string().optional(),
-  role: Yup.string().oneOf(['PDG', 'Manager', 'ManagerPlus', 'Chauffeur', 'ChefChauffeur', 'Employé']).optional(),
+  role: Yup.string().oneOf(['PDG', 'Manager', 'ManagerPlus', 'Chauffeur', 'ChefChauffeur', 'Commercial', 'Employé']).optional(),
   salaire: Yup.number().typeError('Salaire invalide').nullable().optional(),
   bon_plafond_autorisations: Yup.number().integer('Nombre entier requis').min(0, 'Minimum 0').required('Requis'),
   bon_client_bloque_autorisations: Yup.number().integer('Nombre entier requis').min(0, 'Minimum 0').required('Requis'),
@@ -497,7 +497,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
           cin: string;
           nom_complet: string | null;
           date_embauche: string | null;
-          role: 'PDG' | 'Manager' | 'ManagerPlus' | 'Chauffeur' | 'ChefChauffeur' | 'Employé' | null;
+          role: 'PDG' | 'Manager' | 'ManagerPlus' | 'Chauffeur' | 'ChefChauffeur' | 'Commercial' | 'Employé' | null;
           salaire: number | null;
           bon_plafond_autorisations: number;
           bon_client_bloque_autorisations: number;
@@ -506,7 +506,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
           cin: values.cin.trim(),
           nom_complet: values.nom_complet?.trim() || null,
           date_embauche: values.date_embauche?.trim() ? values.date_embauche : null,
-          role: values.role ? (values.role as 'PDG' | 'Manager' | 'ManagerPlus' | 'Chauffeur' | 'ChefChauffeur' | 'Employé') : null,
+          role: values.role ? (values.role as 'PDG' | 'Manager' | 'ManagerPlus' | 'Chauffeur' | 'ChefChauffeur' | 'Commercial' | 'Employé') : null,
           salaire: values.salaire !== undefined && values.salaire !== null && String(values.salaire).trim() !== ''
             ? Number(values.salaire)
             : null,
@@ -1152,6 +1152,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                     <option value="ManagerPlus">ManagerPlus</option>
                     <option value="Chauffeur">Chauffeur</option>
                     <option value="ChefChauffeur">Chef Chauffeur</option>
+                    <option value="Commercial">Commercial</option>
                     <option value="PDG">PDG</option>
                   </select>
                   {formik.touched.role && formik.errors.role && (
@@ -1263,7 +1264,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                 </button>
               </div>
             </form>
-            {isPdg && editingEmployee && <PagePasswordSettings key={editingEmployee.id} employeeId={editingEmployee.id} />}
+            {isPdg && editingEmployee && <PagePasswordSettings key={editingEmployee.id} employeeId={editingEmployee.id} employeeRole={editingEmployee.role} />}
           </div>
         </div>
       )}

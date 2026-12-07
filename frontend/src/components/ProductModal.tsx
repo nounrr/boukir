@@ -1,3 +1,4 @@
+import { useAuth } from '../hooks/redux';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
@@ -36,6 +37,7 @@ const ProductModal: React.FC<ProductModalProps> = ({
 }) => {
   const dispatch = useDispatch();
   const showInternalPrices = useCanViewInternalPrices();
+  const showWholesale = useAuth().user?.role === 'PDG';
   const categories = useSelector(selectCategories);
 
   // États pour les calculs dynamiques
@@ -388,7 +390,7 @@ const ProductModal: React.FC<ProductModalProps> = ({
               </div>)}
 
               {/* Prix de gros */}
-              {showInternalPrices && (<div className="bg-gray-50 p-4 rounded-lg">
+              {showWholesale && (<div className="bg-gray-50 p-4 rounded-lg">
                 <label htmlFor="prix_gros_pourcentage" className="block text-sm font-medium text-gray-700 mb-2">
                   Prix de gros
                 </label>

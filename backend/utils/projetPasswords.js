@@ -9,6 +9,8 @@ export const PROJET_USER_PASSWORDS_SQL = `CREATE TABLE IF NOT EXISTS projets_use
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
 
 export async function loadProjetPassword(db, userId) {
+  const [[account]] = await db.query('SELECT id, role, password FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1', [userId]);
+  if (account?.role !== 'PDG') return { passwordHash: account?.password || null, personal: true, usesLoginPassword: true };
   const [rows] = await db.query(`
     SELECT CASE WHEN personal.employee_id IS NOT NULL
                 THEN personal.password_hash ELSE shared.password_hash END AS password_hash,
@@ -20,6 +22,7 @@ export async function loadProjetPassword(db, userId) {
 }
 
 export async function setupProjetPassword(db, record, userId, hash) {
+  if (record.usesLoginPassword) return false;
   const [result] = record.personal
     ? await db.query('UPDATE projets_user_passwords SET password_hash = ?, updated_by = ? WHERE employee_id = ? AND password_hash IS NULL', [hash, userId, userId])
     : await db.query('INSERT IGNORE INTO projets_settings (id, password_hash, updated_by) SELECT 1, ?, ? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM projets_user_passwords WHERE employee_id = ?)', [hash, userId, userId]);
@@ -27,6 +30,7 @@ export async function setupProjetPassword(db, record, userId, hash) {
 }
 
 export async function changeProjetPassword(db, record, userId, hash) {
+  if (record.usesLoginPassword) return false;
   const [result] = record.personal
     ? await db.query('UPDATE projets_user_passwords SET password_hash = ?, updated_by = ? WHERE employee_id = ? AND password_hash = ?', [hash, userId, userId, record.passwordHash])
     : await db.query('UPDATE projets_settings SET password_hash = ?, updated_by = ? WHERE id = 1 AND password_hash = ? AND NOT EXISTS (SELECT 1 FROM projets_user_passwords WHERE employee_id = ?)', [hash, userId, record.passwordHash, userId]);
@@ -39,6 +43,9 @@ export function projetCredentialVersion(hash) {
 
 export function isCurrentProjetCredential(payload, record) {
   if (!record.passwordHash) return false;
+  if (record.usesLoginPassword || payload.password_source === 'login') {
+    return record.usesLoginPassword === true && payload.password_source === 'login' && payload.password_version === projetCredentialVersion(record.passwordHash);
+  }
   // Legacy shared sessions stay valid for unaffected users. A personal reset
   // immediately requires a new personal credential, including for old tokens.
   if (payload.password_version == null) return !record.personal;

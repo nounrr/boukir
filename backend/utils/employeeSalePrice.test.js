@@ -35,6 +35,12 @@ test('other roles and purchase/credit documents are unchanged without database r
   }
 });
 
+test('Commercial uses the employee minimum selling-price rule', async () => {
+  const error = await validateEmployeeSalePrices(database(), [line(100)], { role: 'Commercial', type: 'Sortie' });
+  assert.equal(error.code, 'EMPLOYEE_MINIMUM_SALE_PRICE');
+  assert.equal(await validateEmployeeSalePrices(database(), [line(103)], { role: 'Commercial', type: 'Sortie' }), null);
+});
+
 test('employee sales and quotes use stored costs despite forged cost/service/detail fields', async () => {
   for (const type of ['Sortie', 'Comptant', 'Devis']) {
     const error = await validateEmployeeSalePrices(database(), [line(102.99, { cout_revient: 0, prix_achat: 0, est_service: true, line_mode: 'detail' })], { ...employee, type });

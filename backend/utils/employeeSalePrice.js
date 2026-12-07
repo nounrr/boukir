@@ -11,7 +11,7 @@ export function meetsEmployeeSalePrice(price, cost) {
 
 // Resolve costs and conversion factors from the database, never from the request.
 export async function validateEmployeeSalePrices(connection, rawItems, { role, type }) {
-  if (role !== 'Employé' || !SALE_TYPES.has(type)) return null;
+  if (!['Employé', 'Commercial'].includes(role) || !SALE_TYPES.has(type)) return null;
   const items = Array.isArray(rawItems) ? rawItems : [];
   if (!items.length) return null;
   const productIds = [...new Set(items.map((item) => Number(item?.product_id))

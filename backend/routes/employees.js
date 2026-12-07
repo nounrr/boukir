@@ -1,3 +1,4 @@
+import { ensureCommercialRoleSchema } from '../utils/commercialManagement.js';
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import bcrypt from 'bcryptjs';
@@ -18,7 +19,7 @@ const router = Router();
 
 router.use(verifyToken);
 router.use(async (_req, _res, next) => {
-  try { await ensurePointageRequirementSchema(pool); next(); } catch (error) { next(error); }
+  try { await ensurePointageRequirementSchema(pool); await ensureCommercialRoleSchema(pool); next(); } catch (error) { next(error); }
 });
 
 // Helper: convert undefined, null, or empty/whitespace-only strings to null; trim strings

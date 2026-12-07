@@ -155,7 +155,7 @@ function AuthorizationForm({ onGranted }: { onGranted: () => void }) {
   );
 }
 
-export default function PlafondQuickAuthorization() {
+export default function PlafondQuickAuthorization({ inline = false }: { inline?: boolean }) {
   const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   if (user?.role !== 'PDG') return null;
@@ -167,9 +167,10 @@ export default function PlafondQuickAuthorization() {
           type="button"
           aria-label="Autoriser un dépassement de plafond"
           title="Autoriser un dépassement de plafond"
-          className="fixed bottom-24 right-20 z-[60] grid h-14 w-14 place-items-center rounded-full border-2 border-white bg-blue-700 text-white shadow-lg shadow-blue-900/25 hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200 md:bottom-6 md:right-[5.5rem]"
+          className={inline ? "inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800" : "fixed bottom-24 right-20 z-[60] grid h-14 w-14 place-items-center rounded-full border-2 border-white bg-blue-700 text-white shadow-lg shadow-blue-900/25 hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200 md:bottom-6 md:right-[5.5rem]"}
         >
           <ShieldPlus className="h-6 w-6" aria-hidden="true" />
+          {inline && <span>Autoriser pour un client précis</span>}
         </button>
       </DialogTrigger>
       <DialogContent className="z-[70] max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-md overflow-y-auto rounded-2xl p-4 sm:p-6">

@@ -1,3 +1,4 @@
+import { OPERATION_PERMISSION_COLUMNS, ensureOperationPermissionSchema, normalizeOperationPermissions } from '../utils/operationPermissions.js';
 import { createHmac } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import pool, { requestContext } from '../db/pool.js';
@@ -73,13 +74,14 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
         await ensurePurchaseHistoryPricePermissionSchema();
         await ensureEmployeePagePermissionSchema();
         await ensureChargePermissionSchema();
+        await ensureOperationPermissionSchema();
         const [rows] = await pool.query(
           `SELECT id, cin, role, nom_complet, acces_commentaires_clients, acces_rappels_clients,
                   acces_avis_maalem, moderation_avis_maalem,
                   restauration_avis_maalem, details_prives_avis_maalem,
                   acces_gestion_absences, acces_statistiques_absences,
                   acces_ouverture_fond_caisse, acces_statistiques_details,
-                  acces_correction_prix_vente, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}
+                  acces_correction_prix_vente, acces_prix_internes, ${PURCHASE_HISTORY_PRICE_COLUMN}, ${Object.values(EMPLOYEE_PAGE_COLUMNS).join(', ')}, ${Object.values(CHARGE_PAGE_COLUMNS).join(', ')}, ${OPERATION_PERMISSION_COLUMNS.join(', ')}
            FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
           [userId]
         );
@@ -89,6 +91,8 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
         req.user = {
           ...req.user,
           ...Object.fromEntries(Object.values(EMPLOYEE_PAGE_COLUMNS).map((column) => [column, employee[column]])),
+          ...Object.fromEntries(OPERATION_PERMISSION_COLUMNS.map(column => [column, employee[column]])),
+          operation_permissions: normalizeOperationPermissions(employee),
           employee_page_permissions: normalizeEmployeePagePermissions(employee),
           ...Object.fromEntries(Object.values(CHARGE_PAGE_COLUMNS).map((column) => [column, employee[column]])),
           charge_permissions: normalizeChargePermissions(employee),
@@ -212,7 +216,7 @@ export function forbidRoles(...roles) {
   return function (req, res, next) {
     const u = req.user || {};
     if (!u?.role) return res.status(403).json({ message: 'Accès refusé' });
-    if (roles.includes(u.role)) {
+    if (roles.includes(u.role) || (u.role === 'Commercial' && roles.includes('Employé'))) {
       return res.status(403).json({ message: 'Accès refusé: action interdite pour ce rôle' });
     }
     next();

@@ -10,6 +10,9 @@ export interface FixedCharge {
 type FixedChargeInput = Omit<FixedCharge, 'id'>;
 const fixedChargesApi = api.injectEndpoints({
   endpoints: builder => ({
+    getFixedChargesSummary: builder.query<{ totalCumule: number }, void>({
+      query: () => '/charges-fixes/summary', providesTags: ['FixedCharge'],
+    }),
     getFixedCharges: builder.query<FixedCharge[], void>({
       query: () => '/charges-fixes', providesTags: ['FixedCharge'],
     }),
@@ -27,4 +30,4 @@ const fixedChargesApi = api.injectEndpoints({
     }),
   }),
 });
-export const { useGetFixedChargesQuery, useCreateFixedChargeMutation, useUpdateFixedChargeMutation, useDeleteFixedChargeMutation } = fixedChargesApi;
+export const { useGetFixedChargesQuery, useGetFixedChargesSummaryQuery, useCreateFixedChargeMutation, useUpdateFixedChargeMutation, useDeleteFixedChargeMutation } = fixedChargesApi;

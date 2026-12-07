@@ -10,7 +10,6 @@ import {
   Truck,
   X,
   Package,
-  Car,
   MapPin,
   Filter,
   Search,
@@ -20,8 +19,9 @@ import {
   Route,
   type LucideIcon,
 } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import SearchableSelect from "../components/SearchableSelect";
-import { DeliveryBonLocationList } from "../components/delivery/DeliveryBonLocations";
+import { DeliveryBonLocationList, PrepareBonDestination } from "../components/delivery/DeliveryBonLocations";
 import DeliveryRunTracker, { RunTrackingView } from "../components/delivery/DeliveryRunTracker";
 import {
   Dialog,
@@ -33,8 +33,6 @@ import {
 import { showSuccess } from "../utils/notifications";
 import {
   useDeliveryAccessQuery,
-  useDeliveryPermissionsQuery,
-  useSetDeliveryPermissionMutation,
   useDeliveryResourcesQuery,
   useDeliveryBonsQuery,
   useDeliveryQueueQuery,
@@ -48,7 +46,7 @@ import {
   type DeliveryFilters,
   type DeliveryModeChoice,
 } from "../store/api/deliveryRunsApi";
-import { DeliveryModeBadge } from "../components/delivery/DeliveryMode";
+import { DeliveryModeBadge, DeliveryModeFields } from "../components/delivery/DeliveryMode";
 
 const input =
   "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500";
@@ -154,20 +152,16 @@ function PageHeader({
   children: ReactNode;
 }) {
   return (
-    <header className="flex flex-col justify-between gap-5 xl:flex-row xl:items-center">
+    <header className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
       <div>
-        <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-700">
+        {stats && <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-700">
           <Truck size={15} />
           Opérations · Livraison
-        </p>
+        </p>}
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
           {stats ? "Performance des livraisons" : "Livraisons"}
         </h1>
-        <p className="mt-2 text-sm leading-6 text-slate-500">
-          {stats
-            ? "Comprenez les résultats de vos tournées pour améliorer le service."
-            : "Du bon à préparer au retour du chauffeur, tout est ici."}
-        </p>
+        {stats && <p className="mt-2 text-sm leading-6 text-slate-500">Comprenez les résultats de vos tournées pour améliorer le service.</p>}
       </div>
       <div className="flex flex-wrap gap-2">{children}</div>
     </header>
@@ -282,10 +276,12 @@ function ResourcesFilters({
 }
 function NewDelivery({
   initial,
+  single = false,
   onClose,
   onStarted,
 }: {
-  initial: DeliveryBon[];
+  initial: (DeliveryBon & Partial<DeliveryModeChoice>)[];
+  single?: boolean;
   onClose: () => void;
   /** The run just started: its map opens at once. */
   onStarted?: (id: number) => void;
@@ -298,14 +294,18 @@ function NewDelivery({
   const [vehicle, setVehicle] = useState("");
   const [notes, setNotes] = useState("");
   // Mode de livraison choisi par bon (par défaut : livré par nous).
-  const [modes, setModes] = useState<Record<string, DeliveryModeChoice>>({});
+  const [modes, setModes] = useState<Record<string, DeliveryModeChoice>>(() =>
+    Object.fromEntries(initial.filter((b) => b.delivery_mode).map((b) => [keyOf(b), {
+      delivery_mode: b.delivery_mode!, carrier: b.carrier ?? null,
+    }])),
+  );
   const [error, setError] = useState<unknown>(null);
   const [start, mutation] = useStartDeliveryMutation();
   useEffect(() => {
     const timer = setTimeout(() => setQ(search.trim()), 250);
     return () => clearTimeout(timer);
   }, [search]);
-  const bons = useDeliveryBonsQuery({ q, type });
+  const bons = useDeliveryBonsQuery({ q, type }, { skip: single });
   const resources = useDeliveryResourcesQuery(undefined, polling);
   const toggle = (bon: DeliveryBon) =>
     setSelected((s) =>
@@ -336,17 +336,16 @@ function NewDelivery({
       }}
     >
       <DialogContent
-        className="max-h-[92vh] w-[calc(100%-1.5rem)] max-w-3xl overflow-y-auto rounded-xl border-slate-200 bg-slate-50 p-4 sm:p-6"
+        className="max-h-[92vh] w-[calc(100%_-_1.5rem)] max-w-3xl overflow-y-auto rounded-xl border-slate-200 bg-slate-50 p-4 sm:p-6"
         onInteractOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl text-slate-900">
             <Truck size={22} className="text-blue-600" />
-            Nouvelle livraison
+            {single ? `Départ · ${initial[0].numero}` : "Nouvelle livraison"}
           </DialogTitle>
           <DialogDescription>
-            Regroupez les bons, choisissez un véhicule — et un chauffeur si
-            vous en connaissez déjà un — puis démarrez la tournée.
+            {single ? (initial[0].contact_nom || "Sans contact") : "Regroupez les bons et choisissez un véhicule pour démarrer la tournée."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -362,8 +361,7 @@ function NewDelivery({
                 bons: selected.map(({ bon_id, bon_type }) => ({
                   bon_id,
                   bon_type,
-                  delivery_mode: modes[`${bon_type}:${bon_id}`]?.delivery_mode ?? "own",
-                  carrier: modes[`${bon_type}:${bon_id}`]?.carrier ?? null,
+                  ...modes[`${bon_type}:${bon_id}`],
                 })),
                 notes,
               }).unwrap();
@@ -375,7 +373,14 @@ function NewDelivery({
             }
           }}
         >
-          <fieldset
+          {single ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
+              <span className="text-sm font-semibold">Mode de livraison</span>
+              <DeliveryModeFields label={initial[0].numero} disabled={mutation.isLoading}
+                value={modes[keyOf(initial[0])] ?? { delivery_mode: "own", carrier: null }}
+                onChange={(value) => setModes({ [keyOf(initial[0])]: value })} />
+            </div>
+          ) : <fieldset
             disabled={mutation.isLoading}
             className="space-y-3 rounded-xl border border-slate-200 bg-white p-4"
           >
@@ -481,13 +486,13 @@ function NewDelivery({
               {selected.length} bon(s) sélectionné(s). Jusqu’à 80 résultats par
               type : précisez la recherche si nécessaire.
             </p>
-          </fieldset>
+          </fieldset>}
           <fieldset
             disabled={mutation.isLoading}
             className="space-y-3 rounded-xl border border-slate-200 bg-white p-4"
           >
             <legend className="px-2 text-sm font-semibold text-blue-800">
-              2. Équipe et véhicule
+              {single ? "Équipe et véhicule" : "2. Équipe et véhicule"}
             </legend>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1 text-sm">
@@ -709,76 +714,54 @@ function FinishDelivery({
     </Dialog>
   );
 }
-function Permissions() {
-  const query = useDeliveryPermissionsQuery();
-  const [setPermission, mutation] = useSetDeliveryPermissionMutation();
-  const [search, setSearch] = useState("");
-  const [error, setError] = useState<unknown>(null);
+
+function RunsPagination({ page, total, loading, onChange }: {
+  page: number; total: number; loading: boolean; onChange: (page: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / 30));
+  if (pages === 1 && page === 1) return null;
   return (
-    <section className="space-y-3">
-      <p className="text-sm text-slate-600">
-        Ces employés pourront préparer, démarrer et terminer les livraisons, et
-        consulter les statistiques.
-      </p>
-      <input
-        aria-label="Rechercher un employé autorisé"
-        className={input}
-        placeholder="Rechercher un employé…"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
-      {query.isLoading ? (
-        <Empty>Chargement des employés…</Empty>
-      ) : query.isError ? (
-        <ErrorBox error={query.error} retry={query.refetch} />
-      ) : (
-        <div className="max-h-72 overflow-y-auto">
-          {query.data
-            ?.filter((e) =>
-              e.nom_complet
-                .toLocaleLowerCase()
-                .includes(search.toLocaleLowerCase()),
-            )
-            .map((e) => (
-              <label
-                key={e.id}
-                className="flex items-center gap-3 border-b border-slate-100 py-3 text-sm"
-              >
-                <input
-                  type="checkbox"
-                  disabled={mutation.isLoading || query.isFetching}
-                  checked={Boolean(Number(e.allowed))}
-                  onChange={async (event) => {
-                    setError(null);
-                    try {
-                      await setPermission({
-                        id: e.id,
-                        allowed: event.target.checked,
-                      }).unwrap();
-                    } catch (err) {
-                      setError(err);
-                    }
-                  }}
-                />
-                <span>
-                  {e.nom_complet}
-                  <span className="ml-2 text-xs text-slate-500">{e.role}</span>
-                </span>
-              </label>
-            ))}
-        </div>
-      )}
-      {error != null && <ErrorBox error={error} />}
-    </section>
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-xs text-slate-600">
+      <span>{total} tournées · Page {page} sur {pages}</span>
+      <div className="flex gap-2">
+        <button type="button" className={button} disabled={loading || page <= 1} onClick={() => onChange(page - 1)}>Précédent</button>
+        <button type="button" className={button} disabled={loading || page >= pages} onClick={() => onChange(page + 1)}>Suivant</button>
+      </div>
+    </div>
   );
 }
+
+const deliveryTabs = [
+  { value: "bons", label: "Bons de livraison", icon: Package },
+  { value: "active", label: "Tournées en cours", icon: Route },
+  { value: "history", label: "Historique", icon: Clock3 },
+] as const;
+
 function Management({ pdg }: { pdg: boolean }) {
   const queue = useDeliveryQueueQuery(undefined, polling);
   const [filters, setFilters] = useState<DeliveryFilters>({});
   const [page, setPage] = useState(1);
-  const runs = useDeliveryRunsQuery({ ...filters, page }, polling);
+  const [tab, setTab] = useState("bons");
+  const [activePage, setActivePage] = useState(1);
+  const activeRuns = useDeliveryRunsQuery({ page: activePage, status: "in_progress" }, { ...polling, skip: tab !== "active" });
+  const history = useDeliveryRunsQuery({ ...filters, page, status: "completed" }, { ...polling, skip: tab !== "history" });
+  const activeData = activeRuns.currentData;
+  const historyData = history.currentData;
+  useEffect(() => {
+    if (activeData) setActivePage((p) => Math.min(p, Math.max(1, Math.ceil(activeData.total / 30))));
+  }, [activeData]);
   const [remove, removing] = useRemoveDeliveryQueueMutation();
   const [search, setSearch] = useState("");
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [boardPage, setBoardPage] = useState(1);
+  const [boardTab, setBoardTab] = useState<"ready" | "active">("ready");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setCatalogSearch(search.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const catalog = useDeliveryBonsQuery({ q: catalogSearch, type: "" }, { ...polling, skip: tab !== "bons" || boardTab === "active" });
+  const [destination, setDestination] = useState<DeliveryBon | null>(null);
+  const [single, setSingle] = useState(false);
   const [selected, setSelected] = useState<DeliveryBon[]>([]);
   const [initial, setInitial] = useState<DeliveryBon[] | null>(null);
   const [finishRun, setFinishRun] = useState<DeliveryRun | null>(null);
@@ -786,7 +769,6 @@ function Management({ pdg }: { pdg: boolean }) {
   // The run shown on the page's live map (the one just started, else the first on the road).
   const [liveRunId, setLiveRunId] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
@@ -806,33 +788,32 @@ function Management({ pdg }: { pdg: boolean }) {
           .includes(t),
       ),
   );
-  const waitingCount = queue.data?.filter((q) => q.status === "waiting").length;
-  const onRoadCount = queue.data?.filter(
-    (q) => q.status === "in_progress",
-  ).length;
-  const visibleWaiting = filteredQueue.filter((b) => b.status === "waiting");
-  const allVisibleSelected =
-    visibleWaiting.length > 0 &&
-    visibleWaiting.every((b) =>
-      selectedWaiting.some((s) => keyOf(s) === keyOf(b)),
-    );
-  const activeTours = new Set(
-    queue.data?.filter((b) => b.status === "in_progress").map((b) => b.run_id),
-  ).size;
-  const runData = runs.currentData;
-  // Every run on the road (from the queue, so filters and pages of the history never hide one), named when known.
-  const liveRunIds = [
-    ...new Set(
-      (queue.data || [])
-        .filter((b) => b.status === "in_progress" && b.run_id)
-        .map((b) => Number(b.run_id)),
-    ),
-  ].sort((a, b) => b - a);
-  const liveRunName = (id: number) => {
-    const r = runData?.items.find((x) => x.id === id);
-    return r ? `${r.vehicule_nom}${r.chauffeur_nom ? ` · ${r.chauffeur_nom}` : ""}` : `Tournée #${id}`;
+  const queuedByKey = new Map((queue.data ?? []).map((b) => [keyOf(b), b]));
+  const waitingMatches = filteredQueue.filter((b) => b.status === "waiting");
+  const matchedKeys = new Set(waitingMatches.map(keyOf));
+  const rows: DeliveryBon[] = boardTab === "active"
+    ? filteredQueue.filter((b) => b.status === "in_progress")
+    : [
+        ...waitingMatches,
+        ...(catalogSearch === search.trim() ? catalog.currentData?.items ?? [] : []).filter((b) => !matchedKeys.has(keyOf(b)) && queuedByKey.get(keyOf(b))?.status !== "in_progress"),
+      ];
+  const pages = Math.max(1, Math.ceil(rows.length / 10));
+  const shownPage = Math.min(boardPage, pages);
+  const pageRows = rows.slice((shownPage - 1) * 10, shownPage * 10);
+  const visibleWaiting = pageRows.filter((b) => queuedByKey.get(keyOf(b))?.status === "waiting");
+  const allVisibleSelected = visibleWaiting.length > 0 && visibleWaiting.every((b) => selectedWaiting.some((s) => keyOf(s) === keyOf(b)));
+  const openGroup = () => { setSingle(false); setInitial(selectedWaiting); };
+  const activeIds = [...new Set((queue.data ?? []).flatMap((bon) =>
+    bon.status === "in_progress" && bon.run_id ? [bon.run_id] : [],
+  ))].sort((a, b) => b - a);
+  const showRun = (id: number, newRun = false) => {
+    // Un bon en route peut appartenir à une tournée au-delà de la première page.
+    const index = newRun ? 0 : Math.max(0, activeIds.indexOf(id));
+    setActivePage(Math.floor(index / 30) + 1);
+    setLiveRunId(id);
+    setTab("active");
   };
-  const shownRun = liveRunId != null && liveRunIds.includes(liveRunId) ? liveRunId : liveRunIds[0] ?? null;
+  const activeRun = activeData?.items.find((run) => run.id === liveRunId) ?? activeData?.items[0];
   return (
     <main className="min-w-0 space-y-6 bg-slate-50/60 p-4 text-slate-900 md:p-6 lg:p-8">
       <PageHeader>
@@ -840,495 +821,215 @@ function Management({ pdg }: { pdg: boolean }) {
           <BarChart3 size={16} />
           Statistiques
         </Link>
-        <button className={primary} onClick={() => setInitial(selectedWaiting)}>
+        <button className={primary} onClick={openGroup}>
           <Plus size={17} />
           Nouvelle livraison
         </button>
       </PageHeader>
-      <dl className="grid gap-3 sm:grid-cols-3">
-        <Metric
-          label="Bons en attente"
-          value={waitingCount ?? "—"}
-          detail="À regrouper dans une prochaine tournée"
-          icon={Package}
-          tone="amber"
-        />
-        <Metric
-          label="Bons en route"
-          value={onRoadCount ?? "—"}
-          detail="En cours de livraison chez vos clients"
-          icon={Truck}
-        />
-        <Metric
-          label="Tournées actives"
-          value={queue.data ? activeTours : "—"}
-          detail="En attente du retour de la tournée"
-          icon={Route}
-          tone="teal"
-        />
-      </dl>
-      {shownRun != null && (
-        <section id="live-deliveries" className={panel} aria-label="Carte des livraisons en cours">
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList aria-label="Gestion des livraisons" className="grid h-auto w-full grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1.5 sm:inline-flex sm:w-auto">
+          {deliveryTabs.map(({ value, label, icon: Icon }) => (
+            <TabsTrigger key={value} value={value}
+              className="min-h-12 flex-col gap-1 whitespace-normal rounded-lg px-1.5 py-2 text-center text-xs leading-tight data-[state=active]:text-blue-700 sm:min-h-10 sm:flex-row sm:gap-2 sm:px-5 sm:text-sm">
+              <Icon size={17} aria-hidden /> {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="bons" className={panel + " mt-4"}>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 sm:p-5">
-            <div>
-              <h2 className="flex items-center gap-2 font-semibold">
-                <Truck size={18} className="text-blue-600" />
-                Livraisons en cours : carte en direct
-              </h2>
-              <p className="mt-1 text-xs leading-5 text-slate-500">
-                Le camion, le trajet parcouru et l’itinéraire restant vers chaque client. Les clients avec un compte voient aussi le camion sur le site et dans l’app.
-              </p>
+            <div className="relative w-full sm:max-w-sm">
+              <Search size={16} className="pointer-events-none absolute left-3 top-3 text-slate-400" />
+              <input aria-label="Rechercher un bon de livraison" className={input + " !pl-9"} placeholder="Rechercher par numéro, type ou contact…" value={search}
+                onChange={(e) => { setSearch(e.target.value); setBoardPage(1); }} />
             </div>
-            {liveRunIds.length > 1 && (
-              <div className="flex flex-wrap gap-2" role="tablist" aria-label="Tournées en cours">
-                {liveRunIds.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={id === shownRun}
-                    onClick={() => setLiveRunId(id)}
-                    className={
-                      "rounded-full border px-3 py-1.5 text-xs font-semibold " +
-                      (id === shownRun ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50")
-                    }
-                  >
-                    {liveRunName(id)}
-                  </button>
-                ))}
-              </div>
-            )}
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              Statut
+              <select className={input + " !w-auto"} value={boardTab} onChange={(e) => { setBoardTab(e.target.value === "active" ? "active" : "ready"); setBoardPage(1); }}>
+                <option value="ready">À livrer</option>
+                <option value="active">En route</option>
+              </select>
+            </label>
           </div>
-          <div className="p-4 sm:p-5">
-            <RunTrackingView key={shownRun} runId={shownRun} inProgress mapHeight={420} />
-          </div>
-        </section>
-      )}
-      <section className={panel}>
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-4 sm:p-5">
-          <div>
-            <h2 className="flex items-center gap-2 font-semibold">
-              <Package size={18} className="text-amber-600" />
-              Bons à livrer
-            </h2>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              Cochez les bons en attente pour préparer leur départ ensemble.
-            </p>
-          </div>
-          <div className="relative w-full sm:max-w-xs">
-            <Search
-              size={16}
-              className="pointer-events-none absolute left-3 top-3 text-slate-400"
-            />
-            <input
-              aria-label="Filtrer la file des bons"
-              className={input + " pl-9"}
-              placeholder="Numéro, type ou contact…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-        </div>
-        {error != null && <ErrorBox error={error} />}
-        {queue.isLoading ? (
-          <Empty>Chargement de la file…</Empty>
-        ) : queue.isError ? (
-          <ErrorBox error={queue.error} retry={queue.refetch} />
-        ) : !filteredQueue.length ? (
-          <Empty>
-            Aucun bon dans cette file. Ajoutez des bons depuis la page Bons ou
-            créez une nouvelle livraison.
-          </Empty>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className={tableClass}>
-              <thead>
-                <tr>
-                  <th>
-                    <input
-                      aria-label="Sélectionner tous les bons en attente affichés"
-                      type="checkbox"
-                      checked={allVisibleSelected}
-                      disabled={!visibleWaiting.length}
-                      onChange={(e) =>
-                        setSelected((s) =>
-                          e.target.checked
-                            ? [
-                                ...s.filter(
-                                  (b) =>
-                                    !visibleWaiting.some(
-                                      (v) => keyOf(v) === keyOf(b),
-                                    ),
-                                ),
-                                ...visibleWaiting,
-                              ]
-                            : s.filter(
-                                (b) =>
-                                  !visibleWaiting.some(
-                                    (v) => keyOf(v) === keyOf(b),
-                                  ),
-                              ),
-                        )
-                      }
-                    />
-                  </th>
-                  <th>Bon / type</th>
-                  <th>Contact</th>
-                  <th>Ajouté le</th>
-                  <th>État</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredQueue.map((b) => (
-                  <tr
-                    key={b.id}
-                    className={
-                      selectedWaiting.some((s) => keyOf(s) === keyOf(b))
-                        ? "bg-blue-50/60"
-                        : ""
-                    }
-                  >
-                    <td>
-                      <input
-                        aria-label={"Sélectionner " + b.numero}
-                        type="checkbox"
-                        disabled={b.status !== "waiting"}
-                        checked={selectedWaiting.some(
-                          (s) => keyOf(s) === keyOf(b),
-                        )}
-                        onChange={(e) =>
-                          setSelected((s) =>
-                            e.target.checked
-                              ? [...s.filter((x) => keyOf(x) !== keyOf(b)), b]
-                              : s.filter((x) => keyOf(x) !== keyOf(b)),
-                          )
-                        }
-                      />
-                    </td>
-                    <td className="whitespace-nowrap">
-                      <span className="font-semibold text-slate-800">
-                        {b.numero}
-                      </span>
-                      <span className="mt-1 block text-xs text-slate-500">
-                        {b.bon_type}
-                      </span>
-                      <span className="mt-1 block">
-                        <DeliveryModeBadge mode={b.delivery_mode} carrier={b.carrier} />
-                      </span>
-                    </td>
-                    <td>{b.contact_nom || "—"}</td>
-                    <td className="whitespace-nowrap text-slate-500">
-                      {dateTime(b.queued_at)}
-                    </td>
-                    <td>
-                      <Badge status={b.status} />
-                    </td>
-                    <td>
-                      {b.status === "waiting" && (
-                        <button
-                          className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
-                          disabled={removing.isLoading}
-                          onClick={async () => {
-                            setError(null);
-                            try {
-                              await remove(b.id).unwrap();
-                              setSelected((s) =>
-                                s.filter((x) => keyOf(x) !== keyOf(b)),
-                              );
-                            } catch (err) {
-                              setError(err);
-                            }
-                          }}
-                        >
-                          Retirer
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <div
-          className={
-            "flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-slate-100 px-4 py-3 text-xs " +
-            (selectedWaiting.length
-              ? "bg-blue-50 text-blue-900"
-              : "bg-slate-50/50 text-slate-500")
-          }
-        >
-          <span>
-            {selectedWaiting.length
-              ? selectedWaiting.length + " bon(s) sélectionné(s)"
-              : filteredQueue.length + " bon(s) dans la file affichée"}
-          </span>
-          {selectedWaiting.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              <button className={button} onClick={() => setSelected([])}>
-                Effacer
-              </button>
-              <button
-                className={primary}
-                onClick={() => setInitial(selectedWaiting)}
-              >
-                Préparer la livraison
-                <ArrowRight size={15} />
-              </button>
-            </div>
+          {error != null && <ErrorBox error={error} />}
+          {boardTab === "ready" && catalog.isError && <ErrorBox error={catalog.error} retry={catalog.refetch} />}
+          {queue.isError ? <ErrorBox error={queue.error} retry={queue.refetch} /> : queue.isLoading ? <Empty>Chargement des bons…</Empty> : !rows.length ? (
+            <Empty>{boardTab === "ready" && (catalog.isFetching || catalogSearch !== search.trim()) ? "Recherche des bons…" : search.trim() ? "Aucun bon pour cette recherche." : boardTab === "ready" ? "Aucun bon disponible pour la livraison." : "Aucun bon en route."}</Empty>
           ) : (
-            <span>Actualisation automatique toutes les 30 s</span>
+            <>
+              {visibleWaiting.length > 0 && <label className="flex items-center gap-3 bg-slate-50 px-4 py-2 text-xs text-slate-600 sm:px-5">
+                <input aria-label="Sélectionner tous les bons en attente affichés" type="checkbox" checked={allVisibleSelected}
+                  onChange={(e) => { const checked = e.target.checked; setSelected((old) => {
+                    const others = old.filter((b) => !visibleWaiting.some((v) => keyOf(v) === keyOf(b)));
+                    return checked ? [...others, ...visibleWaiting] : others;
+                  }); }} />
+                Sélectionner les bons en attente de cette page
+              </label>}
+              <ul className="divide-y divide-slate-100">
+                {pageRows.map((bon) => {
+                  const queued = queuedByKey.get(keyOf(bon));
+                  const waiting = queued?.status === "waiting";
+                  const checked = selectedWaiting.some((b) => keyOf(b) === keyOf(bon));
+                  return (
+                    <li key={keyOf(bon)} className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5 ${checked ? "bg-blue-50/60" : ""}`}>
+                      <div className="flex w-5 justify-center">
+                        {waiting ? <input type="checkbox" aria-label={`Sélectionner ${bon.numero}`} checked={checked} onChange={() => setSelected((old) => checked ? old.filter((b) => keyOf(b) !== keyOf(bon)) : [...old, bon])} />
+                          : <Package aria-hidden size={16} className="text-slate-400" />}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span className="break-words text-sm font-semibold">{bon.numero}</span>
+                        <span className="ml-2 text-xs text-slate-500">{bon.bon_type}</span>
+                        <p className="break-words text-sm text-slate-600">{bon.contact_nom || "Sans contact"}</p>
+                      </div>
+                      {queued && <div className="flex flex-col items-end gap-1">
+                        <Badge status={queued.status} />
+                        <DeliveryModeBadge mode={queued.delivery_mode} carrier={queued.carrier} />
+                        <span className="text-xs text-slate-500">Ajouté le {dateTime(queued.queued_at)}</span>
+                      </div>}
+                      <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
+                        {waiting && <button type="button" disabled={removing.isLoading} aria-label={`Retirer ${bon.numero} de la file`}
+                          className="rounded px-2 py-2 text-xs text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                          onClick={async () => { setError(null); try { await remove(queued.id).unwrap(); setSelected((old) => old.filter((b) => keyOf(b) !== keyOf(bon))); } catch (err) { setError(err); } }}>
+                          Retirer de la file
+                        </button>}
+                        {boardTab === "ready" ? (
+                          <button type="button" className={primary} aria-label={`Livrer ${bon.numero}`} onClick={() => setDestination(queued ?? bon)}><Truck size={15} /> Livrer</button>
+                        ) : queued?.run_id && (
+                          <button type="button" className={button} onClick={() => showRun(queued.run_id!)}><MapPin size={15} /> Suivre</button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-3 text-xs text-slate-600 sm:px-5">
+                <span>{(shownPage - 1) * 10 + 1}–{Math.min(shownPage * 10, rows.length)} sur {rows.length} bons</span>
+                {pages > 1 && <div className="flex items-center gap-2">
+                  <button type="button" className={button} disabled={shownPage === 1} onClick={() => setBoardPage(shownPage - 1)} aria-label="Page précédente des bons"><ArrowLeft size={15} /></button>
+                  <button type="button" className={button} disabled={shownPage === pages} onClick={() => setBoardPage(shownPage + 1)} aria-label="Page suivante des bons"><ArrowRight size={15} /></button>
+                </div>}
+              </div>
+            </>
           )}
-        </div>
-      </section>
-      <section className="space-y-4">
-        <div>
-          <h2 className="flex items-center gap-2 text-lg font-semibold">
-            <Route size={20} className="text-blue-600" />
-            Tournées et historique
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Consultez les départs et les retours sur la période de votre choix.
-          </p>
-        </div>
-        <div className={panel + " space-y-3 p-4"}>
-          <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-              <Filter size={14} />
-              Filtrer les tournées
-            </span>
-            <button
-              className="text-xs font-medium text-blue-700 hover:underline"
-              onClick={() => {
-                setFilters({});
+          {boardTab === "ready" && selectedWaiting.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl bg-blue-50 px-4 py-3">
+            <span className="text-sm text-blue-900">{selectedWaiting.length} bon(s) sélectionné(s)</span>
+            <div className="flex gap-2"><button type="button" className={button} onClick={() => setSelected([])}>Effacer</button><button type="button" className={primary} onClick={openGroup}>Préparer la livraison <ArrowRight size={15} /></button></div>
+          </div>}
+        </TabsContent>
+        <TabsContent value="active" className={panel + " mt-4"}>
+          {activeRuns.isError ? <ErrorBox error={activeRuns.error} retry={activeRuns.refetch} />
+            : !activeData ? <Empty>Chargement des tournées…</Empty>
+            : !activeRun ? <Empty>Aucune tournée en cours.</Empty> : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 sm:p-5">
+                  <label className="w-full min-w-0 space-y-1 text-sm font-semibold sm:w-auto sm:max-w-full">
+                    <span className="block text-xs text-slate-500">Tournée suivie</span>
+                    <select className={input} value={activeRun.id} onChange={(e) => setLiveRunId(Number(e.target.value))}>
+                      {activeData.items.map((r) => <option value={r.id} key={r.id}>#{r.id} · {r.vehicule_nom} · {r.chauffeur_nom || "Sans chauffeur"}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className={button} onClick={() => setFinishRun(activeRun)}>
+                    <CheckCircle2 size={16} /> Terminer la livraison
+                  </button>
+                </div>
+                <div className="space-y-3 p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
+                    <Badge status={activeRun.status} />
+                    <span>Départ le {dateTime(activeRun.started_at)}</span>
+                    <span>{duration(Math.max(0, (now - new Date(activeRun.started_at).getTime()) / 60000))} de tournée</span>
+                    {activeRun.position && <a className="inline-flex items-center gap-1 font-semibold text-blue-700" target="_blank" rel="noreferrer"
+                      title={dateTime(activeRun.position.recorded_at)}
+                      href={`https://www.google.com/maps?q=${activeRun.position.latitude},${activeRun.position.longitude}`}>
+                      <MapPin size={14} /> Position du véhicule
+                      {activeRun.position.vitesse_kmh != null && ` · ${Math.round(activeRun.position.vitesse_kmh)} km/h`}
+                    </a>}
+                  </div>
+                  {activeRun.notes && <p className="whitespace-pre-wrap text-sm text-slate-600">{activeRun.notes}</p>}
+                  <RunTrackingView key={activeRun.id} runId={activeRun.id} inProgress mapHeight={420} />
+                </div>
+              </>
+            )}
+          {activeData && <RunsPagination page={activePage} total={activeData.total} loading={activeRuns.isFetching} onChange={setActivePage} />}
+        </TabsContent>
+        <TabsContent value="history" className="mt-4 space-y-4">
+          <div className={panel + " space-y-3 p-4"}>
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                <Filter size={14} />
+                Filtrer les tournées
+              </span>
+              <button
+                className="text-xs font-medium text-blue-700 hover:underline"
+                onClick={() => {
+                  setFilters({});
+                  setPage(1);
+                }}
+              >
+                Réinitialiser
+              </button>
+            </div>
+            <ResourcesFilters
+              value={filters}
+              onChange={(v) => {
+                setFilters(v);
                 setPage(1);
               }}
-            >
-              Réinitialiser
-            </button>
+            />
           </div>
-          <ResourcesFilters
-            value={filters}
-            onChange={(v) => {
-              setFilters(v);
-              setPage(1);
-            }}
-          />
-        </div>
-        <div className={panel + " overflow-hidden"}>
-          {runs.isError ? (
-            <ErrorBox error={runs.error} retry={runs.refetch} />
-          ) : !runData && runs.isFetching ? (
-            <Empty>Chargement des livraisons…</Empty>
-          ) : !runData?.items.length ? (
-            <Empty>Aucune livraison sur cette période.</Empty>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className={tableClass}>
-                <thead>
-                  <tr>
-                    {[
-                      "Tournée",
-                      "Chauffeur / véhicule",
-                      "Départ / retour",
-                      "Durée",
-                      "Bons / résultat",
-                      "Action",
-                    ].map((h) => (
-                      <th key={h} className="whitespace-nowrap">
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {runData.items.map((r) => (
-                    <tr
-                      key={r.id}
-                      className={
-                        "align-top " +
-                        (r.status === "in_progress" ? "bg-blue-50/20" : "")
-                      }
-                    >
-                      <td>
-                        <strong className="mb-2 block">#{r.id}</strong>
-                        <Badge status={r.status} />
-                      </td>
-                      <td>
-                        <span
-                          className={
-                            "block whitespace-nowrap font-medium " +
-                            (r.chauffeur_nom ? "" : "italic text-slate-400")
-                          }
-                        >
-                          {r.chauffeur_nom || "Sans chauffeur"}
-                        </span>
-                        <span className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
-                          <Car size={13} />
-                          {r.vehicule_nom}
-                        </span>
-                        {r.status === "in_progress" && r.position && (
-                          <a
-                            href={`https://www.google.com/maps?q=${r.position.latitude},${r.position.longitude}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-blue-700"
-                            title={`Position du ${new Date(r.position.recorded_at).toLocaleString("fr-FR")}`}
-                          >
-                            <MapPin size={13} />
-                            Où est le véhicule ?
-                            {r.position.vitesse_kmh != null && ` · ${Math.round(r.position.vitesse_kmh)} km/h`}
-                            {" · "}
-                            {Math.max(0, Math.round((Date.now() - new Date(r.position.recorded_at).getTime()) / 60000))} min
-                          </a>
-                        )}
-                        {r.notes && (
-                          <p className="mt-2 max-w-xs whitespace-pre-wrap text-xs text-slate-500">
-                            {r.notes}
-                          </p>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap">
-                        <span className="block">{dateTime(r.started_at)}</span>
-                        <span className="mt-1 block text-xs text-slate-500">
-                          {r.ended_at ? dateTime(r.ended_at) : "Retour attendu"}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap">
-                        <span
-                          className={
-                            "text-base font-semibold tabular-nums " +
-                            (r.status === "in_progress"
-                              ? "text-blue-700"
-                              : "text-slate-700")
-                          }
-                        >
-                          {duration(
-                            r.status === "in_progress"
-                              ? Math.max(
-                                  0,
-                                  (now - new Date(r.started_at).getTime()) /
-                                    60000,
-                                )
-                              : r.duration_minutes,
-                          )}
-                        </span>
-                        <span className="mt-1 block text-[11px] text-slate-500">
-                          {r.status === "in_progress"
-                            ? "Depuis le départ"
-                            : "Durée totale"}
-                        </span>
-                      </td>
-                      <td className="min-w-[200px]">
-                        <ul className="space-y-2">
-                          {r.items.map((b) => (
-                            <li key={b.queue_id}>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium">{b.numero}</span>
-                                <span className="text-[11px] text-slate-500">
-                                  {b.bon_type}
-                                </span>
-                                <DeliveryModeBadge mode={b.delivery_mode} carrier={b.carrier} />
-                                {b.outcome && <Badge status={b.outcome} />}
-                              </div>
-                              {b.failure_reason && (
-                                <p className="mt-1 text-xs text-rose-700">
-                                  {b.failure_reason}
-                                </p>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </td>
-                      <td>
-                        <button
-                          className={button + " mb-2 whitespace-nowrap"}
-                          onClick={() => setTrackRun(r)}
-                        >
-                          <Route size={15} />
-                          {r.status === "in_progress" ? "Suivre sur la carte" : "Voir le trajet"}
+          <div className={panel + " overflow-hidden"}>
+            {history.isError ? <ErrorBox error={history.error} retry={history.refetch} />
+              : !historyData ? <Empty>Chargement de l’historique…</Empty>
+              : !historyData.items.length ? <Empty>Aucune tournée terminée sur cette période.</Empty> : (
+                <ul className="divide-y divide-slate-100">
+                  {historyData.items.map((r) => (
+                    <li key={r.id} className="space-y-3 px-4 py-4 sm:px-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <h2 className="break-words font-semibold">Tournée #{r.id} · {r.vehicule_nom}</h2>
+                          <p className="text-sm text-slate-600">{r.chauffeur_nom || "Sans chauffeur"}</p>
+                        </div>
+                        <button type="button" className={button} aria-label={`Voir le trajet de la tournée #${r.id}`} onClick={() => setTrackRun(r)}>
+                          <Route size={15} /> Voir le trajet
                         </button>
-                        {r.status === "in_progress" ? (
-                          <button
-                            className={
-                              button +
-                              " whitespace-nowrap !border-blue-200 text-blue-700"
-                            }
-                            onClick={() => setFinishRun(r)}
-                          >
-                            <CheckCircle2 size={15} />
-                            Terminer la livraison
-                          </button>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-teal-700">
-                            <CheckCircle2 size={14} />
-                            Retour confirmé
-                          </span>
-                        )}
-                      </td>
-                    </tr>
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                        <span>Départ le {dateTime(r.started_at)}</span><span>Retour le {dateTime(r.ended_at)}</span>
+                        <span>{duration(r.duration_minutes)} de tournée</span>
+                      </div>
+                      {r.notes && <p className="whitespace-pre-wrap text-sm text-slate-600">{r.notes}</p>}
+                      <ul className="space-y-1.5 border-l-2 border-slate-200 pl-3">
+                        {r.items.map((b) => (
+                          <li key={b.queue_id} className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                            <strong className="text-slate-800">{b.numero}</strong>
+                            <span>{b.bon_type}</span>{b.contact_nom && <span>{b.contact_nom}</span>}
+                            <DeliveryModeBadge mode={b.delivery_mode} carrier={b.carrier} />
+                            {b.outcome && <Badge status={b.outcome} />}
+                            {b.failure_reason && <span className="text-rose-700">{b.failure_reason}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/50 px-4 py-3 text-xs text-slate-500">
-            <span>
-              {Number(runData?.total || 0)} tournée(s) · page {page}
-            </span>
-            <div className="flex gap-2">
-              <button
-                className={button}
-                disabled={page <= 1 || runs.isFetching}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                Précédent
-              </button>
-              <button
-                className={button}
-                disabled={
-                  page * 30 >= Number(runData?.total || 0) || runs.isFetching
-                }
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Suivant
-              </button>
-            </div>
+                </ul>
+              )}
+            {historyData && <RunsPagination page={page} total={historyData.total} loading={history.isFetching} onChange={setPage} />}
           </div>
-        </div>
-      </section>
-      {pdg && (
-        <details
-          className={panel + " p-4 sm:p-5"}
-          onToggle={(e) => setPermissionsOpen(e.currentTarget.open)}
-        >
-          <summary className="cursor-pointer text-sm font-semibold">
-            <ShieldCheck size={17} className="mr-2 inline text-slate-500" />
-            Employés autorisés à gérer les livraisons
-            <span className="ml-2 text-xs font-normal text-slate-400">
-              Administration
-            </span>
-          </summary>
-          {permissionsOpen && (
-            <div className="mt-4">
-              <Permissions />
-            </div>
-          )}
-        </details>
-      )}
+        </TabsContent>
+      </Tabs>
+      {pdg && <Link to="/employees/permissions?group=delivery" className={panel + " flex items-center gap-2 p-4 text-sm font-semibold text-indigo-700"}><ShieldCheck size={17} /> Gérer les autorisations de livraison</Link>}
+      {destination && <PrepareBonDestination key={keyOf(destination)} bon={destination}
+        onClose={() => setDestination(null)}
+        onContinue={() => { setSingle(true); setInitial([destination]); setDestination(null); }} />}
       {initial !== null && (
         <NewDelivery
           initial={initial}
+          single={single}
           onClose={() => {
             setInitial(null);
-            setSelected([]);
           }}
           // The direction sees the truck and the road to the customers as soon as the run starts.
           onStarted={(id) => {
-            setLiveRunId(id);
-            void queue.refetch();
-            window.setTimeout(() => document.getElementById("live-deliveries")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+            setSelected((old) => old.filter((b) => !initial.some((item) => keyOf(item) === keyOf(b))));
+            showRun(id, true);
           }}
         />
       )}

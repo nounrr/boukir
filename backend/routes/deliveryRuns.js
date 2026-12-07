@@ -232,8 +232,13 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
     res.json({ success: true });
   }));
 
-  const filters = query => {
+  const filters = (query, status) => {
     const clauses = []; const params = [];
+    if (status !== undefined) {
+      if (!['in_progress', 'completed'].includes(status)) throw deliveryError('Statut de tournée invalide.');
+      clauses.push('r.status = ?');
+      params.push(status);
+    }
     for (const [key, op] of [['from', '>='], ['to', '<']]) {
       if (!query[key]) continue;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(query[key])) || !Number.isFinite(Date.parse(query[key]))) throw deliveryError('Date invalide.');
@@ -243,7 +248,7 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
     return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
   };
   router.get('/runs', route(async (req, res) => {
-    const { where, params } = filters(req.query);
+    const { where, params } = filters(req.query, req.query.status);
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
     const [[count]] = await db.query(`SELECT COUNT(*) AS total FROM delivery_runs r ${where}`, params);
     const [rows] = await db.query(`SELECT r.*, TIMESTAMPDIFF(MINUTE, r.started_at, COALESCE(r.ended_at, CURRENT_TIMESTAMP)) AS duration_minutes
