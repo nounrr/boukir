@@ -15,3 +15,14 @@ export function stockSnapshotEligibilitySql(alias = 'ps') {
       AND cancelled_purchase.statut = 'Annulé'
   )`;
 }
+
+// Pending purchase lots contribute quantity immediately, but neither their
+// prices nor their weight in average costs is active before validation.
+export function stockSnapshotPriceEligibilitySql(alias = 'ps') {
+  return `${stockSnapshotEligibilitySql(alias)} AND COALESCE(${alias}.en_validation, 1) <> 0
+    AND NOT EXISTS (
+      SELECT 1 FROM bons_commande unvalidated_purchase
+      WHERE unvalidated_purchase.id = ${alias}.bon_commande_id
+        AND COALESCE(unvalidated_purchase.statut, '') <> 'Validé'
+    )`;
+}

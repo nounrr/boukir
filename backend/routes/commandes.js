@@ -316,7 +316,8 @@ router.post('/', verifyToken, async (req, res) => {
     // Stock (nouvelle règle): Commande => ajoute au stock dès la création (même "En attente")
     // Sauf si créé directement en "Annulé".
     if (st !== 'Annulé') {
-      if (req.body.allocate_stock_snapshots === true) await preserveDuplicateOpeningStock(connection, normalizedItems);
+      // Keep any opening catalogue stock when this is the entity's first lot.
+      await preserveDuplicateOpeningStock(connection, normalizedItems);
       const deltas = await buildCommandeStockDeltaMaps(connection, normalizedItems, +1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }

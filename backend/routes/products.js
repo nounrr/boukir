@@ -3,7 +3,7 @@ import { normalizeSalePublicationChoices, assertPublicationTargets, applySalePub
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
 import { normalizePurchaseCost } from '../../shared/productCost.js';
 import { resolveVariantPrices } from '../../shared/variantPrices.js';
-import { stockSnapshotEligibilitySql } from '../utils/stockSnapshotEligibility.js';
+import { stockSnapshotEligibilitySql, stockSnapshotPriceEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
 import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
 import { stockNameValidationSql, hasNameCorrectionsTable, loadStockNameValidation } from '../utils/stockNameValidation.js';
@@ -930,7 +930,7 @@ async function runProductSearch(query) {
         )
         ${useSnapshot ? `OR EXISTS (
           SELECT 1 FROM product_snapshot ps_price
-          WHERE ${stockSnapshotEligibilitySql('ps_price')} AND ps_price.product_id = p.id
+          WHERE ${stockSnapshotPriceEligibilitySql('ps_price')} AND ps_price.product_id = p.id
             AND (ps_price.prix_vente = ? OR ps_price.prix_vente_2 = ?)
         )` : ''}
       )`);
@@ -1104,20 +1104,20 @@ async function runProductSearch(query) {
         WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = p.id) as snapshot_quantite_total,
       (SELECT ps2.prix_achat
          FROM product_snapshot ps2
-        WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+        WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
           AND ps2.quantite > 0
           AND COALESCE(ps2.prix_achat, 0) > 0
         ORDER BY ps2.created_at ASC, ps2.id ASC
         LIMIT 1) as snapshot_prix_achat_old,
        (SELECT ps2.prix_vente
           FROM product_snapshot ps2
-         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+         WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_old,
        (SELECT ps2.prix_vente_2
           FROM product_snapshot ps2
-         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+         WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente_2, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_2_old,
@@ -1156,20 +1156,20 @@ async function runProductSearch(query) {
           WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.variant_id = pv.id),
         'snapshot_prix_achat_old', (SELECT ps3.prix_achat
            FROM product_snapshot ps3
-          WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+          WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
             AND ps3.quantite > 0
             AND COALESCE(ps3.prix_achat, 0) > 0
           ORDER BY ps3.created_at ASC, ps3.id ASC
           LIMIT 1),
          'snapshot_prix_vente_old', (SELECT ps3.prix_vente
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1),
          'snapshot_prix_vente_2_old', (SELECT ps3.prix_vente_2
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente_2, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1)
@@ -1329,7 +1329,7 @@ async function runProductSearch(query) {
                   ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.cout_revient, ps.prix_gros,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id IN (?)
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [productIds]
         );
@@ -2020,20 +2020,20 @@ router.get('/', async (req, res, next) => {
         WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = p.id) as snapshot_quantite_total,
       (SELECT ps2.prix_achat
          FROM product_snapshot ps2
-        WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+        WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
           AND ps2.quantite > 0
           AND COALESCE(ps2.prix_achat, 0) > 0
         ORDER BY ps2.created_at ASC, ps2.id ASC
         LIMIT 1) as snapshot_prix_achat_old,
        (SELECT ps2.prix_vente
           FROM product_snapshot ps2
-         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+         WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_old,
        (SELECT ps2.prix_vente_2
           FROM product_snapshot ps2
-         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+         WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente_2, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_2_old,
@@ -2072,20 +2072,20 @@ router.get('/', async (req, res, next) => {
           WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.variant_id = pv.id),
         'snapshot_prix_achat_old', (SELECT ps3.prix_achat
            FROM product_snapshot ps3
-          WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+          WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
             AND ps3.quantite > 0
             AND COALESCE(ps3.prix_achat, 0) > 0
           ORDER BY ps3.created_at ASC, ps3.id ASC
           LIMIT 1),
          'snapshot_prix_vente_old', (SELECT ps3.prix_vente
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1),
          'snapshot_prix_vente_2_old', (SELECT ps3.prix_vente_2
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente_2, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1)
@@ -2239,7 +2239,7 @@ router.get('/', async (req, res, next) => {
                   ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.cout_revient, ps.prix_gros,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id IN (?)
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [allProductIds]
         );
@@ -3151,7 +3151,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
                   ps.prix_vente_pourcentage,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [id]
@@ -3175,7 +3175,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         const [oldRows] = await pool.query(
           `SELECT ps.id, ps.prix_achat, ps.prix_vente, ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
              AND ps.quantite > 0
            ORDER BY ps.created_at ASC, ps.id ASC
@@ -3185,7 +3185,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         const [newRows] = await pool.query(
           `SELECT ps.id, ps.prix_achat, ps.prix_vente, ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
              AND ps.quantite > 0
            ORDER BY ps.created_at DESC, ps.id DESC
@@ -3237,7 +3237,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
                     ps.prix_vente_pourcentage,
                     ps.quantite, ps.bon_commande_id, ps.created_at
              FROM product_snapshot ps
-             WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.variant_id IN (?)
+             WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.variant_id IN (?)
              ORDER BY ps.variant_id ASC, ps.created_at ASC, ps.id ASC`,
             [variantIds]
           );

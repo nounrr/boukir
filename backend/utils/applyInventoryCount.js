@@ -1,5 +1,5 @@
 import { countError } from './inventoryCounting.js';
-import { stockSnapshotEligibilitySql } from './stockSnapshotEligibility.js';
+import { stockSnapshotPriceEligibilitySql } from './stockSnapshotEligibility.js';
 import { resolveStockDisplayPrices } from '../../shared/stockDisplayPrices.js';
 
 const key = (product, variant) => `${product}:${variant ?? 0}`;
@@ -61,11 +61,11 @@ export async function applyLatestInventoryCount(db, { apply = false, backup } = 
     const [products] = await connection.query('SELECT * FROM products ORDER BY id FOR UPDATE');
     const [variants] = await connection.query('SELECT * FROM product_variants ORDER BY id FOR UPDATE');
     const [snapshots] = await connection.query('SELECT * FROM product_snapshot ORDER BY id FOR UPDATE');
-    const [eligible] = await connection.query(`SELECT ps.* FROM product_snapshot ps WHERE ${stockSnapshotEligibilitySql('ps')} ORDER BY ps.created_at DESC, ps.id DESC`);
+    const [eligible] = await connection.query(`SELECT ps.* FROM product_snapshot ps WHERE ${stockSnapshotPriceEligibilitySql('ps')} ORDER BY ps.created_at DESC, ps.id DESC`);
     const [averages] = await connection.query(`SELECT ps.product_id, ps.variant_id,
       SUM(ci.cout_revient * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS average_cost
       FROM product_snapshot ps JOIN inventory_cost_quantities ci ON ci.product_snapshot_id = ps.id
-      WHERE ${stockSnapshotEligibilitySql('ps')} AND ci.quantite <> 0 AND ps.cout_revient IS NOT NULL
+      WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ci.quantite <> 0 AND ps.cout_revient IS NOT NULL
       GROUP BY ps.product_id, ps.variant_id`);
     const plan = buildCountStockPlan(products, variants, entries, averages, eligible);
     const result = { session_id: Number(session.id), title: session.title, entities: plan.length,

@@ -1,6 +1,6 @@
 import { resolveStockDisplayPrices } from '../../shared/stockDisplayPrices.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
-import { stockSnapshotEligibilitySql } from './stockSnapshotEligibility.js';
+import { stockSnapshotPriceEligibilitySql } from './stockSnapshotEligibility.js';
 
 export const PRICE_ANOMALY_LABELS = Object.freeze({
   purchase_zero: 'Prix d’achat nul', cost_zero: 'Coût de revient nul',
@@ -48,12 +48,12 @@ export async function loadPriceAnomalies(db) {
     WHERE ${NORMAL_PRODUCT_SQL} AND COALESCE(v.is_deleted,0)=0 ORDER BY v.id DESC`);
   const [snapshots]=await db.query(`SELECT s.id,s.product_id,s.variant_id,s.prix_achat,s.cout_revient,s.prix_gros,s.prix_vente,s.prix_vente_2,s.quantite,s.created_at
     FROM product_snapshot s JOIN products p ON p.id=s.product_id
-    WHERE ${NORMAL_PRODUCT_SQL} AND ${stockSnapshotEligibilitySql('s')}
+    WHERE ${NORMAL_PRODUCT_SQL} AND ${stockSnapshotPriceEligibilitySql('s')}
     ORDER BY s.created_at DESC,s.id DESC`);
   const [averages]=await db.query(`SELECT s.product_id,s.variant_id,
     SUM(COALESCE(ci.cout_revient, 0) * ci.quantite)/NULLIF(SUM(ci.quantite),0) AS average_cost
     FROM product_snapshot s JOIN products p ON p.id=s.product_id JOIN inventory_cost_quantities ci ON ci.product_snapshot_id = s.id
-    WHERE ${NORMAL_PRODUCT_SQL} AND ${stockSnapshotEligibilitySql('s')}
+    WHERE ${NORMAL_PRODUCT_SQL} AND ${stockSnapshotPriceEligibilitySql('s')}
       AND ci.quantite IS NOT NULL AND ci.quantite<>0 AND s.cout_revient IS NOT NULL GROUP BY s.product_id,s.variant_id`);
   const grouped=new Map();const byProduct=new Map();
   for(const row of snapshots) {
@@ -141,7 +141,7 @@ export async function correctPriceAnomaly(db,productId,{prices,variantId}) {
     const own=priceAssignments(prices);
     if(own.sets.length)await connection.query(`UPDATE ${table} SET ${own.sets.join(', ')}, updated_at=NOW() WHERE id=?`,[...own.params,rowId]);
     const [lots]=await connection.query(`SELECT ps.id,ps.prix_achat FROM product_snapshot ps WHERE ps.product_id=? AND ps.variant_id <=> ?
-      AND ${stockSnapshotEligibilitySql('ps')} ORDER BY ps.created_at DESC,ps.id DESC FOR UPDATE`,[id,variantId]);
+      AND ${stockSnapshotPriceEligibilitySql('ps')} ORDER BY ps.created_at DESC,ps.id DESC FOR UPDATE`,[id,variantId]);
     if(lots.length){
       const lotIds=lots.map(lot=>Number(lot.id));
       if(prices.prix_achat!==undefined){
