@@ -18,7 +18,7 @@ import {
   comptantRemisePaymentGroupId,
   syncComptantRemisePayment,
 } from '../utils/comptantRemisePayment.js';
-import { applyStockDeltas, attachLatestStockLots, bonMovesStock, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, bonMovesStock, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps, toBaseStockItems } from '../utils/stock.js';
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import { normalizeComptantModePaiement } from '../utils/paymentModes.js';
@@ -1085,9 +1085,10 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     // Stock: Comptant => retire du stock dès la création (même "En attente")
     // Sauf si statut = "Annulé".
     if (st !== 'Annulé') {
-      const deltas = buildStockDeltaMaps(items, -1);
+      const stockItems = await toBaseStockItems(connection, items);
+      const deltas = buildStockDeltaMaps(stockItems, -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? created_by ?? null);
-      await decrementSnapshotQuantities(connection, items);
+      await decrementSnapshotQuantities(connection, stockItems);
     }
 
   await saveBonGerantNumber(connection, 'bons_comptant', comptantId, req.body?.numero_gerant, req.user);
@@ -1471,9 +1472,10 @@ router.put('/:id', async (req, res) => {
     const deltas = buildStockDeltaMaps([], 1);
     if (bonMovesStock(oldStatut)) {
       // revert old: add back
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldItemsStock, +1));
+      const oldStockItems = await toBaseStockItems(connection, oldItemsStock);
+      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, +1));
       // Restore old snapshot quantities
-      for (const oldItem of oldItemsStock) {
+      for (const oldItem of oldStockItems) {
         if (oldItem.product_snapshot_id) {
           await connection.execute(
             'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?',
@@ -1484,9 +1486,10 @@ router.put('/:id', async (req, res) => {
     }
     if (bonMovesStock(st)) {
       // apply new: subtract
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(items, -1));
+      const newStockItems = await toBaseStockItems(connection, items);
+      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, -1));
       // Deduct new snapshot quantities
-      for (const item of items) {
+      for (const item of newStockItems) {
         if (item.product_snapshot_id) {
           await connection.execute(
             'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
@@ -1533,10 +1536,11 @@ router.delete('/:id', async (req, res) => {
 
     const oldStatut = exists[0].statut;
     if (bonMovesStock(oldStatut)) {
-      const [itemsStock] = await connection.execute(
-        'SELECT product_id, variant_id, quantite, product_snapshot_id FROM comptant_items WHERE bon_comptant_id = ?',
+      const [itemRows] = await connection.execute(
+        'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM comptant_items WHERE bon_comptant_id = ?',
         [id]
       );
+      const itemsStock = await toBaseStockItems(connection, itemRows);
       // Delete should restore stock
       const deltas = buildStockDeltaMaps(itemsStock, +1);
       await applyStockDeltas(connection, deltas, null);
@@ -1660,10 +1664,11 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     const stockGivenBack = bonMovesStock(oldStatut) && !bonMovesStock(statut);
     const stockTakenAgain = !bonMovesStock(oldStatut) && bonMovesStock(statut);
     if (stockGivenBack || stockTakenAgain) {
-      const [itemsStock] = await connection.execute(
-        'SELECT product_id, variant_id, quantite, product_snapshot_id FROM comptant_items WHERE bon_comptant_id = ?',
+      const [itemRows] = await connection.execute(
+        'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM comptant_items WHERE bon_comptant_id = ?',
         [id]
       );
+      const itemsStock = await toBaseStockItems(connection, itemRows);
       const deltas = buildStockDeltaMaps(itemsStock, stockGivenBack ? +1 : -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Restore/deduct snapshot quantities on cancel/uncancel
@@ -1791,10 +1796,11 @@ router.post('/:id/mark-avoir', async (req, res) => {
     }
 
     // Stock: création d'un avoir (client) depuis comptant => on remet le stock (+)
-    const deltas = buildStockDeltaMaps(items, +1);
+    const stockItems = await toBaseStockItems(connection, items);
+    const deltas = buildStockDeltaMaps(stockItems, +1);
     await applyStockDeltas(connection, deltas, created_by ?? null);
     // Restore snapshot quantities
-    for (const it of items) {
+    for (const it of stockItems) {
       if (it.product_snapshot_id) {
         await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [Number(it.quantite) || 0, it.product_snapshot_id]);
       }

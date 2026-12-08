@@ -1,3 +1,4 @@
+import { unitCostFactor } from '../../shared/unitCostFactor.js';
 import { stockSnapshotEligibilitySql } from './stockSnapshotEligibility.js';
 
 export function buildProductDeltaMap(items = [], multiplier = 1) {
@@ -131,6 +132,33 @@ export async function applyStockDeltas(connection, deltaMaps, updatedBy = null) 
       WHERE id IN (?)`,
     [...params, effectiveDeltas.map(([variantId]) => variantId)]
   );
+}
+
+// Bon lines store the quantity typed in the chosen unit (3 ML, 35 m², 10 KG),
+// while products, variants and lots hold base units (rouleau, sac…). Every
+// stock movement must use quantity × that unit's conversion factor. A unit of
+// another product, an unknown unit or a non-positive factor counts as 1, and so
+// does the base unit itself (no unit, or the unit marked as default): the same
+// rule as the cost of a line (shared/unitCostFactor.js).
+export async function toBaseStockItems(connection, items = []) {
+  const list = Array.isArray(items) ? items : [];
+  const unitIds = [...new Set(list.map((item) => Number(item?.unit_id))
+    .filter((id) => Number.isInteger(id) && id > 0))];
+  if (!unitIds.length) return list.map((item) => ({ ...item }));
+  const [units] = await connection.query(
+    'SELECT id, product_id, conversion_factor, is_default FROM product_units WHERE id IN (?)',
+    [unitIds]
+  );
+  const unitById = new Map(units.map((unit) => [Number(unit.id), unit]));
+  return list.map((item) => {
+    const unit = unitById.get(Number(item?.unit_id));
+    const factor = unit && Number(unit.product_id) === Number(item?.product_id)
+      ? unitCostFactor(unit)
+      : 1;
+    const quantity = Number(item?.quantite);
+    if (!Number.isFinite(factor) || factor <= 0 || factor === 1 || !Number.isFinite(quantity)) return { ...item };
+    return { ...item, quantite: Number((quantity * factor).toFixed(12)) };
+  });
 }
 
 // A bon moves stock unless it is cancelled, or was turned into an avoir: the

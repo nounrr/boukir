@@ -3,7 +3,7 @@ import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
 import { validateBonItems } from '../utils/bonItems.js';
 import { allocateDuplicateSaleItems, preserveDuplicateOpeningStock } from '../utils/duplicateSaleStock.js';
-import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, decrementSnapshotQuantities } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, decrementSnapshotQuantities, toBaseStockItems } from '../utils/stock.js';
 import { buildCommandeStockDeltaMaps } from '../utils/commandeStock.js';
 import { ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
 import express from 'express';
@@ -489,8 +489,9 @@ router.post('/:id/transform', async (req, res) => {
       // Marquer le devis comme Accepté (si tu veux le forcer ici)
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
-      await applyStockDeltas(connection, buildStockDeltaMaps(items, -1), req.user?.id ?? created_by);
-      await decrementSnapshotQuantities(connection, items);
+      const stockItems = await toBaseStockItems(connection, items);
+      await applyStockDeltas(connection, buildStockDeltaMaps(stockItems, -1), req.user?.id ?? created_by);
+      await decrementSnapshotQuantities(connection, stockItems);
       await copyBonFreeLines(connection,'Devis',id,'Sortie',sortieId);
       await connection.commit();
       return res.json({
@@ -593,8 +594,9 @@ router.post('/:id/transform', async (req, res) => {
       // Marquer le devis comme Accepté si souhaité
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
-      await applyStockDeltas(connection, buildStockDeltaMaps(items, -1), req.user?.id ?? created_by);
-      await decrementSnapshotQuantities(connection, items);
+      const stockItems = await toBaseStockItems(connection, items);
+      await applyStockDeltas(connection, buildStockDeltaMaps(stockItems, -1), req.user?.id ?? created_by);
+      await decrementSnapshotQuantities(connection, stockItems);
       await copyBonFreeLines(connection,'Devis',id,'Comptant',bctId);
       await connection.commit();
       return res.json({

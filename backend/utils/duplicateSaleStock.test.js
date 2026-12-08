@@ -10,6 +10,10 @@ test('a new sale allocates available FIFO lots, keeps variants separate and shar
   ];
   const before = structuredClone(source);
   const db = { async query(sql, params) {
+    if (/FROM product_units/.test(sql)) {
+      assert.deepEqual(params, [[4]]);
+      return [[{ id: 4, product_id: 1, conversion_factor: 1 }]];
+    }
     assert.match(sql, /FOR UPDATE/);
     assert.doesNotMatch(sql, /ps.en_validation=1/);
     assert.match(sql, /cancelled_purchase.statut = 'Annulé'/);
@@ -35,4 +39,25 @@ test('products without available snapshots use catalogue stock and never reuse a
   assert.equal(item.quantite, 2.5);
   assert.equal(item.total, 10);
   assert.equal(source.product_snapshot_id, 99);
+});
+
+test('a line in another unit is compared with lot stock in base units', async () => {
+  // 1 rouleau = 50 m: 0.84 rouleau holds 42 m, so 3 m fit in the lot.
+  const source = [{ product_id: 7622, unit_id: 412, quantite: 3, prix_unitaire: 45, total: 135 }];
+  const db = { async query(sql) {
+    if (/FROM product_units/.test(sql)) return [[{ id: 412, product_id: 7622, conversion_factor: 0.02 }]];
+    return [[{ id: 27056, product_id: 7622, variant_id: null, quantite: 0.84 }]];
+  }};
+  const result = await allocateDuplicateSaleItems(db, source);
+  assert.deepEqual(result.map(item => [item.product_snapshot_id, item.quantite, item.total, item.is_indisponible]),
+    [[27056, 3, 135, 0]]);
+
+  // 0.04 rouleau = 2 m: only 2 of the 3 m come from the lot.
+  const short = { async query(sql) {
+    if (/FROM product_units/.test(sql)) return [[{ id: 412, product_id: 7622, conversion_factor: 0.02 }]];
+    return [[{ id: 27056, product_id: 7622, variant_id: null, quantite: 0.04 }]];
+  }};
+  const split = await allocateDuplicateSaleItems(short, source);
+  assert.deepEqual(split.map(item => [item.product_snapshot_id, item.quantite, item.is_indisponible]),
+    [[27056, 2, 0], [null, 1, 1]]);
 });

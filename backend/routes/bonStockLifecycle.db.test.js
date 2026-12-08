@@ -145,6 +145,39 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
     assert.deepEqual(await stock(back.id), same(0));
     await setStatus('Avoir', avoir.id, 'Annulé');
     assert.deepEqual(await stock(back.id), same(-10), 'cancelled avoir');
+
+    // 7. Lines typed in another unit move stock by quantity × factor (1 ML = 0.02 rouleau).
+    //    Production 07/12/2026: 3 ML sold on a lot of 0.84 rouleau left -2.16 instead of 0.78.
+    const close = (actual, expected, message) => {
+      for (const key of ['catalogue', 'display']) assert.ok(Math.abs(actual[key] - expected) < 1e-9, `${message}: ${key} ${actual[key]} ≠ ${expected}`);
+    };
+    for (const type of ['Sortie', 'Comptant']) {
+      const roll = await seed(0.84, [0.84]);
+      const [unit] = await connection.query("INSERT INTO product_units (product_id,unit_name,conversion_factor,prix_vente,is_default) VALUES (?, 'ML', 0.02, 45, 0)", [roll.id]);
+      const mlLine = (quantite) => line(roll.id, quantite, { unit_id: unit.insertId, product_snapshot_id: roll.lots[0] });
+      const sale = await call(type, 'POST', payload([mlLine(3)]));
+      close(await stock(roll.id), 0.78, `${type}: 3 ML sold`);
+      await call(type, 'PUT', payload([mlLine(5)]), sale.id);
+      close(await stock(roll.id), 0.74, `${type}: edited to 5 ML`);
+      await setStatus(type, sale.id, 'Annulé');
+      close(await stock(roll.id), 0.84, `${type}: cancelled ML sale`);
+      await setStatus(type, sale.id, 'En attente');
+      close(await stock(roll.id), 0.74, `${type}: ML sale taken again`);
+      await call(type, 'POST', { created_by: 1 }, sale.id + '/mark-avoir');
+      close(await stock(roll.id), 0.84, `${type}: ML sale turned into an avoir`);
+      const avoirMl = await call('Avoir', 'POST', payload([mlLine(10)]));
+      close(await stock(roll.id), 1.04, `${type}: avoir client of 10 ML`);
+      await call('Avoir', 'DELETE', undefined, avoirMl.id);
+      close(await stock(roll.id), 0.84, `${type}: avoir client of 10 ML deleted`);
+      // Sold in the base unit (rouleau, no unit chosen): the typed quantity, unconverted.
+      const rolls = await call(type, 'POST', payload([line(roll.id, 0.5, { product_snapshot_id: roll.lots[0] })]));
+      close(await stock(roll.id), 0.34, `${type}: 0.5 rouleau sold`);
+      // Mixed bon: 0.5 rouleau + 10 ML = 0.7 rouleau.
+      await call(type, 'PUT', payload([line(roll.id, 0.5, { product_snapshot_id: roll.lots[0] }), mlLine(10)]), rolls.id);
+      close(await stock(roll.id), 0.14, `${type}: 0.5 rouleau + 10 ML`);
+      await call(type, 'DELETE', undefined, rolls.id);
+      close(await stock(roll.id), 0.84, `${type}: mixed bon deleted`);
+    }
     console.log('STOCK_LIFECYCLE_PASSED');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));

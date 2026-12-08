@@ -82,6 +82,9 @@ const StockPage: React.FC = () => {
   const [missingCategoryOnly, setMissingCategoryOnly] = useState(false);
   const [missingBrandOnly, setMissingBrandOnly] = useState(false);
   const [unvalidatedNameOnly, setUnvalidatedNameOnly] = useState(false);
+  const [negativeStockOnly, setNegativeStockOnly] = useState(false);
+  const [tableScrollRequest, setTableScrollRequest] = useState(0);
+  const productsTableRef = useRef<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<'Produits' | 'Produits non stockables' | 'Services'>('Produits');
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(30);
@@ -107,9 +110,19 @@ const StockPage: React.FC = () => {
     missing_category: missingCategoryOnly || undefined,
     missing_brand: missingBrandOnly || undefined,
     unvalidated_name: unvalidatedNameOnly || undefined,
+    negative_stock: negativeStockOnly || undefined,
     type: productType,
     sortBy: sortMode === 'recent' ? 'id' : 'quantite',
     sortDir: sortMode === 'quantite_asc' ? 'asc' : 'desc',
+  });
+  // Every stockable product below zero, whatever the page or filters shown.
+  const { data: negativeStockData } = useGetProductsPaginatedQuery({
+    page: 1,
+    limit: 5,
+    negative_stock: true,
+    type: 'stockable',
+    sortBy: 'quantite',
+    sortDir: 'asc',
   });
   const {
     data: categoriesApiData,
@@ -535,6 +548,7 @@ const StockPage: React.FC = () => {
       if (missingCategoryOnly) params.set('missing_category', 'true');
       if (missingBrandOnly) params.set('missing_brand', 'true');
       if (unvalidatedNameOnly) params.set('unvalidated_name', 'true');
+      if (negativeStockOnly) params.set('negative_stock', 'true');
       if (categoryLabel) params.set('category_label', categoryLabel);
 
       const resp = await fetch(`/api/products/stock-excel?${params.toString()}`, {
@@ -582,6 +596,7 @@ const StockPage: React.FC = () => {
       if (missingCategoryOnly) params.set('missing_category', 'true');
       if (missingBrandOnly) params.set('missing_brand', 'true');
       if (unvalidatedNameOnly) params.set('unvalidated_name', 'true');
+      if (negativeStockOnly) params.set('negative_stock', 'true');
       if (categoryLabel) params.set('category_label', categoryLabel);
 
       const resp = await fetch(`/api/products/stock-pdf?${params.toString()}`, {
@@ -617,7 +632,7 @@ const StockPage: React.FC = () => {
   // Réinitialiser la page quand on change les filtres
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, searchTerm2, priceTerm, filterCategory, publicationFilter, missingImageOnly, missingCategoryOnly, missingBrandOnly, unvalidatedNameOnly, activeTab, itemsPerPage, sortMode]);
+  }, [searchTerm, searchTerm2, priceTerm, filterCategory, publicationFilter, missingImageOnly, missingCategoryOnly, missingBrandOnly, unvalidatedNameOnly, negativeStockOnly, activeTab, itemsPerPage, sortMode]);
 
   const handleSearch = () => {
     setCurrentPage(1);
@@ -625,6 +640,32 @@ const StockPage: React.FC = () => {
     setSearchTerm2(searchInput2.trim());
     setPriceTerm(priceInput.trim().replace(',', '.'));
   };
+
+  // Negative-stock warning: show the matching rows in the table, other filters cleared.
+  const clearStockFilters = () => {
+    setSearchInput(''); setSearchInput2(''); setPriceInput('');
+    setSearchTerm(''); setSearchTerm2(''); setPriceTerm('');
+    setFilterCategory(''); setPublicationFilter('');
+    setMissingImageOnly(false); setMissingCategoryOnly(false); setMissingBrandOnly(false); setUnvalidatedNameOnly(false);
+    setActiveTab('Produits');
+    setCurrentPage(1);
+  };
+  const showNegativeStock = () => {
+    clearStockFilters();
+    setNegativeStockOnly(true);
+    setSortMode('quantite_asc');
+    setTableScrollRequest((n) => n + 1);
+  };
+  const showProductInTable = (productId: number | string) => {
+    clearStockFilters();
+    setNegativeStockOnly(false);
+    setSearchInput(String(productId));
+    setSearchTerm(String(productId));
+    setTableScrollRequest((n) => n + 1);
+  };
+  React.useEffect(() => {
+    if (tableScrollRequest) productsTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [tableScrollRequest]);
 
   const handleProductImageDrop = async (
     event: React.DragEvent<HTMLTableRowElement>,
@@ -824,15 +865,55 @@ const StockPage: React.FC = () => {
       })()}
 
       {(() => {
-        const negatives = (paginatedProducts as any[]).filter((p: any) => !p.est_service && !p.non_stockable && getSnapshotAwareQuantite(p) < 0);
-        if (!negatives.length) return null;
-        return (
-          <div role="alert" className="mb-4 flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-            <span aria-hidden="true" className="text-lg leading-5">⚠</span>
-            <div>
-              <p className="font-semibold">{negatives.length} article{negatives.length > 1 ? 's' : ''} en stock négatif sur cette page</p>
-              <p className="mt-0.5 text-xs text-red-800">{negatives.slice(0, 5).map((p: any) => p.designation).join(' · ')}{negatives.length > 5 ? ' …' : ''} — vérifiez les bons de sortie, les retours et le dernier comptage.</p>
+        const negativeTotal = Number(negativeStockData?.meta?.total ?? 0);
+        const negativeNames = (negativeStockData?.data || []) as any[];
+        if (!negativeTotal && !negativeStockOnly) return null;
+        if (negativeStockOnly) {
+          return (
+            <div role="status" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+              <span aria-hidden="true" className="text-lg leading-5">⚠</span>
+              <p className="font-semibold">Filtre actif : uniquement les {negativeTotal} article{negativeTotal > 1 ? 's' : ''} en stock négatif</p>
+              <button type="button" onClick={() => setNegativeStockOnly(false)} className="ml-auto rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-800 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500">
+                Retirer le filtre
+              </button>
             </div>
+          );
+        }
+        return (
+          <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 text-sm text-red-900">
+            <button
+              type="button"
+              onClick={showNegativeStock}
+              title="Afficher dans le tableau uniquement les articles en stock négatif"
+              className="flex w-full items-start gap-3 rounded-lg px-4 py-3 text-left hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500"
+            >
+              <span aria-hidden="true" className="text-lg leading-5">⚠</span>
+              <span className="flex-1">
+                <span className="block font-semibold">{negativeTotal} article{negativeTotal > 1 ? 's' : ''} en stock négatif</span>
+                <span className="mt-0.5 block text-xs text-red-800">Vérifiez les bons de sortie, les retours et le dernier comptage.</span>
+              </span>
+              <span className="shrink-0 self-center rounded-md bg-red-600 px-3 py-1 text-xs font-semibold text-white">Voir la liste →</span>
+            </button>
+            {negativeNames.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 border-t border-red-200 px-4 py-2">
+                {negativeNames.map((p: any) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => showProductInTable(p.id)}
+                    title={`Afficher ${p.designation} dans le tableau`}
+                    className="rounded-full border border-red-300 bg-white px-2.5 py-0.5 text-xs text-red-800 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500"
+                  >
+                    {p.id} · {p.designation}
+                  </button>
+                ))}
+                {negativeTotal > negativeNames.length && (
+                  <button type="button" onClick={showNegativeStock} className="px-1 text-xs font-semibold text-red-800 underline hover:text-red-900">
+                    + {negativeTotal - negativeNames.length} autre{negativeTotal - negativeNames.length > 1 ? 's' : ''}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         );
       })()}
@@ -1435,6 +1516,10 @@ const StockPage: React.FC = () => {
           <input type="checkbox" checked={unvalidatedNameOnly} onChange={event => { setUnvalidatedNameOnly(event.target.checked); setCurrentPage(1); }} className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
           <span className="whitespace-nowrap">Sans validation « Correct »</span>
         </label>
+        <label title="Articles dont le stock est en dessous de zéro" className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium transition-colors focus-within:ring-2 focus-within:ring-red-500 ${negativeStockOnly ? 'border-red-300 bg-red-50 text-red-800' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}>
+          <input type="checkbox" checked={negativeStockOnly} onChange={event => { setNegativeStockOnly(event.target.checked); setCurrentPage(1); }} className="h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-500" />
+          <span className="whitespace-nowrap">Stock négatif</span>
+        </label>
       </div>
 
       {/* Stats Cards */}
@@ -1482,7 +1567,7 @@ const StockPage: React.FC = () => {
       </div>
 
       {/* Contrôles de pagination */}
-      <div className="mb-4 flex justify-between items-center">
+      <div ref={productsTableRef} className="mb-4 flex justify-between items-center scroll-mt-4">
         <div className="flex items-center gap-4">
           <span className="text-sm text-gray-700">
             Affichage de {startIndex + 1} à {Math.min(endIndex, totalItems)} sur {totalItems} éléments

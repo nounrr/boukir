@@ -58,6 +58,7 @@ import { useTableToolkit } from '../hooks/useTableToolkit';
 import type { TablePrefs } from '../hooks/useTableToolkit';
 import { ActiveFilterChips, BonsAdvancedFilters, EMPTY_ADVANCED } from '../components/BonsAdvancedFilters';
 import type { AdvancedFilters, FilterState } from '../components/BonsAdvancedFilters';
+import { unitCostFactor } from '../../../shared/unitCostFactor.js';
 // Chargé seulement à l'ouverture : la lecture du code-barres (ZXing) ne pèse pas sur la page.
 const BonBarcodeScanner = lazy(() => import('../components/BonBarcodeScanner'));
 
@@ -1437,11 +1438,7 @@ const BonsPage = () => {
     if (it.unit_id && prod?.units) {
       const u = (prod.units as any[]).find((un: any) => String(un.id) === String(it.unit_id));
       if (u) {
-        const isBase = u.is_default || u.facteur_isNormal;
-        if (!isBase) {
-          const f = toNum((u as any).conversion_factor);
-          if (f > 0) convFactor = f;
-        }
+        convFactor = unitCostFactor(u);
       } else if (it.conversion_factor) {
         const f = toNum(it.conversion_factor);
         if (f > 0) convFactor = f;

@@ -7,7 +7,7 @@ import express from 'express';
 import pool from '../db/pool.js';
 import { forbidRoles } from '../middleware/auth.js';
 import { verifyToken } from '../middleware/auth.js';
-import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
+import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, mergeStockDeltaMaps, toBaseStockItems } from '../utils/stock.js';
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 
 const router = express.Router();
@@ -263,10 +263,11 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     // Stock: AvoirClient => inverse de Sortie/Comptant => ajoute au stock dès la création
     // Sauf si statut = "Annulé".
     if (st !== 'Annulé') {
-      const deltas = buildStockDeltaMaps(items, +1);
+      const stockItems = await toBaseStockItems(connection, items);
+      const deltas = buildStockDeltaMaps(stockItems, +1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? created_by ?? null);
       // Restore snapshot quantities (avoir = return to stock)
-      for (const item of items) {
+      for (const item of stockItems) {
         if (item.product_snapshot_id) {
           await connection.execute(
             'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?',
@@ -438,9 +439,10 @@ router.put('/:id', async (req, res) => {
     // On annule l'effet des anciens items (si pas Annulé), puis on applique les nouveaux (si pas Annulé)
     const deltas = buildStockDeltaMaps([], 1);
     if (oldStatut !== 'Annulé') {
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldItemsStock, -1));
+      const oldStockItems = await toBaseStockItems(connection, oldItemsStock);
+      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, -1));
       // Deduct old snapshot quantities (reverse previous avoir)
-      for (const oldItem of oldItemsStock) {
+      for (const oldItem of oldStockItems) {
         if (oldItem.product_snapshot_id) {
           await connection.execute(
             'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
@@ -450,9 +452,10 @@ router.put('/:id', async (req, res) => {
       }
     }
     if (st !== 'Annulé') {
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(items, +1));
+      const newStockItems = await toBaseStockItems(connection, items);
+      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, +1));
       // Restore new snapshot quantities
-      for (const item of items) {
+      for (const item of newStockItems) {
         if (item.product_snapshot_id) {
           await connection.execute(
             'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?',
@@ -549,10 +552,11 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     const enteringCancelled = oldStatut !== 'Annulé' && statut === 'Annulé';
     const leavingCancelled = oldStatut === 'Annulé' && statut !== 'Annulé';
     if (enteringCancelled || leavingCancelled) {
-      const [itemsStock] = await connection.execute(
-        'SELECT product_id, variant_id, quantite, product_snapshot_id FROM avoir_client_items WHERE avoir_client_id = ?',
+      const [itemRows] = await connection.execute(
+        'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM avoir_client_items WHERE avoir_client_id = ?',
         [id]
       );
+      const itemsStock = await toBaseStockItems(connection, itemRows);
       const deltas = buildStockDeltaMaps(itemsStock, enteringCancelled ? -1 : +1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Snapshot: cancel avoir = deduct snapshot, uncancel = restore snapshot
@@ -628,10 +632,11 @@ router.delete('/:id', async (req, res) => {
 
     const oldStatut = exists[0].statut;
     if (oldStatut !== 'Annulé') {
-      const [itemsStock] = await connection.execute(
-        'SELECT product_id, variant_id, quantite, product_snapshot_id FROM avoir_client_items WHERE avoir_client_id = ?',
+      const [itemRows] = await connection.execute(
+        'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM avoir_client_items WHERE avoir_client_id = ?',
         [id]
       );
+      const itemsStock = await toBaseStockItems(connection, itemRows);
       // Delete should reverse: remove stock
       const deltas = buildStockDeltaMaps(itemsStock, -1);
       await applyStockDeltas(connection, deltas, null);

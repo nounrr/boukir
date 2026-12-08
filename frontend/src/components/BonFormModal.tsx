@@ -6,6 +6,7 @@ import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
 import { isOnlyBonReduction } from '../../../shared/bonReduction.js';
+import { unitCostFactor } from '../../../shared/unitCostFactor.js';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
 import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
 import { mergeBonSnapshotProducts, snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
@@ -781,11 +782,7 @@ const resolveItemCostContext = (
   if (unitId && product?.units?.length) {
     const unitObj = (product.units as any[]).find((u: any) => String(u?.id) === String(unitId));
     if (unitObj) {
-      const isBase = unitObj.is_default || unitObj.facteur_isNormal;
-      if (!isBase) {
-        const f = Number(unitObj.conversion_factor) || 1;
-        if (f > 0) convFactor = f;
-      }
+      convFactor = unitCostFactor(unitObj);
     } else if (item?.conversion_factor) {
       const f = Number(item.conversion_factor) || 1;
       if (f > 0) convFactor = f;
@@ -1253,6 +1250,16 @@ export interface ProjectBonSubmission {
   observations: string | null;
   items: ProjectBonSubmissionItem[];
 }
+
+// Lots and catalogue stock are in base units; a line quantity is in its chosen
+// unit. Base quantity = line quantity × this factor (1 ML of a 50 m roll = 0.02),
+// the same conversion the server applies when it moves stock.
+const lineStockFactor = (products: any[], productId: any, unitId: any): number => {
+  if (!unitId) return 1;
+  const product = (products || []).find((p: any) => String(p?.id) === String(productId));
+  const unit = (product?.units || []).find((u: any) => String(u?.id) === String(unitId));
+  return unitCostFactor(unit);
+};
 
 const BonFormModal: React.FC<BonFormModalProps> = ({
   isOpen,
@@ -2609,11 +2616,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
         if (unitId && productFound?.units?.length) {
           const unitObj = (productFound.units as any[]).find((u: any) => String(u.id) === String(unitId));
           if (unitObj) {
-            const isBase = unitObj.is_default || unitObj.facteur_isNormal;
-            if (!isBase) {
-              const f = Number(unitObj.conversion_factor) || 1;
-              if (f > 0) convFactor = f;
-            }
+            convFactor = unitCostFactor(unitObj);
           }
         }
 
@@ -3068,11 +3071,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
       if (item.unit_id && prod?.units?.length) {
         const unitObj = (prod.units as any[]).find((u: any) => String(u.id) === String(item.unit_id));
         if (unitObj) {
-          const isBase = unitObj.is_default || unitObj.facteur_isNormal;
-          if (!isBase) {
-            const f = Number(unitObj.conversion_factor) || 1;
-            if (f > 0) convFactor = f;
-          }
+          convFactor = unitCostFactor(unitObj);
         }
       }
 
@@ -3756,10 +3755,12 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
           if (allSnaps.length > 0 && q > 0) {
             const fifoItems: any[] = [];
             let remaining = q;
+            const stockFactor = lineStockFactor(products as any[], item.product_id, item.unit_id);
 
             for (const snap of allSnaps) {
               if (remaining <= 0) break;
-              const snapAvail = Number(snap.snapshot_quantite) || 0;
+              // Lot stock in the line's unit (0.84 rouleau = 42 ML).
+              const snapAvail = Number(((Number(snap.snapshot_quantite) || 0) / stockFactor).toFixed(6));
               const take = Math.min(remaining, snapAvail);
               fifoItems.push({
                 product_id: parseInt(item.product_id),
@@ -3816,6 +3817,10 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
           if (prod) {
             availableQty = Number((prod as any).quantite ?? (prod as any).stock ?? 0);
           }
+        }
+        // Stock is in base units; compare it with the quantity in the line's unit.
+        if (Number.isFinite(availableQty)) {
+          availableQty = Number((availableQty / lineStockFactor(products as any[], item.product_id, item.unit_id)).toFixed(6));
         }
 
         // Cas 1: Tout est indisponible (stock <= 0)
@@ -7189,7 +7194,9 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
         const currentSnapId = values.items[index].product_snapshot_id;
         if (currentSnapId) {
           const currentSnap = snapshotProducts.find((p: any) => String(p.snapshot_id) === String(currentSnapId));
-          const snapQty = Number(currentSnap?.snapshot_quantite ?? 0);
+          // Lot quantities are in base units, q is in the line's unit.
+          const stockFactor = lineStockFactor(products as any[], values.items[index].product_id, values.items[index].unit_id);
+          const snapQty = Number(currentSnap?.snapshot_quantite ?? 0) / stockFactor;
           if (snapQty > 0 && q > snapQty) {
             const prodId = currentSnap.id;
             const varId = currentSnap.variant_id || 0;
@@ -7210,7 +7217,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
             for (const s of allSnapsForProduct) {
               if (remaining <= 0) break;
               consumedSnapshotIds.push(s.snapshot_id);
-              remaining -= Number(s.snapshot_quantite ?? 0);
+              remaining -= Number(s.snapshot_quantite ?? 0) / stockFactor;
             }
 
             if (consumedSnapshotIds.length > 1) {

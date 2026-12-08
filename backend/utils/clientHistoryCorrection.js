@@ -1,4 +1,4 @@
-import { applyStockDeltas, buildStockDeltaMaps } from './stock.js';
+import { applyStockDeltas, buildStockDeltaMaps, toBaseStockItems } from './stock.js';
 
 const documents = {
   sortie: { table: 'bons_sortie', lines: 'sortie_items', foreignKey: 'bon_sortie_id', stockSign: -1 },
@@ -38,7 +38,7 @@ export async function correctValidatedClientBon(connection, { clientId, id, type
   if (bon.statut !== 'Validé') fail(409, 'Le statut du bon a changé. Actualisez la fiche.');
 
   const [items] = await connection.execute(
-    'SELECT id, product_id, variant_id, product_snapshot_id, quantite, prix_unitaire, total FROM '
+    'SELECT id, product_id, variant_id, unit_id, product_snapshot_id, quantite, prix_unitaire, total FROM '
     + lines + ' WHERE ' + foreignKey + ' = ? ORDER BY id FOR UPDATE',
     [id],
   );
@@ -69,11 +69,16 @@ export async function correctValidatedClientBon(connection, { clientId, id, type
     await updateSortieRemiseQuantities(connection, id, items, quantityChanges);
   }
 
+  // Quantity changes are typed in the line's unit; lots and catalogue hold base units.
+  const baseChanges = await toBaseStockItems(
+    connection,
+    quantityChanges.map(item => ({ ...item, quantite: item.quantityDelta })),
+  );
   const snapshotDeltas = new Map();
-  for (const item of quantityChanges) {
+  for (const item of baseChanges) {
     if (!item.product_snapshot_id) continue;
     const snapshotId = item.product_snapshot_id;
-    snapshotDeltas.set(snapshotId, round((snapshotDeltas.get(snapshotId) ?? 0) + item.quantityDelta * stockSign, 2));
+    snapshotDeltas.set(snapshotId, round((snapshotDeltas.get(snapshotId) ?? 0) + Number(item.quantite) * stockSign, 12));
   }
   for (const [snapshotId, delta] of [...snapshotDeltas].sort(([a], [b]) => a - b)) {
     if (!delta) continue;
@@ -84,10 +89,7 @@ export async function correctValidatedClientBon(connection, { clientId, id, type
     if (result.affectedRows !== 1) fail(409, 'La quantité disponible dans un lot du bon ne permet pas cette correction.');
   }
   if (quantityChanges.length) {
-    await applyStockDeltas(connection, buildStockDeltaMaps(
-      quantityChanges.map(item => ({ ...item, quantite: item.quantityDelta })),
-      stockSign,
-    ), userId);
+    await applyStockDeltas(connection, buildStockDeltaMaps(baseChanges, stockSign), userId);
   }
 
   for (const item of changed) {
