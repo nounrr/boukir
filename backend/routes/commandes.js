@@ -427,7 +427,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite FROM commande_items WHERE bon_commande_id = ?',
         [id]
       );
-      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, enteringCancelled ? -1 : +1);
+      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, enteringCancelled ? -1 : +1, { bonId: id });
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
 
@@ -1010,10 +1010,10 @@ router.put('/:id', verifyToken, async (req, res) => {
     // Commande => effet = +quantite au stock
     const deltas = buildStockDeltaMaps([], 1);
     if (oldStatut !== 'Annulé') {
-      mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, oldItemsStock, -1));
+      mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, oldItemsStock, -1, { bonId: id }));
     }
     if (st !== 'Annulé') {
-      mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, items, +1));
+      mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, items, +1, { bonId: id }));
     }
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
@@ -1125,7 +1125,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         [id, snapshotEnValidationValue, id]
       );
 
-      await updateRemainingCommandeSnapshots(connection,previousSnapshots,oldItemsStock,items);
+      await updateRemainingCommandeSnapshots(connection,previousSnapshots,oldItemsStock,items,{ bonId: id });
       // Relier chaque commande_item à son snapshot (product_snapshot_id)
       try {
         await connection.execute(
@@ -1213,7 +1213,7 @@ router.delete('/:id', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite FROM commande_items WHERE bon_commande_id = ?',
         [id]
       );
-      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, -1);
+      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, -1, { bonId: id });
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
 
