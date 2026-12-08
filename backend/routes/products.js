@@ -5,6 +5,7 @@ import { resolveVariantPrices } from '../../shared/variantPrices.js';
 import { stockSnapshotEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
 import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
+import { adjustStockToTarget, ensureStockAdjustmentLog, StockAdjustmentError } from '../utils/stockAdjustment.js';
 import { stockNameValidationSql, hasNameCorrectionsTable, loadStockNameValidation } from '../utils/stockNameValidation.js';
 import { ensureProductCategoriesSchema, parseCategoryIds, validateProductCategories, loadProductCategories, saveProductCategories } from '../utils/productCategories.js';
 import { Router } from 'express';
@@ -4366,6 +4367,45 @@ router.patch('/:id/stock', async (req, res, next) => {
     const categories = (await loadProductCategories(pool, [id])).get(id) || [];
     res.json({ ...r, categories, gallery, reference: String(r.id) });
   } catch (err) { next(err); }
+});
+
+// Manual stock correction from the Stock page (PDG / ManagerPlus). The body says
+// the new stock in a unit of the product; lots, catalogue and journal move together.
+router.post('/:id/stock-adjustment', async (req, res, next) => {
+  const role = req.user?.role;
+  if (role !== 'PDG' && role !== 'ManagerPlus') {
+    return res.status(403).json({ message: 'Seuls le PDG et ManagerPlus peuvent corriger le stock' });
+  }
+  let connection;
+  try {
+    const productId = Number(req.params.id);
+    const variantId = req.body?.variant_id ? Number(req.body.variant_id) : null;
+    const unitId = req.body?.unit_id ? Number(req.body.unit_id) : null;
+    if (!Number.isInteger(productId) || productId <= 0) return res.status(400).json({ message: 'Produit invalide' });
+    connection = await pool.getConnection();
+    await ensureStockAdjustmentLog(connection);
+    await connection.beginTransaction();
+    const result = await adjustStockToTarget(connection, {
+      productId,
+      variantId,
+      unitId,
+      quantite: req.body?.quantite,
+      motif: req.body?.motif,
+      expectedCurrent: req.body?.expected_current,
+      employeeId: req.user?.id ?? null,
+    });
+    await connection.commit();
+    revalidateProductIds([productId]);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    if (connection) await connection.rollback().catch(() => {});
+    if (err instanceof StockAdjustmentError) {
+      return res.status(err.status).json({ message: err.message, ...(err.current !== undefined ? { current: err.current } : {}) });
+    }
+    next(err);
+  } finally {
+    connection?.release();
+  }
 });
 
 // Change a product's base unit. A plain label change requires no conversion

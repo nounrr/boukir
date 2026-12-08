@@ -23,6 +23,7 @@ import { printProductTicket } from '../utils/productTicketPrint';
 import { filterStockRowsByMissingImage } from '../utils/stockMissingImage';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import SearchableSelect from '../components/SearchableSelect';
+import StockQuantityEditDialog, { type StockEditTarget } from '../components/StockQuantityEditDialog';
 
 const cleanDesignationText = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
@@ -65,6 +66,10 @@ const hasSupportedDraggedImage = (dataTransfer: DataTransfer) => {
 const StockPage: React.FC = () => {
   // const dispatch = useDispatch();
   const authToken = useSelector((state: any) => state.auth?.token);
+  const currentUserRole = useSelector((state: any) => state.auth?.user?.role);
+  // Same roles as the server's /products/:id/stock-adjustment.
+  const canAdjustStock = currentUserRole === 'PDG' || currentUserRole === 'ManagerPlus';
+  const [stockEditTarget, setStockEditTarget] = useState<StockEditTarget | null>(null);
   const showInternalPrices = useCanViewInternalPrices();
   const [searchInput, setSearchInput] = useState('');
   const [searchInput2, setSearchInput2] = useState('');
@@ -359,6 +364,22 @@ const StockPage: React.FC = () => {
     return pv === null || pv === undefined || !Number.isFinite(numericPrice) || numericPrice <= 0
       ? null
       : numericPrice;
+  };
+
+  // A parent with variants holds no stock of its own: each variant is edited on its row.
+  const canEditRowStock = (prod: any) => canAdjustStock && !prod.est_service && !prod.non_stockable
+    && (prod.isVariantRow || !(Array.isArray(prod.variants) && prod.variants.length > 0));
+
+  const openStockEdit = (prod: any) => {
+    setStockEditTarget({
+      productId: Number(prod.isVariantRow ? prod.originalId : prod.id),
+      variantId: prod.isVariantRow ? Number(prod.variantId) : null,
+      name: String(prod.designation || ''),
+      currentBase: getSnapshotAwareQuantite(prod),
+      baseUnitLabel: prod.base_unit || 'u',
+      units: unitOptionsForProduct(prod).map(({ key, label, factor }) => ({ key, label, factor: Number(factor) || 1 })),
+      initialUnitKey: getSelectedUnitKey(prod),
+    });
   };
 
   const getSelectedUnitPrixVente2Override = (prod: any) => {
@@ -1919,10 +1940,21 @@ const StockPage: React.FC = () => {
                     {(product.est_service || product.non_stockable) ? '-' : (() => {
                       const qty = getSnapshotAwareQuantite(product);
                       const shown = formatNum(qty / getSelectedUnitFactor(product));
-                      if (!(qty < 0)) return shown;
+                      const editButton = canEditRowStock(product) && (
+                        <button
+                          type="button"
+                          onClick={() => openStockEdit(product)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded border border-gray-300 bg-white text-gray-500 transition-colors hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700"
+                          title="Modifier la quantité en stock"
+                          aria-label={`Modifier la quantité en stock de ${product.designation}`}
+                        >
+                          <Edit size={12} />
+                        </button>
+                      );
+                      if (!(qty < 0)) return <span className="inline-flex items-center gap-2"><span className="tabular-nums">{shown}</span>{editButton}</span>;
                       return (
                         <span className="inline-flex flex-col items-start gap-1">
-                          <span className="font-semibold text-red-700 tabular-nums">{shown}</span>
+                          <span className="inline-flex items-center gap-2"><span className="font-semibold text-red-700 tabular-nums">{shown}</span>{editButton}</span>
                           <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800" title="Le stock de cet article est en dessous de zéro : vérifiez les bons et le comptage.">⚠ Stock négatif</span>
                         </span>
                       );
@@ -2151,6 +2183,8 @@ const StockPage: React.FC = () => {
           </button>
         </div>
       )}
+
+      <StockQuantityEditDialog target={stockEditTarget} onClose={() => setStockEditTarget(null)} />
 
       <Dialog
         open={!!baseUnitProduct}
