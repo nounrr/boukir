@@ -126,6 +126,10 @@ const StockPage: React.FC = () => {
     sortBy: 'quantite',
     sortDir: 'asc',
   });
+  // Catalogue totals for the cards (the table only holds the current page).
+  const { data: stockableCountData } = useGetProductsPaginatedQuery({ page: 1, limit: 1, type: 'stockable' });
+  const { data: serviceCountData } = useGetProductsPaginatedQuery({ page: 1, limit: 1, type: 'service' });
+  const { data: nonStockableCountData } = useGetProductsPaginatedQuery({ page: 1, limit: 1, type: 'non_stockable' });
   const {
     data: categoriesApiData,
     isLoading: areCategoriesLoading,
@@ -981,7 +985,7 @@ const StockPage: React.FC = () => {
             </button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-3 xl:justify-end">
+        <div className="action-toolbar flex flex-wrap gap-2 xl:max-w-[60rem] xl:justify-end">
           {/* Generate Specs Button */}
           <button
             onClick={async () => {
@@ -1542,7 +1546,7 @@ const StockPage: React.FC = () => {
             <Package className="text-blue-600" size={32} />
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-600">Total Produits</p>
-              <p className="text-3xl font-bold text-gray-900">{products.filter(p => !p.est_service && !p.non_stockable).length}</p>
+              <p className="text-3xl font-bold text-gray-900">{stockableCountData?.meta?.total ?? '—'}</p>
             </div>
           </div>
         </div>
@@ -1552,7 +1556,7 @@ const StockPage: React.FC = () => {
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-600">Services</p>
               <p className="text-3xl font-bold text-gray-900">
-                {products.filter(p => p.est_service).length}
+                {serviceCountData?.meta?.total ?? '—'}
               </p>
             </div>
           </div>
@@ -1563,7 +1567,7 @@ const StockPage: React.FC = () => {
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-600">Non stockables</p>
               <p className="text-3xl font-bold text-gray-900">
-                {products.filter(p => !p.est_service && p.non_stockable).length}
+                {nonStockableCountData?.meta?.total ?? '—'}
               </p>
             </div>
           </div>

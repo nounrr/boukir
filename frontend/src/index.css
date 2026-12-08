@@ -476,6 +476,55 @@ body.tk-resizing, body.tk-resizing * { cursor: col-resize !important; user-selec
   box-shadow: 0 0 0 4px rgba(0, 113, 227, 0.18);
 }
 
+/* --- Listes déroulantes : la flèche garde toujours sa place, même avec px-2
+   (sinon elle recouvre la valeur, ex. « 30 » de Produits par page). */
+.apple-ui select:not([multiple]):not([size]):not(:is([data-print-root], #print-mode) *) {
+  padding-right: 2.25rem !important;
+  background-position: right 0.6rem center;
+  background-size: 1.1em 1.1em;
+  min-height: 2.25rem;
+  cursor: pointer;
+}
+.apple-ui select:disabled:not(:is([data-print-root], #print-mode) *) { cursor: not-allowed; }
+/* Fenêtres (portails Radix, hors de .apple-ui) : même traitement. */
+[role="dialog"] select:not([multiple]):not([size]) {
+  padding-right: 2.25rem !important;
+  background-position: right 0.6rem center;
+  background-size: 1.1em 1.1em;
+  border-radius: 10px;
+}
+
+/* --- Barres d’actions (Stock, Catégories…) : boutons de même hauteur ; une action qui attend
+   une sélection reste neutre au lieu d'une couleur délavée. */
+.apple-ui .action-toolbar > button:not(:is([data-print-root], #print-mode) *) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 2.5rem;
+  padding: 0 0.95rem !important;
+  border-radius: 10px !important;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.apple-ui .action-toolbar > button:disabled:not(:is([data-print-root], #print-mode) *) {
+  background: #fff !important;
+  color: #9ca3af !important;
+  border: 1px solid #e5e7eb;
+  box-shadow: none;
+  opacity: 1 !important;
+  cursor: not-allowed;
+}
+@media screen {
+  html.dark .apple-ui .action-toolbar > button:disabled:not(:is([data-print-root], #print-mode) *) {
+    background: var(--ap-surface) !important;
+    color: #6b7280 !important;
+    border-color: var(--ap-line);
+  }
+}
+
 /* --- Actions des bons : tuiles « squircle » façon Apple */
 .apple-ui .bons-actions { gap: 7px !important; }
 .apple-ui .bons-actions > button,

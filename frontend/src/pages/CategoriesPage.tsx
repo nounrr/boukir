@@ -399,7 +399,7 @@ const CategoriesPage: React.FC = () => {
 					<Tags className="text-purple-600" size={28} />
 					<h1 className="text-2xl font-bold text-gray-900">Catégories</h1>
 				</div>
-				<div className="flex flex-wrap gap-2">
+				<div className="action-toolbar flex flex-wrap gap-2">
 					<button
 						onClick={handleDownloadExcel}
 						disabled={isLoading || exporting || categories.length === 0}

@@ -479,7 +479,7 @@ const BatchProductPicker: React.FC<{
   useEffect(() => {
     const opener = openerRef.current;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && selectedLineCount > 0 && !busy) onClose();
+      if (event.key === 'Escape' && !busy) onClose();
       if (event.key !== 'Tab') return;
       const focusable = Array.from(
         dialogRef.current?.querySelectorAll<HTMLElement>(
@@ -502,7 +502,7 @@ const BatchProductPicker: React.FC<{
       document.removeEventListener('keydown', onKeyDown);
       opener?.focus();
     };
-  }, [busy, onClose, selectedLineCount]);
+  }, [busy, onClose]);
 
   const { data, isFetching, isError } = useSearchBonProductsQuery(
     { q: debouncedQuery, limit: 30 },
@@ -511,7 +511,7 @@ const BatchProductPicker: React.FC<{
   const products = data?.data || [];
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/55 p-2 sm:items-center sm:p-6">
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/55 p-2 sm:items-center sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="batch-picker-title" className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
         <header className="border-b p-4">
           <div className="mb-3 flex items-start justify-between gap-3">
@@ -519,19 +519,14 @@ const BatchProductPicker: React.FC<{
               <h2 id="batch-picker-title" className="font-bold text-gray-900">Préparer le lot de références</h2>
               <p className="mt-0.5 text-xs text-gray-500">Ajoutez plusieurs produits. Leurs variantes seront créées comme lignes photo séparées.</p>
             </div>
-            <button type="button" onClick={onClose} disabled={busy || selectedLineCount === 0} aria-label="Fermer la sélection" className="flex h-10 w-10 flex-none items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-orange-500 disabled:opacity-30">
+            <button type="button" onClick={onClose} disabled={busy} aria-label="Fermer la sélection" className="flex h-10 w-10 flex-none items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-orange-500 disabled:opacity-30">
               <X className="h-5 w-5" />
             </button>
           </div>
           <label htmlFor="batch-product-search" className="sr-only">Référence ou désignation du produit ou de la variante</label>
-          {selectedLineCount === 0 && (
-            <p id="batch-picker-required" className="mb-2 rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-semibold text-orange-900">
-              Sélection obligatoire : ajoutez au moins une référence pour pouvoir fermer cette fenêtre.
-            </p>
-          )}
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            <input id="batch-product-search" aria-describedby={selectedLineCount === 0 ? 'batch-picker-required' : undefined} autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Référence produit, variante ou désignation…" className="min-h-11 w-full rounded-lg border border-gray-300 pl-9 pr-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-400" />
+            <input id="batch-product-search" autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Référence produit, variante ou désignation…" className="min-h-11 w-full rounded-lg border border-gray-300 pl-9 pr-3 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-400" />
           </div>
         </header>
 

@@ -77,6 +77,25 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
   const { unreadCount: serviceUnreadCount } = useServiceRequestActivity();
   const [pageSearch, setPageSearch] = React.useState('');
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const navRef = React.useRef<HTMLElement>(null);
+  const pageLinks = () => Array.from(navRef.current?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []);
+  // Flèches haut / bas, Début / Fin : passer d'une page du menu à l'autre au clavier.
+  const moveWithArrows = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const links = pageLinks();
+    if (!links.length) return;
+    event.preventDefault();
+    const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+    let next = 0;
+    if (event.key === 'End') next = links.length - 1;
+    else if (event.key === 'ArrowDown') next = index < 0 ? 0 : Math.min(index + 1, links.length - 1);
+    else if (event.key === 'ArrowUp') {
+      if (index <= 0) { searchInputRef.current?.focus(); return; }
+      next = index - 1;
+    }
+    links[next].focus();
+    links[next].scrollIntoView({ block: 'nearest' });
+  };
   const { user } = useAuth();
   const { data: factureAccess } = useGetFacturesAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
   const {data:employeeBonsAccess}=useGetEmployeeBonsAccessQuery(undefined,{skip:!user?.role,refetchOnFocus:true});
@@ -272,6 +291,16 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
               onChange={event => setPageSearch(event.target.value)}
               onKeyDown={event => {
                 if (event.key === 'Escape') setPageSearch('');
+                // Flèche bas : descendre dans la liste ; Entrée : ouvrir la première page trouvée.
+                const links = pageLinks();
+                if (event.key === 'ArrowDown' && links.length) {
+                  event.preventDefault();
+                  links[0].focus();
+                }
+                if (event.key === 'Enter' && searchWords.length > 0 && links.length) {
+                  event.preventDefault();
+                  links[0].click();
+                }
               }}
               className="w-full rounded-md border border-gray-200 bg-gray-50 py-2 pl-9 pr-9 text-sm text-gray-900 placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100"
             />
@@ -291,13 +320,20 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
           </div>
         </div>
       )}
-      <nav id="sidebar-pages" aria-label="Pages du back-office" className="min-h-0 flex-1 p-3 space-y-4 overflow-y-auto">
+      <nav
+        ref={navRef}
+        id="sidebar-pages"
+        aria-label="Pages du back-office"
+        onKeyDown={moveWithArrows}
+        className={`min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin] ${isOpen ? 'space-y-4 p-3' : 'space-y-2 px-2 pb-3 pt-12'}`}
+      >
         {searchWords.length > 0 && visibleGroups.length === 0 && (
           <p role="status" className="px-2 py-4 text-sm text-gray-500">Aucune page trouvée.</p>
         )}
-        {visibleGroups.map(group => {
+        {visibleGroups.map((group, groupIndex) => {
           return (
             <div key={group.title} className="space-y-1">
+              {!isOpen && groupIndex > 0 && <div className="mx-2 mb-2 h-px bg-gray-200" aria-hidden="true" />}
               {isOpen && (
                 <div className="px-2 text-[11px] uppercase tracking-wide text-gray-400 font-semibold">
                   {group.title}
@@ -310,9 +346,11 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
                   onClick={() => setPageSearch('')}
                   title={!isOpen ? item.name : undefined}
                   className={({ isActive }) =>
-                    `relative flex items-center px-3 py-2 text-sm font-medium rounded-md transition-colors ${
+                    `relative flex items-center text-sm font-medium rounded-md transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 ${
+                      isOpen ? 'px-3 py-2' : 'mx-auto h-10 w-10 justify-center'
+                    } ${
                       isActive
-                        ? 'bg-primary-100 text-primary-700 border-r-2 border-primary-600'
+                        ? `bg-primary-100 text-primary-700 ${isOpen ? 'border-r-2 border-primary-600' : ''}`
                         : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                     }`
                   }
