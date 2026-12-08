@@ -24,6 +24,7 @@ import { filterStockRowsByMissingImage } from '../utils/stockMissingImage';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import SearchableSelect from '../components/SearchableSelect';
 import StockQuantityEditDialog, { type StockEditTarget } from '../components/StockQuantityEditDialog';
+import StockQuantityInlineEditor from '../components/StockQuantityInlineEditor';
 
 const cleanDesignationText = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
@@ -70,6 +71,8 @@ const StockPage: React.FC = () => {
   // Same roles as the server's /products/:id/stock-adjustment.
   const canAdjustStock = currentUserRole === 'PDG' || currentUserRole === 'ManagerPlus';
   const [stockEditTarget, setStockEditTarget] = useState<StockEditTarget | null>(null);
+  // Row (product.id of the table row) whose quantity is being typed in place.
+  const [inlineStockRowId, setInlineStockRowId] = useState<string | null>(null);
   const showInternalPrices = useCanViewInternalPrices();
   const [searchInput, setSearchInput] = useState('');
   const [searchInput2, setSearchInput2] = useState('');
@@ -384,6 +387,15 @@ const StockPage: React.FC = () => {
       units: unitOptionsForProduct(prod).map(({ key, label, factor }) => ({ key, label, factor: Number(factor) || 1 })),
       initialUnitKey: getSelectedUnitKey(prod),
     });
+  };
+
+  const startInlineStockEdit = (prod: any) => {
+    if (!canAdjustStock || prod.est_service || prod.non_stockable) return;
+    if (!canEditRowStock(prod)) {
+      showError('Ce produit a des variantes : double-cliquez sur la quantité de chaque variante.');
+      return;
+    }
+    setInlineStockRowId(String(prod.id));
   };
 
   const getSelectedUnitPrixVente2Override = (prod: any) => {
@@ -1940,9 +1952,29 @@ const StockPage: React.FC = () => {
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
                     {product.brand?.nom || <span className="text-gray-400">—</span>}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                  <td
+                    className={`px-6 py-4 whitespace-nowrap text-sm text-gray-900 ${canAdjustStock && !product.est_service && !product.non_stockable ? 'cursor-text select-none' : ''}`}
+                    onDoubleClick={() => startInlineStockEdit(product)}
+                    title={canEditRowStock(product) && inlineStockRowId !== String(product.id) ? 'Double-cliquez pour modifier la quantité' : undefined}
+                  >
                     {(product.est_service || product.non_stockable) ? '-' : (() => {
                       const qty = getSnapshotAwareQuantite(product);
+                      if (inlineStockRowId === String(product.id) && canEditRowStock(product)) {
+                        const unitKey = getSelectedUnitKey(product);
+                        const unitMatch = /^id:(\d+)$/.exec(unitKey);
+                        return (
+                          <StockQuantityInlineEditor
+                            productId={Number(product.isVariantRow ? product.originalId : product.id)}
+                            variantId={product.isVariantRow ? Number(product.variantId) : null}
+                            name={String(product.designation || '')}
+                            currentBase={qty}
+                            unitId={unitMatch ? Number(unitMatch[1]) : null}
+                            factor={Number(getSelectedUnitFactor(product)) || 1}
+                            unitLabel={getSelectedUnitLabel(product)}
+                            onClose={() => setInlineStockRowId(null)}
+                          />
+                        );
+                      }
                       const shown = formatNum(qty / getSelectedUnitFactor(product));
                       const editButton = canEditRowStock(product) && (
                         <button

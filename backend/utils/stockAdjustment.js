@@ -1,6 +1,6 @@
 // Manual stock correction from the Stock page: "this article now has T in stock".
 // The shown stock is the sum of the article's eligible lots (or the catalogue
-// quantity when it has none), so the lots themselves are set to reach T and the
+// quantity when it has none), so the difference is put on the latest lot and the
 // catalogue quantity moves by the same difference, like any bon would move it.
 // Every correction is written to stock_manual_adjustments with its lots.
 import { unitCostFactor } from '../../shared/unitCostFactor.js';
@@ -38,23 +38,31 @@ export async function ensureStockAdjustmentLog(connection) {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 }
 
-// lots: oldest first, [{ id, quantite }]. The stock left on the shelf is the most
-// recent purchases (sales use the oldest lots first), so the newest lots keep
-// their quantity up to the target, older ones and negative lots go to zero, and
-// anything above all positive lots goes on the newest lot.
+// lots: oldest first, [{ id, quantite }]. The difference goes on the latest lot
+// (the last snapshot) and the other lots are left as they are:
+// - more stock: the latest lot grows by the difference, even when it is negative;
+// - less stock: the latest lot gives what it holds, down to zero, then the lots
+//   before it, newest first (a lot never goes below zero for a correction);
+// - whatever no lot could give (only when the lots were already inconsistent)
+//   goes on the latest lot, so the lots always add up to the target.
 export function planLotAdjustment(lots, target) {
   const list = Array.isArray(lots) ? lots : [];
-  let remaining = round(Math.max(Number(target) || 0, 0));
-  const next = new Map();
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const available = Math.max(Number(list[i].quantite) || 0, 0);
-    const keep = round(Math.min(available, remaining));
-    next.set(list[i].id, keep);
-    remaining = round(remaining - keep);
-  }
-  if (remaining > EPSILON && list.length) {
-    const newest = list[list.length - 1].id;
-    next.set(newest, round(next.get(newest) + remaining));
+  if (!list.length) return [];
+  const current = round(list.reduce((sum, lot) => sum + (Number(lot.quantite) || 0), 0));
+  const delta = round(Math.max(Number(target) || 0, 0) - current);
+  const next = new Map(list.map((lot) => [lot.id, round(Number(lot.quantite) || 0)]));
+  const newest = list[list.length - 1].id;
+  if (delta > EPSILON) {
+    next.set(newest, round(next.get(newest) + delta));
+  } else if (delta < -EPSILON) {
+    let toRemove = -delta;
+    for (let i = list.length - 1; i >= 0 && toRemove > EPSILON; i -= 1) {
+      const held = Math.max(next.get(list[i].id), 0);
+      const take = round(Math.min(held, toRemove));
+      next.set(list[i].id, round(next.get(list[i].id) - take));
+      toRemove = round(toRemove - take);
+    }
+    if (toRemove > EPSILON) next.set(newest, round(next.get(newest) - toRemove));
   }
   return list
     .map((lot) => ({ id: lot.id, avant: round(Number(lot.quantite) || 0), apres: next.get(lot.id) }))
@@ -136,10 +144,13 @@ export async function adjustStockToTarget(connection, {
   for (const lot of lotChanges) {
     await connection.query('UPDATE product_snapshot SET quantite = ? WHERE id = ?', [lot.apres, lot.id]);
   }
-  if (Math.abs(ecart) > EPSILON) {
+  // The catalogue quantity ends at the counted stock too, even when it had drifted
+  // away from the lots: a count is the truth for both.
+  const catalogueDelta = round(target - scope.fallback);
+  if (Math.abs(catalogueDelta) > EPSILON) {
     const deltas = variantId
-      ? { productDeltas: new Map(), variantDeltas: new Map([[Number(variantId), ecart]]) }
-      : { productDeltas: new Map([[Number(productId), ecart]]), variantDeltas: new Map() };
+      ? { productDeltas: new Map(), variantDeltas: new Map([[Number(variantId), catalogueDelta]]) }
+      : { productDeltas: new Map([[Number(productId), catalogueDelta]]), variantDeltas: new Map() };
     await applyStockDeltas(connection, deltas, employeeId);
   }
 

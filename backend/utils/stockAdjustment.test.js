@@ -3,22 +3,32 @@ import assert from 'node:assert/strict';
 import pool from '../db/pool.js';
 import { adjustStockToTarget, ensureStockAdjustmentLog, planLotAdjustment } from './stockAdjustment.js';
 
-test('a lower stock keeps the newest lots and empties the oldest and negative ones', () => {
+const sum = (lots, changes) => lots.reduce((total, lot) => {
+  const changed = changes.find((change) => change.id === lot.id);
+  return Number((total + (changed ? changed.apres : lot.quantite)).toFixed(12));
+}, 0);
+
+test('more stock goes on the latest lot only, even a negative one', () => {
   const lots = [{ id: 1, quantite: 5 }, { id: 2, quantite: -2 }, { id: 3, quantite: 4 }];
-  assert.deepEqual(planLotAdjustment(lots, 6), [
-    { id: 1, avant: 5, apres: 2 },
-    { id: 2, avant: -2, apres: 0 },
-  ]);
-  assert.deepEqual(planLotAdjustment(lots, 0).map((lot) => lot.apres), [0, 0, 0]);
+  assert.deepEqual(planLotAdjustment(lots, 10), [{ id: 3, avant: 4, apres: 7 }]);
+  const negative = [{ id: 1, quantite: 1 }, { id: 2, quantite: -3.16 }];
+  assert.deepEqual(planLotAdjustment(negative, 0.78), [{ id: 2, avant: -3.16, apres: -0.22 }]);
+  assert.equal(sum(negative, planLotAdjustment(negative, 0.78)), 0.78);
 });
 
-test('a higher stock than every positive lot goes on the newest lot', () => {
-  const lots = [{ id: 1, quantite: -51.17 }, { id: 2, quantite: 0.3 }];
-  assert.deepEqual(planLotAdjustment(lots, 0.77), [
-    { id: 1, avant: -51.17, apres: 0 },
-    { id: 2, avant: 0.3, apres: 0.77 },
-  ]);
-  assert.deepEqual(planLotAdjustment([{ id: 9, quantite: 2 }], 2), [], 'no change, nothing to write');
+test('less stock comes off the latest lot, then the ones before it, never below zero', () => {
+  const lots = [{ id: 1, quantite: 5 }, { id: 2, quantite: -2 }, { id: 3, quantite: 4 }];
+  assert.deepEqual(planLotAdjustment(lots, 6), [{ id: 3, avant: 4, apres: 3 }]);
+  const zero = planLotAdjustment(lots, 0);
+  assert.deepEqual(zero, [{ id: 1, avant: 5, apres: 2 }, { id: 3, avant: 4, apres: 0 }]);
+  assert.equal(sum(lots, zero), 0);
+  assert.deepEqual(planLotAdjustment([{ id: 1, quantite: 3 }, { id: 2, quantite: 0 }], 1), [{ id: 1, avant: 3, apres: 1 }]);
+});
+
+test('no lot, no change: nothing to write', () => {
+  assert.deepEqual(planLotAdjustment([], 5), []);
+  assert.deepEqual(planLotAdjustment([{ id: 9, quantite: 2 }], 2), []);
+  assert.deepEqual(planLotAdjustment([{ id: 9, quantite: 0.1 }, { id: 10, quantite: 0.2 }], 0.3), [], 'float sums are not a change');
 });
 
 test('setting the stock in another unit moves lots, catalogue and journal together',
@@ -50,6 +60,8 @@ test('setting the stock in another unit moves lots, catalogue and journal togeth
     assert.equal(roll.apres, 0.78);
     assert.equal(roll.ecart, 2.94);
     assert.equal(await stock('product_id', 1), 0.78);
+    const [lotRows] = await connection.query('SELECT id, quantite FROM product_snapshot WHERE product_id = 1 ORDER BY id');
+    assert.deepEqual(lotRows.map((lot) => Number(lot.quantite)), [1, -0.22], 'only the latest lot moved');
     const [[catalogue]] = await connection.query('SELECT quantite FROM products WHERE id = 1');
     assert.equal(Number(catalogue.quantite), 0.78);
     const [[log]] = await connection.query('SELECT * FROM stock_manual_adjustments WHERE product_id = 1');
@@ -71,6 +83,18 @@ test('setting the stock in another unit moves lots, catalogue and journal togeth
     await connection.commit();
     const [[plain]] = await connection.query('SELECT quantite FROM products WHERE id = 3');
     assert.equal(Number(plain.quantite), 1);
+
+    // Catalogue drifted from the lots (10 vs 7): the count sets both to 5.
+    await connection.query("INSERT INTO products (id,designation,quantite,base_unit) VALUES (4,'Décalé',10,'u')");
+    await connection.query("INSERT INTO product_snapshot (id,product_id,variant_id,quantite,en_validation,created_at) VALUES (4,4,NULL,3,1,'2026-10-01'), (5,4,NULL,4,1,'2026-11-01')");
+    await connection.beginTransaction();
+    const drift = await adjustStockToTarget(connection, { productId: 4, quantite: 5, motif: 'Comptage', expectedCurrent: 7 });
+    await connection.commit();
+    assert.equal(drift.ecart, -2);
+    const [driftLots] = await connection.query('SELECT quantite FROM product_snapshot WHERE product_id = 4 ORDER BY id');
+    assert.deepEqual(driftLots.map((lot) => Number(lot.quantite)), [3, 2]);
+    const [[driftCatalogue]] = await connection.query('SELECT quantite FROM products WHERE id = 4');
+    assert.equal(Number(driftCatalogue.quantite), 5);
 
     // Refused: stock changed since the check, parent of variants, negative, no reason.
     for (const [args, status] of [

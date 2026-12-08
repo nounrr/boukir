@@ -236,7 +236,7 @@ const StockQuantityEditDialog: React.FC<Props> = ({ target, onClose }) => {
                 </div>
               </dl>
               <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                Les lots de l'article sont ajustés pour atteindre ce stock et la correction est enregistrée dans le journal avec votre nom.
+                L'écart est appliqué sur le dernier lot (snapshot) de l'article et la correction est enregistrée dans le journal avec votre nom.
               </p>
               {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p>}
             </div>
