@@ -704,11 +704,10 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         [id]
       );
 
-      // Tables that can have is_indisponible items referencing products
-      // ecommerce_order_items uses 'quantity' instead of 'quantite'
+      // Internal bons already move stock at creation, including unavailable
+      // lines. Validation must not consume them again or replay counted sales.
+      // Only unallocated ecommerce reservations need fulfilment here.
       const indispoTables = [
-        { name: 'sortie_items', qtyExpr: 'quantite' },
-        { name: 'comptant_items', qtyExpr: 'quantite' },
         {
           name: 'ecommerce_order_items',
           qtyExpr: `GREATEST(
@@ -717,10 +716,6 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
             0
           )`,
         },
-        { name: 'avoir_client_items', qtyExpr: 'quantite' },
-        { name: 'avoir_comptant_items', qtyExpr: 'quantite' },
-        { name: 'avoir_fournisseur_items', qtyExpr: 'quantite' },
-        { name: 'avoir_ecommerce_items', qtyExpr: 'quantite' },
       ];
 
       for (const snap of newSnapshots) {
