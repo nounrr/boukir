@@ -14,7 +14,9 @@ import { useFormik, FieldArray, FormikProvider } from 'formik';
 import * as Yup from 'yup';
 import { Plus, Trash2, X, ChevronDown, ChevronRight, Package, Tag, Coins, Percent, Languages, Image as ImageIcon, History, ChevronsDownUp, ChevronsUpDown, AlertCircle, Sparkles } from 'lucide-react';
 // Switch to backend mutations
-import { useCreateProductMutation, useUpdateProductMutation, useGetProductQuery, useUpdateSnapshotsMutation, useEnrichProductDraftMutation } from '../store/api/productsApi';
+import { useCreateProductMutation, useUpdateProductMutation, useGetProductQuery, useUpdateSnapshotsMutation, useEnrichProductDraftMutation, useAdjustProductStockMutation } from '../store/api/productsApi';
+import { unitCostFactor } from '../../../shared/unitCostFactor.js';
+import { applyStockChanges, confirmStockChanges, describeStockFailures, roundStock, shownStock, type StockChange } from '../utils/productStockEdit';
 import { useGetCategoriesQuery } from '../store/api/categoriesApi';
 import { useGetBrandsQuery } from '../store/api/brandsApi';
 import { showError, showSuccess, showConfirmation } from '../utils/notifications';
@@ -122,7 +124,8 @@ const validationSchema = Yup.object({
   reference_2: Yup.string().max(255, 'La Réf 2 ne peut pas dépasser 255 caractères').optional(),
   categorie_id: Yup.number().transform(numberTransform()).optional(),
   brand_id: Yup.number().transform(numberTransform(null)).nullable().optional(),
-  quantite: Yup.number().transform(numberTransform()).min(0, 'La quantité ne peut pas être négative').optional(),
+  // May start negative (stock shown as in the table); a typed change is checked on submit.
+  quantite: Yup.number().transform(numberTransform()).typeError('Entrez un nombre').optional(),
   kg: Yup.number().transform(numberTransform()).min(0, 'Le poids ne peut pas être négatif').optional(),
   prix_achat: Yup.number().transform(numberTransform()).min(0, 'Le prix ne peut pas être négatif').optional(),
   cout_revient_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage ne peut pas être négatif').optional(),
@@ -170,7 +173,7 @@ const validationSchema = Yup.object({
       prix_vente_pourcentage: Yup.number().transform(numberTransform()).min(0, 'Le pourcentage de vente ne peut pas être négatif').optional(),
       prix_vente: Yup.number().transform(numberTransform()).typeError('Prix vente requis').min(0).required('Prix vente requis'),
       prix_vente_2: Yup.number().transform(numberTransform()).min(0).optional(),
-      stock_quantity: Yup.number().transform(numberTransform()).typeError('Quantité requise').min(0, 'Quantité >= 0').required('Quantité requise'),
+      stock_quantity: Yup.number().transform(numberTransform()).typeError('Quantité requise').required('Quantité requise'),
       remise_client: Yup.number().transform(numberTransform()).min(0, 'La remise ne peut pas être négative').optional(),
       remise_artisan: Yup.number().transform(numberTransform()).min(0, 'La remise ne peut pas être négative').optional(),
       remise_promoteur: Yup.number().transform(numberTransform()).min(0, 'La remise ne peut pas être négative').optional(),
@@ -219,6 +222,12 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const currentUserRole = useSelector((s: RootState) => (s as any)?.auth?.user?.role);
   const currentUserHistoryPriceFlag = useSelector((s: RootState) => (s as any)?.auth?.user?.acces_modif_prix_historique_achat);
   const canEditCoutRevient = currentUserRole === 'PDG';
+  // Same roles as the server's stock correction (/products/:id/stock-adjustment).
+  const canAdjustStock = currentUserRole === 'PDG' || currentUserRole === 'ManagerPlus';
+  const [adjustProductStock] = useAdjustProductStockMutation();
+  // Unit in which the product's stock is typed: 'base' or 'id:<product_units.id>'.
+  const [qtyUnitKey, setQtyUnitKey] = useState('base');
+  useEffect(() => { setQtyUnitKey('base'); }, [(editingProduct as any)?.id]);
   const showInternalPrices = useCanViewInternalPrices();
   // Historique d'achat : coût de revient et prix gros modifiables par le PDG
   // ou par un employé autorisé (autorisations par page).
@@ -588,6 +597,18 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     return true;
   };
 
+  // Stock fields keep their sign: a negative stock is shown as is, and a typed
+  // negative value is refused on submit instead of silently becoming 0.
+  const commitSignedFieldValue = (field: string, currentValue: any, emptyValue: string | number | null = 0) => {
+    if (currentValue === '' || currentValue === null || currentValue === undefined) {
+      formik.setFieldValue(field, emptyValue);
+      return emptyValue;
+    }
+    const nextValue = toNum(currentValue);
+    formik.setFieldValue(field, nextValue);
+    return nextValue;
+  };
+
   const commitNonNegativeFieldValue = (field: string, currentValue: any, emptyValue: string | number | null = 0) => {
     if (currentValue === '' || currentValue === null || currentValue === undefined) {
       formik.setFieldValue(field, emptyValue);
@@ -710,7 +731,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           prix_vente_2: toNonNegativeNum(variant?.prix_vente_2 ?? 0),
           prix_commercial: variant?.prix_commercial ?? '',
           prix_commercial_2: variant?.prix_commercial_2 ?? '',
-          stock_quantity: toNonNegativeNum(variant?.stock_quantity),
+          stock_quantity: shownStock(variant, 'stock_quantity'),
           remise_client: toNonNegativeNum(variant?.remise_client ?? 0),
           remise_artisan: toNonNegativeNum(variant?.remise_artisan ?? 0),
           remise_promoteur: toNonNegativeNum(variant?.remise_promoteur ?? 0),
@@ -733,6 +754,55 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
       })
     : [];
 
+  // Stock edition (editing only): what the table shows, per product and variant.
+  const originalVariantsById = new Map<number, any>(
+    (Array.isArray((baseEdit as any)?.variants) ? (baseEdit as any).variants : [])
+      .filter((variant: any) => Number(variant?.id) > 0)
+      .map((variant: any) => [Number(variant.id), variant])
+  );
+  const editedHasVariants = !!editingProduct && originalVariantsById.size > 0;
+  const qtyUnitOptions = [
+    { key: 'base', label: String((baseEdit as any)?.base_unit || 'u'), factor: 1, unitId: null as number | null },
+    ...((Array.isArray((baseEdit as any)?.units) ? (baseEdit as any).units : []) as any[])
+      .filter((unit) => Number(unit?.id) > 0)
+      .map((unit) => ({ key: `id:${unit.id}`, label: String(unit.unit_name || ''), factor: unitCostFactor(unit), unitId: Number(unit.id) as number | null })),
+  ];
+  const qtyUnit = qtyUnitOptions.find((option) => option.key === qtyUnitKey) || qtyUnitOptions[0];
+  // A stock change goes through the stock correction first (lots + catalogue);
+  // the product save then sends the catalogue quantity as it now is: unchanged,
+  // or the corrected value, never the typed number overwriting the lots.
+  const variantCatalogueStock = (variant: any, changes: StockChange[] = []) => {
+    const original = originalVariantsById.get(Number(variant?.id));
+    if (!editingProduct || !original) return toNonNegativeNum(variant?.stock_quantity);
+    const change = changes.find((item) => item.variantId === Number(variant.id));
+    return change ? change.after : Number(original.stock_quantity ?? 0);
+  };
+  const collectStockChanges = (values: any): StockChange[] => {
+    if (!editingProduct || values.est_service || values.non_stockable) return [];
+    const productId = Number((editingProduct as any).id);
+    const changes: StockChange[] = [];
+    if (!editedHasVariants) {
+      const typed = roundStock(toNum(values.quantite));
+      const before = shownStock(baseEdit, 'quantite');
+      const after = roundStock(typed * qtyUnit.factor);
+      if (Math.abs(after - before) > 1e-9) {
+        changes.push({ productId, variantId: null, label: String(values.designation || (baseEdit as any)?.designation || `Produit ${productId}`),
+          before, after, typed, unitId: qtyUnit.unitId, unitLabel: qtyUnit.label, factor: qtyUnit.factor });
+      }
+    }
+    for (const variant of (Array.isArray(values.variants) ? values.variants : [])) {
+      const original = originalVariantsById.get(Number(variant?.id));
+      if (!original) continue;
+      const before = shownStock(original, 'stock_quantity');
+      const after = roundStock(toNum(variant.stock_quantity));
+      if (Math.abs(after - before) > 1e-9) {
+        changes.push({ productId, variantId: Number(variant.id), label: `${values.designation || ''} · ${variant.variant_name || 'Variante'}`.trim(),
+          before, after, typed: after, unitId: null, unitLabel: String(values.base_unit || 'u'), factor: 1 });
+      }
+    }
+    return changes;
+  };
+
   const formik = useFormik({
     initialValues: baseEdit
       ? {
@@ -744,7 +814,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           designation_zh: (baseEdit as any).designation_zh ?? '',
           categorie_id: (baseEdit as any).categorie_id ?? ((baseEdit as any).categorie ? (baseEdit as any).categorie.id : 0),
           brand_id: (baseEdit as any).brand_id ?? ((baseEdit as any).brand ? (baseEdit as any).brand.id : undefined),
-          quantite: toNonNegativeNum((baseEdit as any).quantite ?? 0),
+          quantite: shownStock(baseEdit, 'quantite'),
           kg: (baseEdit as any).kg == null || (baseEdit as any).kg === '' ? undefined : toNonNegativeNum((baseEdit as any).kg),
           prix_achat: toNonNegativeNum((baseEdit as any).prix_achat ?? 0),
           cout_revient_pourcentage: productCostPercentage(toNonNegativeNum((baseEdit as any).prix_achat),toNonNegativeNum((baseEdit as any).cout_revient),toNonNegativeNum((baseEdit as any).cout_revient_pourcentage ?? 2)),
@@ -787,6 +857,21 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
         formik.setFieldError('stock_partage_ecom_qty', 'La quantité partagée ne peut pas dépasser la quantité totale');
         return;
       }
+      if (!editingProduct && !(values.est_service || (values as any).non_stockable) && toNum(values.quantite) < 0) {
+        formik.setFieldError('quantite', 'La quantité ne peut pas être négative');
+        showError('La quantité en stock ne peut pas être négative.', 'Quantité invalide');
+        return;
+      }
+      const stockChanges = collectStockChanges(values);
+      if (stockChanges.some((change) => change.after < 0)) {
+        showError('Le nouveau stock ne peut pas être négatif. Entrez 0 ou plus.', 'Quantité invalide');
+        return;
+      }
+      if (stockChanges.length && !canAdjustStock) {
+        showError('Seuls le PDG et ManagerPlus peuvent modifier la quantité en stock. Remettez la quantité d’origine pour enregistrer les autres changements.', 'Modification du stock refusée');
+        return;
+      }
+      if (stockChanges.length && !(await confirmStockChanges(stockChanges))) return;
       const prixAchatRaw = values.prix_achat;
       const hasPrixAchatInput = !(prixAchatRaw === null || prixAchatRaw === undefined || String(prixAchatRaw).trim() === '');
       const prixAchatNum = hasPrixAchatInput
@@ -856,7 +941,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
               prix_vente_pourcentage: toNonNegativeNum(v.prix_vente_pourcentage),
               prix_vente: toNonNegativeNum(v.prix_vente),
               prix_vente_2: toNonNegativeNum(v.prix_vente_2 ?? 0),
-              stock_quantity: toNonNegativeNum(v.stock_quantity),
+              stock_quantity: variantCatalogueStock(v, stockChanges),
               remise_client: toNonNegativeNum(v.remise_client ?? 0),
               remise_artisan: toNonNegativeNum(v.remise_artisan ?? 0),
               remise_promoteur: toNonNegativeNum(v.remise_promoteur ?? 0),
@@ -903,7 +988,9 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           formData.append('categorie_id', String(productData.categorie_id || 0));
           formData.append('category_ids', JSON.stringify(productData.category_ids || []));
           if (productData.brand_id) formData.append('brand_id', String(productData.brand_id));
-          formData.append('quantite', String(qteNum));
+          // Catalogue quantity as it is after the stock correction (applied below, first).
+          const productStockChange = stockChanges.find((change) => change.variantId === null);
+          formData.append('quantite', String(productStockChange ? productStockChange.after : Number((baseEdit as any)?.quantite ?? 0)));
           if (kgNum !== null && kgNum !== undefined) formData.append('kg', String(kgNum));
           // IMPORTANT: ne pas modifier prix_achat automatiquement.
           // Si l'utilisateur laisse le champ vide, on n'envoie pas prix_achat => le backend garde l'ancien prix.
@@ -969,7 +1056,42 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           formData.append('fiche_technique_en', ficheEn || '');
           formData.append('fiche_technique_zh', ficheZh || '');
 
-          const res = await updateProductMutation({ id: editingProduct.id, data: formData } as any).unwrap();
+          // 1. Stock first (confirmed above): the lots and the catalogue move together.
+          let stockSummary = '';
+          if (stockChanges.length) {
+            const outcome = await applyStockChanges(adjustProductStock as any, stockChanges);
+            if (outcome.failed.length) {
+              await refetchFullProduct();
+              const doneText = outcome.done.length
+                ? `
+Modifié quand même : ${outcome.done.map(({ change }) => change.label).join(', ')}.`
+                : '';
+              await showError(
+                `Rien d'autre n'a été enregistré. Stock non modifié :
+${describeStockFailures(outcome.failed)}${doneText}`,
+                'Stock non modifié'
+              );
+              return;
+            }
+            stockSummary = outcome.done.map(({ change, avant, apres }) =>
+              `${roundStock(avant / change.factor)} → ${roundStock(apres / change.factor)} ${change.unitLabel}`).join(', ');
+          }
+
+          // 2. The rest of the product.
+          let res: any;
+          try {
+            res = await updateProductMutation({ id: editingProduct.id, data: formData } as any).unwrap();
+          } catch (saveError: any) {
+            if (stockSummary) {
+              await refetchFullProduct();
+              await showError(
+                `Le stock a bien été modifié (${stockSummary}), mais les autres changements du produit n'ont pas été enregistrés : ${saveError?.data?.message || saveError?.message || 'erreur inconnue'}`,
+                'Produit non enregistré'
+              );
+              return;
+            }
+            throw saveError;
+          }
           let updatedProduct = res;
 
           // Upload per-variant media if any
@@ -997,7 +1119,13 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
             }
           }
 
-          showSuccess('Produit mis à jour avec succès !');
+          if (stockSummary) {
+            const refreshed = await refetchFullProduct();
+            if (refreshed.data) updatedProduct = refreshed.data;
+            showSuccess(`Produit mis à jour · stock ${stockSummary}`);
+          } else {
+            showSuccess('Produit mis à jour avec succès !');
+          }
           if (onProductUpdated) onProductUpdated(updatedProduct);
         } else {
           const formData = new FormData();
@@ -1720,11 +1848,12 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
               </select>
             </div>
 
-            {/* Quantité (peut être 0) */}
+            {/* Quantité en stock : la même que le tableau Stock (lots), dans l'unité choisie */}
             <div>
               <label htmlFor="quantite" className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">
-                Quantité
+                {editingProduct ? 'Quantité en stock' : 'Quantité'}
               </label>
+              <div className="flex gap-2">
               <input
                 id="quantite"
                 type="text"
@@ -1748,7 +1877,7 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 onBlur={() => {
                   const totalQty = ((formik.values as any).non_stockable || formik.values.est_service)
                     ? 0
-                    : commitNonNegativeFieldValue('quantite', formik.values.quantite, 0);
+                    : commitSignedFieldValue('quantite', formik.values.quantite, 0);
                   // Revalider après blur aussi
                   const shareQty = toNonNegativeNum(formik.values.stock_partage_ecom_qty);
                   if ((formik.values.stock_partage_ecom || formik.values.ecom_published) && shareQty > Number(totalQty ?? 0)) {
@@ -1757,13 +1886,45 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     formik.setFieldError('stock_partage_ecom_qty', undefined);
                   }
                 }}
-                disabled={Boolean((formik.values as any).non_stockable)}
-                title={Boolean((formik.values as any).non_stockable) ? 'Quantité forcée à 0 pour un produit non stockable' : 'Saisir la quantité en stock'}
-                className="w-full px-3.5 py-2.5 text-sm border-2 border-gray-200 rounded-xl bg-gray-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-gray-400"
+                disabled={Boolean((formik.values as any).non_stockable) || editedHasVariants || (!!editingProduct && !canAdjustStock)}
+                title={Boolean((formik.values as any).non_stockable)
+                  ? 'Quantité forcée à 0 pour un produit non stockable'
+                  : editedHasVariants
+                    ? 'Le stock de ce produit est la somme de ses variantes : modifiez chaque variante'
+                    : editingProduct && !canAdjustStock
+                      ? 'Seuls le PDG et ManagerPlus peuvent modifier le stock'
+                      : 'Saisir la quantité en stock'}
+                className={`min-w-0 flex-1 px-3.5 py-2.5 text-sm tabular-nums border-2 border-gray-200 rounded-xl bg-gray-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-gray-400 disabled:cursor-not-allowed disabled:opacity-70 ${toNum(formik.values.quantite) < 0 ? 'text-red-700 font-semibold' : ''}`}
                 placeholder="0"
               />
+              {editingProduct && !editedHasVariants && qtyUnitOptions.length > 1 && (
+                <select
+                  aria-label="Unité de la quantité"
+                  value={qtyUnitKey}
+                  disabled={Boolean((formik.values as any).non_stockable) || !canAdjustStock}
+                  onChange={(e) => {
+                    const next = qtyUnitOptions.find((option) => option.key === e.target.value) || qtyUnitOptions[0];
+                    const base = toNum(formik.values.quantite) * qtyUnit.factor;
+                    formik.setFieldValue('quantite', roundStock(base / (next.factor || 1)));
+                    setQtyUnitKey(next.key);
+                  }}
+                  className="w-32 shrink-0 px-2.5 py-2.5 text-sm border-2 border-gray-200 rounded-xl bg-gray-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                >
+                  {qtyUnitOptions.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}
+                </select>
+              )}
+              </div>
               {formik.touched.quantite && !!asStringError(formik.errors.quantite) && (
                 <p className="text-red-500 text-sm mt-1">{asStringError(formik.errors.quantite)}</p>
+              )}
+              {editingProduct && !(formik.values as any).non_stockable && !formik.values.est_service && (
+                <p className="mt-1 text-xs text-gray-500">
+                  {editedHasVariants
+                    ? 'Somme des variantes : modifiez le stock de chaque variante plus bas.'
+                    : toNum(formik.values.quantite) < 0 && Math.abs(toNum(formik.values.quantite) * qtyUnit.factor - shownStock(baseEdit, 'quantite')) <= 1e-9
+                      ? '⚠ Stock négatif : entrez la quantité réelle comptée pour le corriger.'
+                      : 'Même stock que le tableau. Un changement est vérifié avant d’être appliqué sur le dernier lot.'}
+                </p>
               )}
             </div>
 
@@ -3199,13 +3360,14 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
                                   formik.setFieldValue(`variants.${index}.stock_quantity`, rawValue);
                                 }}
                                 onBlur={() => {
-                                  void commitNonNegativeFieldValue(`variants.${index}.stock_quantity`, (formik.values.variants?.[index] as any)?.stock_quantity, 0);
+                                  void commitSignedFieldValue(`variants.${index}.stock_quantity`, (formik.values.variants?.[index] as any)?.stock_quantity, 0);
                                 }}
-                                disabled={false}
-                                title="Saisir la quantité en stock de la variante"
-                                className="w-full px-2.5 py-1.5 text-sm border-2 border-gray-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                                disabled={!!editingProduct && Number((variant as any)?.id) > 0 && !canAdjustStock}
+                                title={!!editingProduct && Number((variant as any)?.id) > 0 && !canAdjustStock
+                                  ? 'Seuls le PDG et ManagerPlus peuvent modifier le stock'
+                                  : 'Stock de la variante (même valeur que le tableau). Un changement est vérifié avant d’être appliqué sur son dernier lot.'}
+                                className={`w-full px-2.5 py-1.5 text-sm tabular-nums border-2 border-gray-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all disabled:cursor-not-allowed disabled:opacity-70 ${toNum(variant.stock_quantity) < 0 ? 'text-red-700 font-semibold' : ''}`}
                                 placeholder="0"
-                                min={0}
                               />
                               {asStringError(((formik.errors.variants as any)?.[index] as any)?.stock_quantity) && (
                                 <p className="mt-1 text-xs text-red-600">{asStringError(((formik.errors.variants as any)?.[index] as any)?.stock_quantity)}</p>

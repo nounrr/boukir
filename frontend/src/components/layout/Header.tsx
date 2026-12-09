@@ -55,12 +55,18 @@ const Header: React.FC<HeaderProps> = ({ onToggleSidebar, sidebarOpen, manualAcc
           >
             {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
-          {/* Le logo doré se lit sur fond clair comme sur fond sombre. */}
-          <img src={logoGold} alt="Boukir Diamond" className="h-10 w-auto object-contain" />
-          {/* Titre adaptatif selon la taille d'écran */}
-          <h1 className="text-lg md:text-xl font-semibold text-gray-900">
-            <span className="hidden sm:inline">Gestion Commerciale</span>
-          </h1>
+          {/* Le logo et le titre ramènent au tableau de bord (aux bons pour le chef chauffeur). */}
+          <button
+            type="button"
+            onClick={() => navigate(user?.role === 'ChefChauffeur' ? '/bons' : '/dashboard')}
+            title="Aller au tableau de bord"
+            aria-label="Aller au tableau de bord"
+            className="flex items-center gap-2 rounded-md p-1 transition-opacity hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 md:gap-4"
+          >
+            {/* Le logo doré se lit sur fond clair comme sur fond sombre. */}
+            <img src={logoGold} alt="Boukir Diamond" className="h-10 w-auto object-contain" />
+            <span className="hidden text-lg font-semibold text-gray-900 sm:inline md:text-xl">Gestion Commerciale</span>
+          </button>
         </div>
 
         {/* Informations utilisateur - Version mobile optimisée */}

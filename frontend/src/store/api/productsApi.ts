@@ -255,6 +255,15 @@ const productsApi = api.injectEndpoints({
       invalidatesTags: (_result, _error, { id }) => [{ type: 'Product', id }, 'Product'],
     }),
 
+    // Manual stock correction: the new stock typed in a unit of the product.
+    adjustProductStock: builder.mutation<
+      { success: boolean; avant: number; apres: number; ecart: number },
+      { id: number; variant_id?: number | null; unit_id?: number | null; quantite: number; motif: string; expected_current: number }
+    >({
+      query: ({ id, ...body }) => ({ url: `/products/${id}/stock-adjustment`, method: 'POST', body }),
+      invalidatesTags: (_result, _error, { id }) => [{ type: 'Product', id }, 'Product'],
+    }),
+
     // archived (soft-deleted) products
     getArchivedProductsAccess: builder.query<{ allowed: boolean }, void>({
       query: () => ({ url: '/products/archived/access' }),
@@ -457,6 +466,7 @@ export const {
   useUploadProductMainAndGalleryImageMutation,
   useUpdateStockMutation,
   useChangeProductBaseUnitMutation,
+  useAdjustProductStockMutation,
   useGetArchivedProductsQuery,
   useGetArchivedProductsAccessQuery,
   useRestoreProductMutation,

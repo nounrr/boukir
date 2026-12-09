@@ -102,6 +102,51 @@ export const showConfirmation = (
   });
 };
 
+export type ConfirmTone = 'info' | 'warning' | 'danger';
+const toneStyle: Record<ConfirmTone, { icon: 'question' | 'warning' | 'error'; color: string }> = {
+  info: { icon: 'question', color: '#2563eb' },
+  warning: { icon: 'warning', color: '#d97706' },
+  danger: { icon: 'error', color: '#dc2626' },
+};
+
+// Confirmation that says what will happen: info (normal action), warning
+// (changes stock or money), danger (removes, cancels or cannot be undone).
+// Resolves true only when the user confirms; Cancel is focused for danger.
+export const confirmAction = async ({
+  title,
+  text,
+  details = [],
+  tone = 'info',
+  confirmText = 'Confirmer',
+  cancelText = 'Annuler',
+}: {
+  title: string;
+  text: string;
+  details?: string[];
+  tone?: ConfirmTone;
+  confirmText?: string;
+  cancelText?: string;
+}) => {
+  const style = toneStyle[tone];
+  const escape = (value: string) => value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+  const list = details.length
+    ? `<ul style="margin:10px 0 0;padding-left:18px;text-align:left;font-size:13px;color:#4b5563">${details.map((line) => `<li style="margin:3px 0">${escape(line)}</li>`).join('')}</ul>`
+    : '';
+  const result = await Swal.fire({
+    ...modalConfig,
+    icon: style.icon,
+    title,
+    html: `<p style="margin:0;text-align:left">${escape(text)}</p>${list}`,
+    showCancelButton: true,
+    confirmButtonText: confirmText,
+    cancelButtonText: cancelText,
+    confirmButtonColor: style.color,
+    reverseButtons: true,
+    focusCancel: tone === 'danger',
+  });
+  return result.isConfirmed;
+};
+
 // Export par défaut avec toutes les fonctions
 export default {
   error: showError,
@@ -109,4 +154,5 @@ export default {
   info: showInfo,
   warning: showWarning,
   confirm: showConfirmation,
+  confirmAction,
 };

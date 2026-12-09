@@ -69,7 +69,8 @@ const STATUS_FILTER_OPTIONS = [
   { value: 'Refusé', Icon: XCircle, tone: 'red' },
   { value: 'Annulé', Icon: Ban, tone: 'slate' },
 ] as const;
-  import { showError, showSuccess, showConfirmation } from '../utils/notifications';
+  import { showError, showSuccess, showConfirmation, confirmAction } from '../utils/notifications';
+  import { statusChangeConfirmation } from '../utils/bonStatusConfirmation';
   import BonPrintTemplate from '../components/BonPrintTemplate';
   import { generatePDFBlobFromElement } from '../utils/pdf';
   import { uploadBonPdf } from '../utils/uploads';
@@ -841,6 +842,11 @@ const BonsPage = () => {
         return;
       }
       
+      // Say what the change does to the stock before doing it (purchases enter the
+      // stock only when validated; cancelling removes a bon's effect).
+      const confirmation = statusChangeConfirmation(bon, bon.type || effectiveCurrentTab, statut, getDisplayNumero(bon));
+      if (confirmation && !(await confirmAction(confirmation))) return;
+
       const update = await confirmBonExceptionAuthorization(confirmed => updateBonStatus({
         id: bon.id, statut, type: bon.type || effectiveCurrentTab, use_exception_authorization: confirmed,
       }).unwrap());

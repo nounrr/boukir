@@ -6,6 +6,7 @@ import { resolveVariantPrices } from '../../shared/variantPrices.js';
 import { stockSnapshotEligibilitySql, stockSnapshotPriceEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
 import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
+import { adjustStockToTarget, ensureStockAdjustmentLog, StockAdjustmentError } from '../utils/stockAdjustment.js';
 import { stockNameValidationSql, hasNameCorrectionsTable, loadStockNameValidation } from '../utils/stockNameValidation.js';
 import { ensureProductCategoriesSchema, parseCategoryIds, validateProductCategories, loadProductCategories, saveProductCategories } from '../utils/productCategories.js';
 import { Router } from 'express';
@@ -3489,7 +3490,7 @@ router.post('/', upload.fields([
 
     const totalQuantite = Number((isService || isNonStockable) ? 0 : (quantite ?? 0));
     const shareQty = Number(req.body?.stock_partage_ecom_qty ?? 0);
-    if (shareQty > totalQuantite) {
+    if (shareQty > 0 && shareQty > totalQuantite) {
       return res.status(400).json({ message: 'La quantité partagée ne peut pas dépasser la quantité totale' });
     }
 
@@ -3901,8 +3902,21 @@ router.put('/:id', upload.fields([
     const shareQty = (stock_partage_ecom_qty !== undefined && stock_partage_ecom_qty !== null && stock_partage_ecom_qty !== '')
       ? Number(stock_partage_ecom_qty)
       : Number(existing.stock_partage_ecom_qty ?? 0);
-    if (shareQty > newQuantite) {
-      return res.status(400).json({ message: 'La quantité partagée ne peut pas dépasser la quantité totale' });
+    // Only a real share is checked (0 shared is always fine, even when the stock is
+    // negative), against the stock the Stock page shows: the sum of active lots, or
+    // the catalogue quantity when there is none.
+    if (shareQty > 0) {
+      const [[lots]] = await pool.query(
+        `SELECT COUNT(*) n, SUM(ps.quantite) total FROM product_snapshot ps
+          WHERE ps.product_id = ? AND ps.variant_id IS NULL AND ${stockSnapshotEligibilitySql('ps')}`,
+        [id]
+      );
+      const shownStock = Number(lots?.n) > 0 ? Number(lots.total) : newQuantite;
+      if (shareQty > Math.max(newQuantite, shownStock)) {
+        return res.status(400).json({
+          message: `La quantité partagée sur l'e-commerce (${shareQty}) ne peut pas dépasser le stock (${Math.max(newQuantite, shownStock)}). Baissez la quantité partagée ou corrigez le stock d'abord.`,
+        });
+      }
     }
 
     // Pricing
@@ -4402,6 +4416,45 @@ router.patch('/:id/stock', async (req, res, next) => {
     const categories = (await loadProductCategories(pool, [id])).get(id) || [];
     res.json({ ...r, categories, gallery, reference: String(r.id) });
   } catch (err) { next(err); }
+});
+
+// Manual stock correction from the Stock page (PDG / ManagerPlus). The body says
+// the new stock in a unit of the product; lots, catalogue and journal move together.
+router.post('/:id/stock-adjustment', async (req, res, next) => {
+  const role = req.user?.role;
+  if (role !== 'PDG' && role !== 'ManagerPlus') {
+    return res.status(403).json({ message: 'Seuls le PDG et ManagerPlus peuvent corriger le stock' });
+  }
+  let connection;
+  try {
+    const productId = Number(req.params.id);
+    const variantId = req.body?.variant_id ? Number(req.body.variant_id) : null;
+    const unitId = req.body?.unit_id ? Number(req.body.unit_id) : null;
+    if (!Number.isInteger(productId) || productId <= 0) return res.status(400).json({ message: 'Produit invalide' });
+    connection = await pool.getConnection();
+    await ensureStockAdjustmentLog(connection);
+    await connection.beginTransaction();
+    const result = await adjustStockToTarget(connection, {
+      productId,
+      variantId,
+      unitId,
+      quantite: req.body?.quantite,
+      motif: req.body?.motif,
+      expectedCurrent: req.body?.expected_current,
+      employeeId: req.user?.id ?? null,
+    });
+    await connection.commit();
+    revalidateProductIds([productId]);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    if (connection) await connection.rollback().catch(() => {});
+    if (err instanceof StockAdjustmentError) {
+      return res.status(err.status).json({ message: err.message, ...(err.current !== undefined ? { current: err.current } : {}) });
+    }
+    next(err);
+  } finally {
+    connection?.release();
+  }
 });
 
 // Change a product's base unit. A plain label change requires no conversion
