@@ -20,7 +20,7 @@ router.get('/summary', async (req, res) => {
   try {
     // from/to (jours inclusifs) : page Charges, semaine en cours ou archives.
     // La répartition par jour ne dépend pas de la plage : semaine + archives = total.
-    const period = buildChargePeriod({ from: req.query.from, to: req.query.to });
+    const period = buildChargePeriod({ from: req.query?.from, to: req.query?.to });
     const days = (await getFixedChargeDays(pool, { filterType: 'all' }))
       .filter(day => !period || ((!period.from || day.day >= period.from) && (!period.to || day.day <= period.to)));
     const totalCumule = days.reduce((sum, day) => sum + Math.round(day.total * 1000), 0) / 1000;
