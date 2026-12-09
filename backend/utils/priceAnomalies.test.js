@@ -22,7 +22,7 @@ test('alert loader shares Stock resolution and distinguishes product from varian
     query++;
     if(query===1)return [[p]];
     if(query===2)return [[v]];
-    assert.match(sql,/cancelled_purchase\.statut = 'Annulé'/);
+    assert.match(sql,/unvalidated_purchase\.statut <> 'Validé'/);
     return [[]];
   }};
   const result=await loadPriceAnomalies(db);
@@ -69,7 +69,7 @@ test('a correction writes the product and its lots where Stock reads them, then 
   assert.deepEqual(writes[2].params,[21,[30,20]]);
   assert.match(writes[3].sql,/^UPDATE product_snapshot SET prix_vente=\?/);assert.deepEqual(writes[3].params.at(-1),[30,20,10]);
   const lotQuery=statements.find(({sql})=>sql.includes('SELECT ps.id'));
-  assert.match(lotQuery.sql,/variant_id <=> \?/);assert.match(lotQuery.sql,/cancelled_purchase/);
+  assert.match(lotQuery.sql,/variant_id <=> \?/);assert.match(lotQuery.sql,/unvalidated_purchase/);
 });
 test('a correction refuses products that are not normal products and writes nothing',async()=>{
   const {db,statements,state}=correctionDb({product:false});

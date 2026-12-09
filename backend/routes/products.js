@@ -3469,7 +3469,7 @@ router.post('/', upload.fields([
 
     const totalQuantite = Number((isService || isNonStockable) ? 0 : (quantite ?? 0));
     const shareQty = Number(req.body?.stock_partage_ecom_qty ?? 0);
-    if (shareQty > totalQuantite) {
+    if (shareQty > 0 && shareQty > totalQuantite) {
       return res.status(400).json({ message: 'La quantité partagée ne peut pas dépasser la quantité totale' });
     }
 
@@ -3872,8 +3872,21 @@ router.put('/:id', upload.fields([
     const shareQty = (stock_partage_ecom_qty !== undefined && stock_partage_ecom_qty !== null && stock_partage_ecom_qty !== '')
       ? Number(stock_partage_ecom_qty)
       : Number(existing.stock_partage_ecom_qty ?? 0);
-    if (shareQty > newQuantite) {
-      return res.status(400).json({ message: 'La quantité partagée ne peut pas dépasser la quantité totale' });
+    // Only a real share is checked (0 shared is always fine, even when the stock is
+    // negative), against the stock the Stock page shows: the sum of active lots, or
+    // the catalogue quantity when there is none.
+    if (shareQty > 0) {
+      const [[lots]] = await pool.query(
+        `SELECT COUNT(*) n, SUM(ps.quantite) total FROM product_snapshot ps
+          WHERE ps.product_id = ? AND ps.variant_id IS NULL AND ${stockSnapshotEligibilitySql('ps')}`,
+        [id]
+      );
+      const shownStock = Number(lots?.n) > 0 ? Number(lots.total) : newQuantite;
+      if (shareQty > Math.max(newQuantite, shownStock)) {
+        return res.status(400).json({
+          message: `La quantité partagée sur l'e-commerce (${shareQty}) ne peut pas dépasser le stock (${Math.max(newQuantite, shownStock)}). Baissez la quantité partagée ou corrigez le stock d'abord.`,
+        });
+      }
     }
 
     // Pricing

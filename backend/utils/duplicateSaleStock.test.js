@@ -16,7 +16,7 @@ test('a new sale allocates available FIFO lots, keeps variants separate and shar
     }
     assert.match(sql, /FOR UPDATE/);
     assert.doesNotMatch(sql, /ps.en_validation=1/);
-    assert.match(sql, /cancelled_purchase.statut = 'Annulé'/);
+    assert.match(sql, /unvalidated_purchase.statut <> 'Validé'/);
     assert.deepEqual(params, [[1]]);
     return [[{ id: 10, product_id: 1, variant_id: 7, quantite: 2 },
       { id: 11, product_id: 1, variant_id: 7, quantite: 3 },

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import pool from '../db/pool.js';
+import { ensureCommandeStockAppliedColumn, findLegacyPendingCommandes, releaseLegacyPendingCommandes } from '../utils/commandeStock.js';
 
 // Cancelling, re-validating, deleting or turning a bon into an avoir must move
 // the catalogue quantity and the displayed stock (sum of lots) by exactly the
@@ -32,6 +33,7 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
     for (const path of Object.values(routes)) {
       const { default: router } = await import('./' + path + '.js'); app.use('/' + path, router);
     }
+    await ensureCommandeStockAppliedColumn(connection);
     app.use((error, _req, res, _next) => res.status(500).json({ message: error.message }));
     server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
     const call = async (type, method, body, id = '', expected = 200) => {
@@ -59,11 +61,11 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       }
       return { id, lots: lotIds };
     };
-    // Same rule as the Stock page: the sum of the lots not owned by a cancelled purchase, else the catalogue quantity.
+    // Same rule as the Stock page: the sum of the lots not owned by an unvalidated purchase, else the catalogue quantity.
     const stock = async (productId) => {
       const [[row]] = await connection.query('SELECT quantite FROM products WHERE id=?', [productId]);
       const [[lots]] = await connection.query(`SELECT COUNT(*) n, SUM(ps.quantite) qty FROM product_snapshot ps WHERE ps.product_id=?
-        AND NOT EXISTS (SELECT 1 FROM bons_commande bc WHERE bc.id=ps.bon_commande_id AND bc.statut='Annulé')`, [productId]);
+        AND NOT EXISTS (SELECT 1 FROM bons_commande bc WHERE bc.id=ps.bon_commande_id AND bc.statut<>'Validé')`, [productId]);
       return { catalogue: Number(row.quantite), display: Number(lots.n) ? Number(lots.qty) : Number(row.quantite) };
     };
     const lotQuantity = async (lotId) => Number((await connection.query('SELECT quantite FROM product_snapshot WHERE id=?', [lotId]))[0][0].quantite);
@@ -124,8 +126,16 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
 
     // A purchase (Commande) of 5000 adds 5000; two sales duplicated from it take 5000 each;
     // cancelling the purchase then really leaves -10000 (two sales, no purchase); cancelling the sales gives 0.
+    // A pending purchase is an order, not goods: nothing enters the stock until it is validated.
     const purchase = await call('Commande', 'POST', payload([line(example.id, 5000)]));
-    assert.deepEqual(await stock(example.id), same(5000), 'purchase of 5000');
+    assert.deepEqual(await stock(example.id), same(0), 'pending purchase of 5000 adds nothing');
+    await setStatus('Commande', purchase.id, 'Validé');
+    assert.deepEqual(await stock(example.id), same(5000), 'purchase of 5000 validated');
+    await setStatus('Commande', purchase.id, 'En attente');
+    assert.deepEqual(await stock(example.id), same(0), 'back to pending takes it out');
+    await setStatus('Commande', purchase.id, 'Validé');
+    await setStatus('Commande', purchase.id, 'Validé');
+    assert.deepEqual(await stock(example.id), same(5000), 'validated again, once');
     const [purchaseItems] = await connection.query('SELECT product_id,variant_id,unit_id,quantite,prix_unitaire,total,product_snapshot_id FROM commande_items WHERE bon_commande_id=?', [purchase.id]);
     const duplicated = [];
     for (let i = 0; i < 2; i++) {
@@ -136,6 +146,41 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
     assert.deepEqual(await stock(example.id), same(-10000), 'purchase cancelled while both sales stay');
     for (const bon of duplicated) await setStatus('Sortie', bon.id, 'Annulé');
     assert.deepEqual(await stock(example.id), same(0), 'everything cancelled');
+
+    // Opening stock without lots (5): a pending purchase of 10 shows 5; validating it shows 15, not only its lot;
+    // editing the pending lines moves nothing; deleting the validated bon gives 5 back.
+    const opening = await seed(5);
+    const order = await call('Commande', 'POST', payload([line(opening.id, 10)]));
+    assert.deepEqual(await stock(opening.id), same(5), 'pending purchase keeps the opening stock');
+    await call('Commande', 'PUT', payload([line(opening.id, 12)]), order.id);
+    assert.deepEqual(await stock(opening.id), same(5), 'editing a pending purchase changes nothing');
+    await setStatus('Commande', order.id, 'Validé');
+    assert.deepEqual(await stock(opening.id), same(17), 'validated: opening 5 + 12');
+    await call('Commande', 'PUT', payload([line(opening.id, 10)], { statut: 'Validé' }), order.id);
+    assert.deepEqual(await stock(opening.id), same(15), 'editing a validated purchase moves the difference');
+    await call('Commande', 'DELETE', undefined, order.id);
+    assert.deepEqual(await stock(opening.id), same(5), 'deleting the validated purchase');
+    const direct = await call('Commande', 'POST', payload([line(opening.id, 3)], { statut: 'Validé' }));
+    assert.deepEqual(await stock(opening.id), same(8), 'created validated: in stock at once');
+    await setStatus('Commande', direct.id, 'Annulé');
+    assert.deepEqual(await stock(opening.id), same(5), 'cancelled');
+    await call('Commande', 'DELETE', undefined, direct.id);
+    assert.deepEqual(await stock(opening.id), same(5), 'deleting a cancelled purchase gives nothing back');
+
+    // A bon left pending under the old rule (stock_applique NULL) had added 4 at creation:
+    // the deploy script takes them out once, then validating adds them once.
+    await connection.query('UPDATE products SET quantite = quantite + 4 WHERE id = ?', [opening.id]);
+    const legacy = await call('Commande', 'POST', payload([line(opening.id, 4)]));
+    await connection.query('UPDATE bons_commande SET stock_applique = NULL WHERE id = ?', [legacy.id]);
+    assert.equal((await stock(opening.id)).catalogue, 9, 'legacy pending bon counted in the catalogue');
+    const legacyBons = await findLegacyPendingCommandes(connection);
+    assert.deepEqual(legacyBons.map((bon) => bon.id), [legacy.id]);
+    await releaseLegacyPendingCommandes(connection, legacyBons);
+    await releaseLegacyPendingCommandes(connection, legacyBons);
+    assert.deepEqual(await stock(opening.id), same(5), 'released once');
+    assert.deepEqual(await findLegacyPendingCommandes(connection), [], 'a second run finds nothing');
+    await setStatus('Commande', legacy.id, 'Validé');
+    assert.deepEqual(await stock(opening.id), same(9), 'validated after the release: added once');
 
     // 6. An avoir client cancelled after its returned units were sold takes them back, even below zero.
     const back = await seed(0, [0]);

@@ -14,7 +14,7 @@ import { Formik, Form, Field, FieldArray, ErrorMessage, useFormikContext } from 
 import type { FormikProps } from 'formik';
 import * as Yup from 'yup';
 import { Download, Plus, RotateCcw, Trash2, Search, Printer } from 'lucide-react';
-import { showSuccess, showError, showConfirmation } from '../utils/notifications';
+import { showSuccess, showError, showConfirmation, showInfo } from '../utils/notifications';
 import { sendWhatsApp } from '../utils/notifications';
 // Feature flag: show WhatsApp prompt popups after save/update
 const SHOW_WHATSAPP_POPUP = false;
@@ -4077,6 +4077,9 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
         ...(created && typeof created === 'object' ? created : {}),
         type: requestType,
       };
+      if (requestType === 'Commande' && (cleanBonData as any)?.statut !== 'Validé') {
+        showInfo('Bon de commande enregistré en attente : ses articles entreront dans le stock à la validation.');
+      }
       // Optionally show WhatsApp prompt on create
       if (SHOW_WHATSAPP_POPUP) {
         await (await import('sweetalert2')).default.fire({

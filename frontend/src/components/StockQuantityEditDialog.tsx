@@ -50,7 +50,8 @@ const StockQuantityEditDialog: React.FC<Props> = ({ target, onClose }) => {
     const unit = target.units.find((option) => option.key === target.initialUnitKey) || target.units[0];
     setStep('edit');
     setUnitKey(unit?.key || 'base');
-    setQuantity('');
+    // Start from the stock shown in the table, in the chosen unit.
+    setQuantity(String(Number((target.currentBase / (unit?.factor || 1)).toFixed(6))));
     setMotif('');
     setCurrentBase(target.currentBase);
     setError('');
@@ -135,6 +136,7 @@ const StockQuantityEditDialog: React.FC<Props> = ({ target, onClose }) => {
                     type="text"
                     inputMode="decimal"
                     autoFocus
+                    onFocus={(event) => event.target.select()}
                     autoComplete="off"
                     value={quantity}
                     onChange={(event) => setQuantity(event.target.value)}
@@ -148,7 +150,11 @@ const StockQuantityEditDialog: React.FC<Props> = ({ target, onClose }) => {
                     <select
                       id="stock-edit-unit"
                       value={unitKey}
-                      onChange={(event) => setUnitKey(event.target.value)}
+                      onChange={(event) => {
+                      const next = target?.units.find((option) => option.key === event.target.value);
+                      if (next && validQuantity) setQuantity(String(Number((typed * unit.factor / (next.factor || 1)).toFixed(6))));
+                      setUnitKey(event.target.value);
+                    }}
                       className="min-w-[7rem] rounded-md border border-gray-300 px-2 py-2.5 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
                     >
                       {target?.units.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}

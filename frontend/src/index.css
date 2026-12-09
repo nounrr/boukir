@@ -3,6 +3,24 @@
 @tailwind components;
 @tailwind utilities;
 /* stylelint-enable at-rule-no-unknown */
+
+/* SweetAlert2 11 styles its buttons with zero-specificity :where() selectors, so
+   Tailwind's preflight (button, [type="button"] { background-color: transparent })
+   won: OK / Confirmer / Annuler were white text on nothing, the dialogs looked
+   button-less. Give every alert button its colour back, app-wide. */
+.swal2-container button.swal2-styled.swal2-confirm {
+  background-color: var(--swal2-confirm-button-background-color, #2563eb);
+}
+.swal2-container button.swal2-styled.swal2-deny {
+  background-color: var(--swal2-deny-button-background-color, #dc2626);
+}
+.swal2-container button.swal2-styled.swal2-cancel {
+  background-color: var(--swal2-cancel-button-background-color, #6b7280);
+}
+.swal2-container button.swal2-styled:is(.swal2-confirm, .swal2-deny, .swal2-cancel):hover {
+  filter: brightness(0.92);
+}
+
 .logo-large {
   width: auto !important;
   max-width: 100%;
