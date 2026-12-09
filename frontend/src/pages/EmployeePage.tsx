@@ -15,7 +15,7 @@ import { useSetEmployeePointageRequirementMutation } from '../store/api/pointage
 import { useGetEmployeeDocsQuery, useGetDocumentTypesQuery } from '../store/api/employeeDocsApi';
 import type { Employee } from '../types';
 import { useAuth } from '../hooks/redux';
-import { canAccessEmployeePage, canReadEmployeeData } from '../utils/employeePagePermissions';
+import { canAccessEmployeePage, canReadEmployeeData, hasFullEmployeeAccess } from '../utils/employeePagePermissions';
 import { Plus, Edit, Trash2, Search, Eye, EyeOff, FileText, Banknote, Wallet, ChevronDown, ChevronRight, Check, X, Clock, Users, ArrowLeft } from 'lucide-react';
 // merged imports above
 // imports merged above
@@ -432,6 +432,8 @@ const EmployeePage: React.FC = () => { // NOSONAR
   const canViewSalaryDetails = canAccessEmployeePage(user, 'salary_details');
   const isPdg = user?.role === 'PDG';
   const canEditEmployees = canAccessEmployeePage(user, 'edit');
+  // Toutes les autorisations Employés = CRUD complet (hors comptes PDG).
+  const canFullyManageEmployees = hasFullEmployeeAccess(user);
   const canAddSalary = canViewSalaries && (user?.role === 'PDG' || user?.role === 'ManagerPlus');
   const navigate = useNavigate();
   const [isPasswordVerified, setIsPasswordVerified] = useState(false);
@@ -514,7 +516,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
           bon_client_bloque_autorisations: Number(values.bon_client_bloque_autorisations || 0),
           password: values.password?.trim() || '',
         };
-        if (editingEmployee && !isPdg) {
+        if (editingEmployee && !canFullyManageEmployees) {
           await updateEmployee({
             id: editingEmployee.id,
             cin: payload.cin,
@@ -723,7 +725,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
               <Users size={20} />
               Employés Archivés
             </Link>
-            {user?.role === 'PDG' && <button
+            {canFullyManageEmployees && <button
               onClick={() => {
                 setEditingEmployee(null);
                 formik.resetForm();
@@ -913,7 +915,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                           <Edit size={16} />
                         </button>
                       )}
-                      {isPdg && (
+                      {(isPdg || (canFullyManageEmployees && employee.role !== 'PDG' && employee.id !== user?.id)) && (
                         <>
                           <button
                             onClick={() => handleDelete(employee.id)}
@@ -1059,7 +1061,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                 </div>
                 )}
 
-                {user?.role === 'PDG' && (
+                {canFullyManageEmployees && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
                     <div className="mb-3">
                       <h3 className="font-semibold text-amber-900">Autorisations exceptionnelles pour les bons</h3>
@@ -1136,7 +1138,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                   )}
                 </div>
 
-                {isPdg && (
+                {canFullyManageEmployees && (
                 <div>
                   <label htmlFor="role" className="block text-sm font-medium text-gray-700 mb-1">Rôle</label>
                   <select
@@ -1153,7 +1155,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                     <option value="Chauffeur">Chauffeur</option>
                     <option value="ChefChauffeur">Chef Chauffeur</option>
                     <option value="Commercial">Commercial</option>
-                    <option value="PDG">PDG</option>
+                    {isPdg && <option value="PDG">PDG</option>}
                   </select>
                   {formik.touched.role && formik.errors.role && (
                     <p className="text-red-500 text-sm mt-1">{String(formik.errors.role)}</p>
@@ -1161,8 +1163,8 @@ const EmployeePage: React.FC = () => { // NOSONAR
                 </div>
                 )}
 
-                {/* Password section (PDG seulement) */}
-                {isPdg && (editingEmployee ? (
+                {/* Password section (PDG ou gestion complète des employés) */}
+                {canFullyManageEmployees && (editingEmployee ? (
                   <div>
                     <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-2">
                       <input

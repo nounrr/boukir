@@ -343,6 +343,8 @@ const BonsPage = () => {
   const isChefChauffeur = currentUser?.role === 'ChefChauffeur';
   const canMarkLivre = Boolean(currentUser);
   const canSeeEcommerce = (uiSettings?.toggles?.showEcommerceBons ?? true) && (isPdg || isChefChauffeur || currentUser?.ecommerce_bons_access === true);
+  // Gestion complète des bons/avoirs e-commerce : PDG, ManagerPlus ou employé autorisé « Bons Ecommerce ».
+  const canManageEcommerce = isPdg || currentUser?.role === 'ManagerPlus' || currentUser?.ecommerce_bons_full_access === true;
   // Manager full access only for Commande & AvoirFournisseur
   const isFullAccessManager = currentUser?.role === 'Manager' && (currentTab === 'Commande' || currentTab === 'AvoirFournisseur');
   const isManager = currentUser?.role === 'Manager';
@@ -974,7 +976,7 @@ const BonsPage = () => {
     setIsEcommerceRemiseModalOpen(true);
   };
 
-  const canChangeEcommerceStatus = isPdg;
+  const canChangeEcommerceStatus = canManageEcommerce;
 
   const handleChangeEcommerceStatus = async (
     bon: any,
@@ -2569,8 +2571,8 @@ const BonsPage = () => {
   // (déclaré après handleCreateEcommerceAvoir pour éviter TDZ)
   const handleAddAvoirEcommerce = useCallback(async () => {
     try {
-      if (!isPdg) {
-        showError('Permission refusée: seul le PDG peut créer un avoir e-commerce.');
+      if (!canManageEcommerce) {
+        showError('Permission refusée: autorisation « Bons Ecommerce » requise pour créer un avoir e-commerce.');
         return;
       }
       if (effectiveCurrentTab !== 'Ecommerce') {
@@ -2621,18 +2623,18 @@ const BonsPage = () => {
       console.error('Erreur création avoir e-commerce (bouton):', e);
       showError(e?.message || 'Erreur lors de la création de l\'avoir e-commerce');
     }
-  }, [isPdg, effectiveCurrentTab, paginatedBons, getContactName, computeMontantTotal, openAvoirEcommerceModalFromOrder]);
+  }, [canManageEcommerce, effectiveCurrentTab, paginatedBons, getContactName, computeMontantTotal, openAvoirEcommerceModalFromOrder]);
 
   // If user clicks the button from AvoirEcommerce tab, we switch to Ecommerce then open the picker.
   useEffect(() => {
     if (!pendingOpenAvoirEcommercePicker) return;
-    if (!isPdg) { setPendingOpenAvoirEcommercePicker(false); return; }
+    if (!canManageEcommerce) { setPendingOpenAvoirEcommercePicker(false); return; }
     if (effectiveCurrentTab !== 'Ecommerce') return;
 
     setPendingOpenAvoirEcommercePicker(false);
     // Fire and forget; errors are handled inside.
     void handleAddAvoirEcommerce();
-  }, [pendingOpenAvoirEcommercePicker, effectiveCurrentTab, isPdg, handleAddAvoirEcommerce]);
+  }, [pendingOpenAvoirEcommercePicker, effectiveCurrentTab, canManageEcommerce, handleAddAvoirEcommerce]);
 
   // Fonction pour ouvrir le modal de création d'un nouveau bon
   const handleAddNew = () => {
@@ -3040,7 +3042,7 @@ const BonsPage = () => {
         {/* Barre de filtres et actions au-dessus du tableau */}
         <div className="bg-white rounded-lg shadow mb-4 p-4">
           <div className="flex flex-wrap items-center gap-3">
-            {(effectiveCurrentTab === 'Ecommerce' || effectiveCurrentTab === 'AvoirEcommerce') && isPdg && (
+            {(effectiveCurrentTab === 'Ecommerce' || effectiveCurrentTab === 'AvoirEcommerce') && canManageEcommerce && (
               <button
                 onClick={() => {
                   openBlankAvoirEcommerceModal();
@@ -3942,7 +3944,7 @@ const BonsPage = () => {
                             );
                           })()}
 
-                          {((effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce') && isPdg) && <button type="button" onClick={() => openEcommerceRemiseEditor(bon)} className="text-purple-600 hover:text-purple-800" title="Modifier les remises" aria-label="Modifier les remises"><Percent size={ACTION_ICON_SIZE} /></button>}
+                          {((effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce') && canManageEcommerce) && <button type="button" onClick={() => openEcommerceRemiseEditor(bon)} className="text-purple-600 hover:text-purple-800" title="Modifier les remises" aria-label="Modifier les remises"><Percent size={ACTION_ICON_SIZE} /></button>}
                           {/* Ecommerce: always visible confirm icon (others in 3-dot menu) */}
                           {(() => {
                             const isEcom = effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce';
@@ -4064,7 +4066,7 @@ const BonsPage = () => {
                             
                             const isEcom = effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce';
                             if (isEcom && !['pending', 'confirmed', 'processing'].includes(getEcommerceStatusValue(bon))) return null;
-                            const canOpenEditModal = canModifyBons(currentUser) || isEmployee26CommandeOverride || (isChefChauffeur && !isEcom);
+                            const canOpenEditModal = isEcom ? canManageEcommerce : (canModifyBons(currentUser) || isEmployee26CommandeOverride || isChefChauffeur);
                             return canOpenEditModal ? (
                               <button
                                 onClick={() => {
@@ -4244,7 +4246,7 @@ const BonsPage = () => {
                                           {(
                                             (effectiveCurrentTab === 'AvoirFournisseur' && (isFullAccessManager || currentUser?.role === 'Manager')) ||
                                             ((currentUser?.role === 'PDG' || currentUser?.role === 'ManagerPlus') && (effectiveCurrentTab === 'Avoir' || effectiveCurrentTab === 'AvoirCharge' || effectiveCurrentTab === 'AvoirFournisseur' || effectiveCurrentTab === 'AvoirComptant')) ||
-                                            (currentUser?.role === 'PDG' && effectiveCurrentTab === 'AvoirEcommerce')
+                                            (canManageEcommerce && effectiveCurrentTab === 'AvoirEcommerce')
                                           ) && (
                                             <div className="flex gap-1">
                                               {/* Show "En attente" only if not already "En attente" */}
@@ -4421,7 +4423,7 @@ const BonsPage = () => {
                                     )}
 
                                     {/* Ecommerce: create credit note */}
-                                    {(effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce') && currentUser?.role === 'PDG' && (
+                                    {(effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce') && canManageEcommerce && (
                                       <button
                                         onClick={() => {
                                           handleCreateEcommerceAvoir(bon);

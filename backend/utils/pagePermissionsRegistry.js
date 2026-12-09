@@ -59,7 +59,7 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
       { key: 'salaries', column: EMPLOYEE_PAGE_COLUMNS.salaries, label: 'Versements de salaires', description: 'Consulter les montants versés, les notes et les statuts.', requires: 'view' },
       { key: 'salary_details', column: EMPLOYEE_PAGE_COLUMNS.salary_details, label: 'Salaires prévus et vue globale', description: 'Voir les salaires prévus, les calculs détaillés et la page Salaires.', requires: 'salaries' },
       { key: 'archives', column: EMPLOYEE_PAGE_COLUMNS.archives, label: 'Employés archivés', description: 'Consulter les employés archivés. La restauration reste réservée au PDG.', requires: 'view' },
-      { key: 'edit', column: EMPLOYEE_PAGE_COLUMNS.edit, label: 'Modifier les employés', description: 'Modifier nom, CIN et date d’embauche des employés (le salaire exige « Salaires prévus »). Rôle, mot de passe, autorisations et suppression restent réservés au PDG.', requires: 'view' },
+      { key: 'edit', column: EMPLOYEE_PAGE_COLUMNS.edit, label: 'Modifier les employés', description: 'Modifier nom, CIN et date d’embauche (le salaire exige « Salaires prévus »). Avec toutes les cases de cette rubrique cochées : gestion complète — créer, modifier (rôle, mot de passe), supprimer et restaurer les employés, sauf les comptes PDG.', requires: 'view' },
     ],
   },
   {
@@ -252,8 +252,8 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
     permissions: [{
       key: 'view',
       column: ECOMMERCE_BONS_COLUMN,
-      label: 'Accéder aux bons e-commerce',
-      description: 'Afficher les onglets Bon Ecommerce et Avoir Ecommerce et ouvrir les commandes. Changer le statut d’une commande reste réservé au PDG.',
+      label: 'Gestion complète des bons e-commerce',
+      description: 'Accès complet (consulter, créer, modifier, changer le statut et les remises, créer et valider les avoirs) aux onglets Bon Ecommerce et Avoir Ecommerce.',
     }],
   },
   {

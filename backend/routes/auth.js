@@ -11,7 +11,7 @@ import { ensureInternalPricePermissionSchema } from '../utils/internalPricePermi
 import { PURCHASE_HISTORY_PRICE_COLUMN, ensurePurchaseHistoryPricePermissionSchema } from '../utils/purchaseHistoryPricePermissions.js';
 import { EMPLOYEE_PAGE_COLUMNS, ensureEmployeePagePermissionSchema, normalizeEmployeePagePermissions } from '../utils/employeePagePermissions.js';
 import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema, normalizeChargePermissions } from '../utils/chargePermissions.js';
-import { ECOMMERCE_BONS_COLUMN, canAccessEcommerceBons, ensureEcommerceBonPermissionSchema } from '../utils/ecommerceBonPermissions.js';
+import { ECOMMERCE_BONS_COLUMN, canAccessEcommerceBons, canManageEcommerceBons, ensureEcommerceBonPermissionSchema } from '../utils/ecommerceBonPermissions.js';
 
 const router = Router();
 router.use('/page-password', pagePasswordsRouter);
@@ -142,7 +142,7 @@ export async function loginEmployee(req, res, next) {
       : signToken(identity);
     
     res.json({ 
-      user: { ...user, operation_permissions: normalizeOperationPermissions(row), employee_page_permissions: normalizeEmployeePagePermissions(row), charge_permissions: normalizeChargePermissions(row), ecommerce_bons_access: canAccessEcommerceBons(row) },
+      user: { ...user, operation_permissions: normalizeOperationPermissions(row), employee_page_permissions: normalizeEmployeePagePermissions(row), charge_permissions: normalizeChargePermissions(row), ecommerce_bons_access: canAccessEcommerceBons(row), ecommerce_bons_full_access: canManageEcommerceBons(row) },
       token,
       password_change_required: passwordChangeRequired,
       access_info: {
@@ -174,7 +174,7 @@ router.get('/me', verifyToken, enforceWeeklyPasswordChange, async (req, res, nex
       : null;
     if (!user) return res.status(404).json({ message: 'Utilisateur introuvable' });
 
-    res.json({ ...user, operation_permissions: normalizeOperationPermissions(row), employee_page_permissions: normalizeEmployeePagePermissions(row), charge_permissions: normalizeChargePermissions(row), ecommerce_bons_access: canAccessEcommerceBons(row), password_change_required: req.weeklyPasswordState.required });
+    res.json({ ...user, operation_permissions: normalizeOperationPermissions(row), employee_page_permissions: normalizeEmployeePagePermissions(row), charge_permissions: normalizeChargePermissions(row), ecommerce_bons_access: canAccessEcommerceBons(row), ecommerce_bons_full_access: canManageEcommerceBons(row), password_change_required: req.weeklyPasswordState.required });
   } catch (err) { next(err); }
 });
 

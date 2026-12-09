@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 import { ensurePointageRequirementSchema } from '../utils/pointageRequirements.js';
 import { verifyToken, requireRole } from '../middleware/auth.js';
 import { grantClientPlafondAuthorizations } from '../utils/bonExceptionAuthorization.js';
-import { normalizeEmployeePagePermissions, requireEmployeePagePermission } from '../utils/employeePagePermissions.js';
+import { hasFullEmployeeAccess, normalizeEmployeePagePermissions, requireEmployeePagePermission, requireFullEmployeeAccess } from '../utils/employeePagePermissions.js';
 import {
   normalizeClientCollaborationPermissions,
   parseStrictClientCollaborationPermissions,
@@ -266,12 +266,15 @@ router.get('/:id(\\d+)', requireEmployeePagePermission('view', 'id'), async (req
   } catch (err) { next(err); }
 });
 
-router.post('/', requireRole('PDG'), async (req, res, next) => {
+router.post('/', requireFullEmployeeAccess, async (req, res, next) => {
   try {
   const {
     nom_complet, cin, date_embauche, role, salaire, password,
     bon_plafond_autorisations, bon_client_bloque_autorisations,
   } = req.body;
+    if (req.user?.role !== 'PDG' && clean(role) === 'PDG') {
+      return res.status(403).json({ message: 'Seul le PDG peut créer un compte PDG.' });
+    }
 
     // Required: CIN and password
     const cinTrim = typeof cin === 'string' ? cin.trim() : cin;
@@ -310,11 +313,14 @@ router.put('/:id', requireEmployeePagePermission('edit'), async (req, res, next)
   try {
     const id = Number(req.params.id);
     if (req.user?.role !== 'PDG') {
-      // Un employé autorisé ne modifie que l'identité : jamais le rôle, le mot de passe,
-      // les autorisations de bons, ni la fiche d'un PDG ; le salaire exige le droit dédié.
-      const forbidden = ['role', 'password', 'bon_plafond_autorisations', 'bon_client_bloque_autorisations']
+      // Sans la gestion complète, un employé autorisé ne modifie que l'identité ; le salaire
+      // exige le droit dédié. Avec la gestion complète, il modifie aussi rôle, mot de passe et
+      // autorisations de bons. Jamais la fiche d'un PDG ni l'attribution du rôle PDG.
+      const fullAccess = hasFullEmployeeAccess(req.user);
+      const forbidden = fullAccess ? [] : ['role', 'password', 'bon_plafond_autorisations', 'bon_client_bloque_autorisations']
         .filter((key) => req.body?.[key] !== undefined);
       if (req.body?.salaire !== undefined && !normalizeEmployeePagePermissions(req.user).salary_details) forbidden.push('salaire');
+      if (fullAccess && req.body?.role !== undefined && clean(req.body.role) === 'PDG') forbidden.push('role PDG');
       if (forbidden.length) {
         return res.status(403).json({ message: `Modification réservée au PDG : ${forbidden.join(', ')}.` });
       }
@@ -391,11 +397,15 @@ router.put('/:id', requireEmployeePagePermission('edit'), async (req, res, next)
   }
 });
 
-router.delete('/:id', requireRole('PDG'), async (req, res, next) => {
+router.delete('/:id', requireFullEmployeeAccess, async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     const [empRows] = await pool.query('SELECT role FROM employees WHERE id = ? AND deleted_at IS NULL', [id]);
     if (empRows.length === 0) return res.status(404).json({ message: 'Employé introuvable' });
+    if (req.user?.role !== 'PDG') {
+      if (empRows[0].role === 'PDG') return res.status(403).json({ message: 'La fiche du PDG est réservée au PDG.' });
+      if (Number(req.user.id) === id) return res.status(400).json({ message: 'Vous ne pouvez pas supprimer votre propre compte.' });
+    }
     
     if (empRows[0].role === 'PDG') {
       const [pdgCountRows] = await pool.query("SELECT COUNT(*) as cnt FROM employees WHERE role = 'PDG' AND deleted_at IS NULL");
@@ -423,11 +433,12 @@ router.get('/deleted/list', requireEmployeePagePermission('archives'), async (re
 });
 
 // Route pour restaurer un employé supprimé
-router.post('/:id/restore', requireRole('PDG'), async (req, res, next) => {
+router.post('/:id/restore', requireFullEmployeeAccess, async (req, res, next) => {
   try {
     const id = Number(req.params.id);
-    const [empRows] = await pool.query('SELECT id FROM employees WHERE id = ? AND deleted_at IS NOT NULL', [id]);
+    const [empRows] = await pool.query('SELECT id, role FROM employees WHERE id = ? AND deleted_at IS NOT NULL', [id]);
     if (empRows.length === 0) return res.status(404).json({ message: 'Employé supprimé introuvable' });
+    if (req.user?.role !== 'PDG' && empRows[0].role === 'PDG') return res.status(403).json({ message: 'La fiche du PDG est réservée au PDG.' });
     
     const now = new Date();
     await pool.query('UPDATE employees SET deleted_at = NULL, updated_by = ?, updated_at = ? WHERE id = ?', [req.user.id, now, id]);
