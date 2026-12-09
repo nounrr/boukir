@@ -36,7 +36,7 @@ test('commercial nature persists on ordinary edits and cannot be cleared or used
   await assert.rejects(commercialBonMetadata(db, { is_commercial: 0 }, previous, pdg, 101, false), { status: 400 });
   for (const user of [{ role: 'Commercial' }, { role: 'ManagerPlus' }, { role: 'PDG', type_compte: 'Client' }]) {
     await assert.rejects(commercialBonMetadata(db, body, null, user, 101, false), { status: 403 });
-    await assert.rejects(requireCommercialBonAccess(db, 7, user), { status: 403 });
+    await assert.rejects(requireCommercialBonAccess(db, 7, user), { status: user.role === 'Commercial' ? 404 : 403 });
   }
   await requireCommercialBonAccess(db, 7, pdg);
   await requireCommercialBonAccess(db, 8, { role: 'Employé' });

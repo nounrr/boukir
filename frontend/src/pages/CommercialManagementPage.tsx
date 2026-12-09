@@ -25,7 +25,7 @@ function CommercialForm({ onClose, onSaved }: { onClose: () => void; onSaved: (i
       try { const employee = await create({ ...form, nom_complet: form.nom_complet.trim(), cin: form.cin.trim(), role: 'Commercial', created_by: user.id }).unwrap(); showSuccess('Commercial ajouté.'); onSaved(employee.id); }
       catch (cause) { setError(errorMessage(cause)); }
     }}>
-      <p className="text-sm text-slate-600">Un compte employé avec le rôle Commercial sera créé. La gestion commerciale reste accessible au PDG.</p>
+      <p className="text-sm text-slate-600">Un compte Commercial sera créé avec son espace personnel : ses clients, ses bons, ses projets et le catalogue en lecture seule. La gestion de l’équipe reste accessible au PDG.</p>
       <ErrorBanner message={error} />
       <label className="block"><span className={labelClass}>Nom complet</span><input required maxLength={180} autoFocus value={form.nom_complet} onChange={e => setForm({ ...form, nom_complet: e.target.value })} className={inputClass} /></label>
       <label className="block"><span className={labelClass}>CIN / identifiant de connexion</span><input required value={form.cin} onChange={e => setForm({ ...form, cin: e.target.value })} autoComplete="off" className={inputClass} /></label>

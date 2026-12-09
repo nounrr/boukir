@@ -48,10 +48,16 @@ export async function validateCommercialOwner(db, id) {
 }
 
 export async function commercialBonMetadata(db, body, oldBon, user, clientId, supplierMode) {
+  const isCommercialUser = user?.role === 'Commercial' && user?.type_compte == null && Number.isSafeInteger(Number(user?.id)) && Number(user.id) > 0;
+  if (isCommercialUser) {
+    if (body?.is_commercial !== undefined && !commercialFlag(body.is_commercial)) fail('Un commercial peut uniquement créer ses propres bons commerciaux.', 403);
+    if ((body?.commercial_id != null && Number(body.commercial_id) !== Number(user.id)) || (oldBon && (!commercialFlag(oldBon.is_commercial) || Number(oldBon.commercial_id) !== Number(user.id)))) fail('Bon commercial non autorisé.', 403);
+    body = { ...body, is_commercial: 1, commercial_id: Number(user.id) };
+  }
   const wasCommercial = commercialFlag(oldBon?.is_commercial);
   const requested = body?.is_commercial === undefined ? wasCommercial : commercialFlag(body.is_commercial);
   if (!requested && !wasCommercial) return { is_commercial: 0, commercial_id: null, commercial_projet_id: null, commercial_price_tier: 'commercial' };
-  if (user?.role !== 'PDG' || user?.type_compte != null) fail('Les bons commerciaux sont réservés au PDG.', 403);
+  if (!isCommercialUser && (user?.role !== 'PDG' || user?.type_compte != null)) fail('Bon commercial non autorisé.', 403);
   if (wasCommercial && !requested) fail('Un bon commercial doit conserver sa nature commerciale.');
   if (supplierMode) fail('Un bon commercial doit être établi pour un client.');
   const commercialId = positiveId(body.commercial_id ?? oldBon?.commercial_id);
@@ -60,7 +66,7 @@ export async function commercialBonMetadata(db, body, oldBon, user, clientId, su
   const tier = body.commercial_price_tier ?? oldBon?.commercial_price_tier ?? 'commercial';
   if (!['commercial', 'commercial2', 'gros', 'vente'].includes(tier)) fail('Tarif commercial invalide.');
   await validateCommercialOwner(db, commercialId);
-  const [clients] = await db.query("SELECT id FROM contacts WHERE id = ? AND type = 'Client' AND is_commercial = 1 AND deleted_at IS NULL AND archived_at IS NULL FOR UPDATE", [positiveId(clientId)]);
+  const [clients] = await db.query(`SELECT id FROM contacts WHERE id = ? AND type = 'Client' AND is_commercial = 1 AND deleted_at IS NULL AND archived_at IS NULL ${isCommercialUser ? 'AND commercial_id = ?' : ''} FOR UPDATE`, [positiveId(clientId), ...(isCommercialUser ? [Number(user.id)] : [])]);
   if (!clients.length) fail('Sélectionnez un client commercial actif.');
   if (projectId != null) {
     const [projects] = await db.query(`SELECT cp.id FROM commercial_projets cp WHERE cp.id = ? AND
@@ -76,6 +82,10 @@ export async function saveCommercialBonMetadata(db, id, metadata) {
 
 export async function requireCommercialBonAccess(db, id, user) {
   if (user?.role === 'PDG' && user?.type_compte == null) return;
-  const [rows] = await db.query('SELECT is_commercial FROM bons_sortie WHERE id = ? FOR UPDATE', [id]);
+  const [rows] = await db.query('SELECT is_commercial, commercial_id FROM bons_sortie WHERE id = ? FOR UPDATE', [id]);
+  if (user?.role === 'Commercial') {
+    if (user.type_compte == null && commercialFlag(rows[0]?.is_commercial) && Number(rows[0].commercial_id) === Number(user.id)) return;
+    fail('Bon commercial introuvable.', 404);
+  }
   if (commercialFlag(rows[0]?.is_commercial)) fail('Les bons commerciaux sont réservés au PDG.', 403);
 }

@@ -1,4 +1,6 @@
 import { ensureCommercialSalesSchema } from './utils/commercialSales.js';
+import commercialSpaceRouter from './routes/commercialSpace.js';
+import { enforceCommercialAccess } from './middleware/commercialAccess.js';
 import commercialManagementRouter from './routes/commercialManagement.js';
 import { ensureCommercialManagementSchema } from './utils/commercialManagement.js';
 import { ensureCommercialPriceSchema } from './utils/commercialPrices.js';
@@ -384,6 +386,7 @@ app.use((req, res, next) => {
 });
 
 // Block access until password is changed (weekly Monday policy)
+app.use(enforceCommercialAccess);
 app.use(hideInternalPricesInApiResponses);
 app.use(prepareBonFreeLines);
 app.use(bonFreeLineResponses);
@@ -404,8 +407,8 @@ app.use(notifyStaffChanges);
 // Personnel documents and payment proofs are private. Catalogue assets and
 // bon PDFs remain publicly served by the generic static mount below.
 app.use('/uploads/employee_docs', verifyCurrentUserWithSchedule, enforceWeeklyPasswordChange, requireRole('PDG'), express.static(path.join(__dirname, 'uploads', 'employee_docs'), { fallthrough: false }));
-app.use('/uploads/payments', verifyCurrentUserWithSchedule, enforceWeeklyPasswordChange, express.static(path.join(__dirname, 'uploads', 'payments'), { fallthrough: false }));
-app.use('/uploads/inventory', verifyCurrentUserWithSchedule, enforceWeeklyPasswordChange, (req, res, next) => (
+app.use('/uploads/payments', verifyCurrentUserWithSchedule, enforceCommercialAccess, enforceWeeklyPasswordChange, express.static(path.join(__dirname, 'uploads', 'payments'), { fallthrough: false }));
+app.use('/uploads/inventory', verifyCurrentUserWithSchedule, enforceCommercialAccess, enforceWeeklyPasswordChange, (req, res, next) => (
   canViewInternalPrices(req.user) ? next() : res.status(403).json({ message: 'Accès aux prix internes non autorisé.' })
 ));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -450,6 +453,7 @@ app.get('/api/db/info', requireRole('PDG'), (_req, res) => {
 
 // Routes
 app.use(enforceOperationPermissions);
+app.use('/api/commercial-space', commercialSpaceRouter);
 app.use('/api/employees', employeesRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/staff', staffPushTokensRouter); // team phones' push tokens

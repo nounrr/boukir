@@ -13,6 +13,7 @@ import { PURCHASE_HISTORY_PRICE_COLUMN, ensurePurchaseHistoryPricePermissionSche
 import { COMPTANT_PAYMENT_VERIFICATION_COLUMN, ensureComptantPaymentVerificationPermissionSchema } from './comptantPaymentVerificationPermissions.js';
 import { EMPLOYEE_PAGE_COLUMNS, ensureEmployeePagePermissionSchema, normalizeEmployeePagePermissions } from './employeePagePermissions.js';
 import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema } from './chargePermissions.js';
+import { ECOMMERCE_BONS_COLUMN, ensureEcommerceBonPermissionSchema } from './ecommerceBonPermissions.js';
 
 /**
  * Registre unique des autorisations par page.
@@ -243,6 +244,19 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
     }],
   },
   {
+    key: 'ecommerce_bons',
+    label: 'Bons Ecommerce',
+    page: 'Bons · Bon Ecommerce et Avoir Ecommerce',
+    href: '/bons?tab=Ecommerce',
+    description: 'Commandes passées sur la boutique en ligne et leurs avoirs. Le Chef chauffeur y a déjà accès par son rôle.',
+    permissions: [{
+      key: 'view',
+      column: ECOMMERCE_BONS_COLUMN,
+      label: 'Accéder aux bons e-commerce',
+      description: 'Afficher les onglets Bon Ecommerce et Avoir Ecommerce et ouvrir les commandes. Changer le statut d’une commande reste réservé au PDG.',
+    }],
+  },
+  {
     key: 'stats_details',
     label: 'Statistiques detaillees',
     page: 'Statistiques detaillees',
@@ -410,4 +424,5 @@ export async function ensurePagePermissionSchema(db = pool) {
   await ensureFondCaissePermissionSchema(db);
   await ensureStatsDetailsPermissionSchema(db);
   await ensureSalePriceCorrectionPermissionSchema(db);
+  await ensureEcommerceBonPermissionSchema(db);
 }

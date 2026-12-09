@@ -21,6 +21,7 @@ import { AccessWarningPopup } from './components/AccessWarningPopup';
 // les ferait entrer dans le bundle principal, qui doit être téléchargé et parsé
 // avant l'affichage de n'importe quelle page (xlsx/jspdf/recharts inclus).
 const CommercialClientsPage = React.lazy(() => import('./pages/CommercialClientsPage'));
+const CommercialSpacePage = React.lazy(() => import('./pages/CommercialSpacePage'));
 const CommercialManagementPage = React.lazy(() => import('./pages/CommercialManagementPage'));
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
 const EmployeePage = React.lazy(() => import('./pages/EmployeePage'));
@@ -178,7 +179,7 @@ const AppContent: React.FC = () => {
             path="/login" 
             element={
               isAuthenticated
-                ? <Navigate to={passwordChangeRequired ? '/change-password' : user?.role === 'ChefChauffeur' ? '/bons' : '/dashboard'} replace />
+                ? <Navigate to={passwordChangeRequired ? '/change-password' : user?.role === 'Commercial' ? '/espace-commercial' : user?.role === 'ChefChauffeur' ? '/bons' : '/dashboard'} replace />
                 : <LoginPage />
             } 
           />
@@ -195,6 +196,7 @@ const AppContent: React.FC = () => {
           />
           
           {/* Routes protégées */}
+        <Route path="/espace-commercial" element={<ProtectedRoute requiredRoles={['Commercial']}><CommercialSpacePage /></ProtectedRoute>} />
         <Route
           path="/dashboard"
           element={

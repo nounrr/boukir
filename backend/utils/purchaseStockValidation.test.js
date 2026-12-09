@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { stockSnapshotEligibilitySql, stockSnapshotPriceEligibilitySql } from './stockSnapshotEligibility.js';
 
-test('pending quantities count immediately while price references and weighted costs wait for validation', () => {
+test('pending purchase quantities, price references and weighted costs all wait for validation', () => {
   const db=new DatabaseSync(':memory:');
   try {
     db.exec(`CREATE TABLE bons_commande(id INTEGER PRIMARY KEY,statut TEXT);
@@ -29,7 +29,7 @@ test('pending quantities count immediately while price references and weighted c
     const quantity=()=>db.prepare(`SELECT SUM(ps.quantite) AS n FROM product_snapshot ps WHERE ps.product_id=1 AND ps.variant_id IS NULL AND ${stockSnapshotEligibilitySql()}`).get().n;
     const priceRows=()=>db.prepare(`SELECT ps.id FROM product_snapshot ps WHERE ps.product_id=1 AND ps.variant_id IS NULL AND ${stockSnapshotPriceEligibilitySql()} ORDER BY ps.id`).all().map(row=>row.id);
     const cost=variant=>db.prepare(`SELECT SUM(c.quantite*c.cout_revient)/SUM(c.quantite) AS n FROM inventory_cost_quantities c JOIN product_snapshot ps ON ps.id=c.product_snapshot_id WHERE ps.product_id=1 AND ps.variant_id IS ?`).get(variant).n;
-    assert.equal(quantity(),130);
+    assert.equal(quantity(),110); // The pending bon 2 counts in stock only once validated.
     assert.deepEqual(priceRows(),[10,11]);
     assert.equal(cost(null),1200/110);
     assert.equal(cost(7),30);

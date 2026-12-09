@@ -342,7 +342,7 @@ const BonsPage = () => {
   const isEmployee = currentUser?.role === 'Employé';
   const isChefChauffeur = currentUser?.role === 'ChefChauffeur';
   const canMarkLivre = Boolean(currentUser);
-  const canSeeEcommerce = (uiSettings?.toggles?.showEcommerceBons ?? true) && (isPdg || isChefChauffeur);
+  const canSeeEcommerce = (uiSettings?.toggles?.showEcommerceBons ?? true) && (isPdg || isChefChauffeur || currentUser?.ecommerce_bons_access === true);
   // Manager full access only for Commande & AvoirFournisseur
   const isFullAccessManager = currentUser?.role === 'Manager' && (currentTab === 'Commande' || currentTab === 'AvoirFournisseur');
   const isManager = currentUser?.role === 'Manager';
@@ -394,7 +394,7 @@ const BonsPage = () => {
   }, [anyModalOpen]);
 
   // UI restrictions:
-  // - Ecommerce + AvoirEcommerce: allowed for PDG and ChefChauffeur
+  // - Ecommerce + AvoirEcommerce: allowed for PDG, ChefChauffeur and employees granted in Autorisations
   // - Devis: not allowed for ChefChauffeur
   useEffect(() => {
     if (!canSeeEcommerce && (currentTab === 'Ecommerce' || currentTab === 'AvoirEcommerce')) {

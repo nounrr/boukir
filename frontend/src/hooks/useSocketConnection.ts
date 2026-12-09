@@ -14,7 +14,7 @@ export function useSocketConnection() {
 
   useEffect(() => {
     // Initialize Socket.IO for every authenticated employee role.
-    if (isAuthenticated && !passwordChangeRequired && token && userRole && !socketInitialized.current) {
+    if (isAuthenticated && !passwordChangeRequired && token && userRole && userRole !== 'Commercial' && !socketInitialized.current) {
       console.log('🔌 Initializing socket for PDG user...');
       initializeSocket(token, dispatch, userRole);
       socketInitialized.current = true;

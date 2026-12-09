@@ -56,7 +56,7 @@ export const OPERATION_PERMISSION_COLUMNS = Object.freeze(OPERATION_PERMISSIONS.
 
 export function normalizeOperationPermissions(user) {
   return Object.fromEntries(OPERATION_PERMISSIONS.map(p => [p.key,
-    Boolean(user?.role) && user?.type_compte == null && (user.role === 'PDG' ||
+    Boolean(user?.role) && user?.role !== 'Commercial' && user?.type_compte == null && (user.role === 'PDG' ||
       (user[p.column] == null ? p.defaultEnabled : normalizePermissionFlag(user[p.column]))),
   ]));
 }

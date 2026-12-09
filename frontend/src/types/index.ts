@@ -11,6 +11,7 @@ export interface User {
   employee_page_permissions?: Record<'view' | 'documents' | 'salaries' | 'salary_details' | 'archives' | 'edit', boolean>;
   operation_permissions?: Record<string, boolean>;
   charge_permissions?: Record<'view' | 'fixed', boolean>;
+  ecommerce_bons_access?: boolean;
   created_at?: string;
   updated_at?: string;
 }

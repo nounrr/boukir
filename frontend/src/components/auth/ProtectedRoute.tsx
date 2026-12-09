@@ -46,6 +46,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   // ChefChauffeur: allow only Bons + Véhicules (and change-password)
+  if (user?.role === 'Commercial' && location.pathname !== '/change-password' && location.pathname !== '/espace-commercial') {
+    return <Navigate to="/espace-commercial" replace />;
+  }
+
   if (user?.role === 'ChefChauffeur' && !employeeAllowed && !chargeAllowed) {
     const allowed =
       location.pathname === '/bons' ||

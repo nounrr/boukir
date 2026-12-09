@@ -216,7 +216,7 @@ export function forbidRoles(...roles) {
   return function (req, res, next) {
     const u = req.user || {};
     if (!u?.role) return res.status(403).json({ message: 'Accès refusé' });
-    if (roles.includes(u.role) || (u.role === 'Commercial' && roles.includes('Employé'))) {
+    if (roles.includes(u.role)) {
       return res.status(403).json({ message: 'Accès refusé: action interdite pour ce rôle' });
     }
     next();

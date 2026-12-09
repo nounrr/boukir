@@ -60,6 +60,8 @@ export function initializeSocketServer(httpServer) {
         );
 
         if (employees.length > 0) {
+          // Commercial accounts must not subscribe to global staff/cash events.
+          if (employees[0].role === 'Commercial') return next(new Error('Utilisez votre espace commercial personnel'));
           // Employee user found
           socket.user = {
             id: employees[0].id,
