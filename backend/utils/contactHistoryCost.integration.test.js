@@ -29,6 +29,9 @@ test('contact history compares sale price and weighted cost in the same unit', {
         SELECT 1 product_snapshot_id, 1 quantite
         UNION ALL SELECT 2, 2
         UNION ALL SELECT 3, 1
+      ), inventory_cost_quantities AS (
+        SELECT ci.product_snapshot_id, ci.quantite, ps.cout_revient
+        FROM commande_items ci JOIN product_snapshot ps ON ps.id = ci.product_snapshot_id
       ), product_variants AS (
         SELECT 10 id, 80 cout_revient, 70 prix_achat
         UNION ALL SELECT 20, 12, 10

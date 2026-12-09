@@ -16,7 +16,7 @@ export type PurchasePriceReview = PurchaseReviewPrices & {
   latest_purchase_bon_id?: number | null; latest_purchase_price?: number | null; apply_blocked?: number | boolean;
 };
 export type PurchaseReviewCatalog = { prix_achat: number | null; prix_vente: number | null; prix_vente_2: number | null; cout_revient: number | null; prix_gros: number | null };
-export type PurchaseReviewDecision = { id: number; revision: number; prices: PurchaseReviewPrices; catalog_prices?: PurchaseReviewCatalog };
+export type PurchaseReviewDecision = { id: number; revision: number; prices: Omit<PurchaseReviewPrices, 'wholesale_price'> & { wholesale_price?: number }; catalog_prices?: PurchaseReviewCatalog };
 export const purchasePriceReviewsApi = apiSlice.injectEndpoints({
   endpoints: builder => ({
     getPurchasePriceReviewAccess: builder.query<{ allowed: boolean; can_validate: boolean }, void>({

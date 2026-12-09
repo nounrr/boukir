@@ -1,3 +1,4 @@
+import { useAuth } from '../hooks/redux';
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { usePreviewPurchaseIncreaseMutation } from '../store/api/commandesApi';
@@ -5,6 +6,7 @@ import { usePreviewPurchaseIncreaseMutation } from '../store/api/commandesApi';
 export default function PurchasePriceIncreaseAlert({ productId, variantId, unitId, price }: {
   productId: any; variantId: any; unitId: any; price: number;
 }) {
+  const isPDG = useAuth().user?.role === 'PDG';
   const [preview] = usePreviewPurchaseIncreaseMutation();
   const [result, setResult] = useState<any>(null);
   const [failed, setFailed] = useState(false);
@@ -29,7 +31,7 @@ export default function PurchasePriceIncreaseAlert({ productId, variantId, unitI
     <div className="my-1 font-medium">Aucune hausse automatique. Les nouveaux prix attendent votre validation sur la page <Link to="/products/purchase-price-reviews" className="underline">Hausses prix d’achat</Link>.</div>
     <div>Prix vente : {fmt(result.previous_sale_price)} → {fmt(result.sale_price)} DH</div>
     <div>Prix vente 2 : {fmt(result.previous_sale_price_2)} → {fmt(result.sale_price_2)} DH</div>
-    <div>Prix gros : {fmt(result.previous_wholesale_price)} → {fmt(result.wholesale_price)} DH</div>
+    {isPDG && <div>Prix gros : {fmt(result.previous_wholesale_price)} → {fmt(result.wholesale_price)} DH</div>}
     <div>Coût de revient : {fmt(result.previous_cost_price)} → {fmt(result.cost_price)} DH</div>
   </div>;
 }

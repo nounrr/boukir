@@ -23,6 +23,7 @@ import { loadStatementLines } from '../../utils/statementLines.js';
 import { sanitizeReturnUrl } from '../../utils/paymentReturn.js';
 import { STATEMENT_UNION_SQL } from '../../utils/statementBalance.js';
 import { orderTracking } from '../../utils/orderTracking.js';
+import { loadEcommerceBonsAccess } from '../../utils/ecommerceBonPermissions.js';
 
 async function ensureRemiseSchema() {
   try {
@@ -2725,7 +2726,7 @@ router.get('/:id', async (req, res, next) => {
     const { email } = req.query; // Allow guest to fetch by email
 
     const role = req.user?.role != null ? String(req.user.role).trim() : '';
-    const isBackoffice = req.user?.type_compte == null && ['PDG', 'ManagerPlus', 'ChefChauffeur'].includes(role);
+    const isBackoffice = req.user?.type_compte == null && (['PDG', 'ManagerPlus', 'ChefChauffeur'].includes(role) || await loadEcommerceBonsAccess(req.user));
 
     // Get order (+ pickup location if any)
     const [orders] = await pool.query(`

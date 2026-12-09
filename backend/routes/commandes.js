@@ -429,7 +429,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         [id]
       );
       if (goesInStock) await preserveDuplicateOpeningStock(connection, itemsStock);
-      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, goesInStock ? +1 : -1);
+      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, goesInStock ? +1 : -1, { bonId: id });
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
 
@@ -709,11 +709,11 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         [id]
       );
 
-      // Tables that can have is_indisponible items referencing products
-      // ecommerce_order_items uses 'quantity' instead of 'quantite'
+      // Internal bons already move stock at creation, including unavailable
+      // lines. Validation must not consume them again (nor replay sales that
+      // have been absorbed by a physical count). Only unallocated ecommerce
+      // reservations need fulfilment here.
       const indispoTables = [
-        { name: 'sortie_items', qtyExpr: 'quantite' },
-        { name: 'comptant_items', qtyExpr: 'quantite' },
         {
           name: 'ecommerce_order_items',
           qtyExpr: `GREATEST(
@@ -722,10 +722,6 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
             0
           )`,
         },
-        { name: 'avoir_client_items', qtyExpr: 'quantite' },
-        { name: 'avoir_comptant_items', qtyExpr: 'quantite' },
-        { name: 'avoir_fournisseur_items', qtyExpr: 'quantite' },
-        { name: 'avoir_ecommerce_items', qtyExpr: 'quantite' },
       ];
 
       for (const snap of newSnapshots) {
@@ -1018,10 +1014,10 @@ router.put('/:id', verifyToken, async (req, res) => {
     if (goesInStock && !wasInStock) await preserveDuplicateOpeningStock(connection, items);
     const deltas = buildStockDeltaMaps([], 1);
     if (wasInStock) {
-      mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, oldItemsStock, -1));
+      mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, oldItemsStock, -1, { bonId: id }));
     }
     if (goesInStock) {
-      mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, items, +1));
+      mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, items, +1, { bonId: id }));
     }
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     await connection.execute('UPDATE bons_commande SET stock_applique = ? WHERE id = ?', [goesInStock ? 1 : 0, id]);
@@ -1134,7 +1130,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         [id, snapshotEnValidationValue, id]
       );
 
-      await updateRemainingCommandeSnapshots(connection,previousSnapshots,oldItemsStock,items);
+      await updateRemainingCommandeSnapshots(connection,previousSnapshots,oldItemsStock,items,{ bonId: id });
       // Relier chaque commande_item à son snapshot (product_snapshot_id)
       try {
         await connection.execute(
@@ -1221,7 +1217,7 @@ router.delete('/:id', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite FROM commande_items WHERE bon_commande_id = ?',
         [id]
       );
-      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, -1);
+      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, -1, { bonId: id });
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
 

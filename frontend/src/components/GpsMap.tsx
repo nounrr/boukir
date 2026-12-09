@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GoogleMapInstance, GoogleMapsApi, MapOverlay } from '../utils/googleMaps';
 import { loadGoogleMaps, onGoogleMapsAuthFailure } from '../utils/googleMaps';
+import { addBoukirMapLandmark, BOUKIR_STORE } from '../utils/boukirMapLandmark';
 
 export type GpsMapPoint = { id: string | number; label: string; lat: number; lng: number; color: string; info: string; small?: boolean; clickable?: boolean };
 type Coordinate = [number, number];
@@ -32,19 +33,22 @@ export default function GpsMap({ points, trail = [], trailSegments, road = [], r
 
   useEffect(() => {
     let alive = true;
+    let removeStore: (() => void) | undefined;
     setReady(false);
     setError('');
     const offAuth = onGoogleMapsAuthFailure(() => { if (alive) { setError('Google Maps refuse la connexion. Réessayez dans quelques instants.'); setReady(false); } });
     loadGoogleMaps().then((google) => {
       if (!alive || !box.current) return;
       api.current = google;
-      map.current = new google.maps.Map(box.current, { center: { lat: 35.7595, lng: -5.834 }, zoom: 12, streetViewControl: false, mapTypeControl: true, fullscreenControl: true, gestureHandling: 'cooperative' });
+      map.current = new google.maps.Map(box.current, { center: BOUKIR_STORE.position, zoom: 12, streetViewControl: false, mapTypeControl: true, fullscreenControl: true, gestureHandling: 'cooperative' });
+      removeStore = addBoukirMapLandmark(google.maps, map.current);
       framed.current = null;
       setReady(true);
     }).catch((reason: unknown) => { if (alive) setError(reason instanceof Error ? reason.message : 'Impossible de charger Google Maps.'); });
     return () => {
       alive = false;
       offAuth();
+      removeStore?.();
       if (map.current && api.current) api.current.maps.event.clearInstanceListeners(map.current);
       map.current = null;
       api.current = null;
@@ -61,6 +65,7 @@ export default function GpsMap({ points, trail = [], trailSegments, road = [], r
     const popup = new google.maps.InfoWindow();
     let count = 0;
     const extend = (position: { lat: number; lng: number }) => { bounds.extend(position); count += 1; };
+    extend(BOUKIR_STORE.position);
     const addMarker = (position: { lat: number; lng: number }, options: Record<string, unknown>, info: string, onClick?: () => void, includeInBounds = true) => {
       const marker = new google.maps.Marker({ map: currentMap, position, ...options });
       marker.addListener('click', () => {

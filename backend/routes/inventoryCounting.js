@@ -84,6 +84,10 @@ export function createInventoryCountRouters(db = pool, authenticateEmployee = ve
    const id = positiveCountId(req.params.id);
    if (typeof req.body?.is_closed !== 'boolean') throw countError('Statut du comptage invalide.');
    await sessionById(id);
+   if (!req.body.is_closed) {
+    const [[applied]] = await db.query('SELECT id FROM inventory_count_stock_runs WHERE session_id = ?', [id]);
+    if (applied) throw countError('Ce comptage a été appliqué au stock et ne peut plus être rouvert.', 409);
+   }
    await db.query('UPDATE inventory_count_sessions SET is_closed = ?, closed_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id = ?', [req.body.is_closed ? 1 : 0, req.body.is_closed ? 1 : 0, id]);
    res.json({ session: await sessionById(id) });
   } catch (error) { next(error); }

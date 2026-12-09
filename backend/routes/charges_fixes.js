@@ -1,7 +1,7 @@
 import express from 'express';
 import pool from '../db/pool.js';
 import { requireChargePermission } from '../utils/chargePermissions.js';
-import { FIXED_CHARGES_SELECT, parseFixedCharge } from '../utils/fixedCharges.js';
+import { FIXED_CHARGES_SELECT, parseFixedCharge, getFixedChargeDays } from '../utils/fixedCharges.js';
 
 const router = express.Router();
 // PDG ou employé autorisé (Autorisations par page > Charges > Modifier les charges fixes).
@@ -14,6 +14,13 @@ const handleError = (res, error) => {
 router.get('/', async (_req, res) => {
   try { const [rows] = await pool.query(`${FIXED_CHARGES_SELECT} ORDER BY libelle, id`); res.json(rows); }
   catch (error) { handleError(res, error); }
+});
+router.get('/summary', async (_req, res) => {
+  try {
+    const days = await getFixedChargeDays(pool, { filterType: 'all' });
+    const totalCumule = days.reduce((sum, day) => sum + Math.round(day.total * 1000), 0) / 1000;
+    res.json({ totalCumule });
+  } catch (error) { handleError(res, error); }
 });
 router.post('/', canManage, async (req, res) => {
   try {

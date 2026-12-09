@@ -12,7 +12,7 @@ interface ProtectedRouteProps {
   requiredRoles?: Role[];
   forbiddenRoles?: Role[];
   employeePermission?: EmployeePagePermission;
-  /** Page Charges : PDG ou employé autorisé (Autorisations par page). */
+  /** Page Charges : PDG ou employé autorisé (Autorisations). */
   chargePermission?: 'view' | 'fixed';
   allowOwnEmployee?: boolean;
 }
@@ -46,6 +46,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   // ChefChauffeur: allow only Bons + Véhicules (and change-password)
+  if (user?.role === 'Commercial' && location.pathname !== '/change-password' && location.pathname !== '/espace-commercial') {
+    return <Navigate to="/espace-commercial" replace />;
+  }
+
   if (user?.role === 'ChefChauffeur' && !employeeAllowed && !chargeAllowed) {
     const allowed =
       location.pathname === '/bons' ||

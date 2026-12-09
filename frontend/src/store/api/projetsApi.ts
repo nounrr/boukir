@@ -120,7 +120,7 @@ export interface BonInput {
 
 export const projetsApi = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
-    getProjetsAccess: builder.query<{ configured: boolean; allowed: boolean; canManagePassword: boolean }, void>({
+    getProjetsAccess: builder.query<{ configured: boolean; allowed: boolean; canManagePassword: boolean; passwordMode?: 'login' | 'separate' }, void>({
       query: () => '/projets/access',
       providesTags: ['Auth'],
     }),

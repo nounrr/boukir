@@ -64,7 +64,7 @@ const ChangePasswordPage: React.FC = () => {
                     title: 'Succès',
                     description: result.message || 'Mot de passe modifié',
                   });
-                  navigate(user.role === 'ChefChauffeur' ? '/bons' : '/dashboard', { replace: true });
+                  navigate(user.role === 'Commercial' ? '/espace-commercial' : user.role === 'ChefChauffeur' ? '/bons' : '/dashboard', { replace: true });
                 } else {
                   setStatus('Erreur lors du changement de mot de passe');
                 }

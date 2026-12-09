@@ -1,5 +1,6 @@
 import DocumentModificationAuthor from '../components/DocumentModificationAuthor';
 import FixedChargesSection from '../components/FixedChargesSection';
+import ChargeSummaryCards from '../components/ChargeSummaryCards';
 import ContactDocumentActions from '../components/ContactDocumentActions';
 import { useListScrollRestoration } from '../hooks/useListScrollRestoration';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
@@ -2037,7 +2038,7 @@ const ChargesListPage: React.FC = () => {
 
   const effectiveLimit = itemsPerPage === 0 ? 999999 : itemsPerPage;
 
-  const { data, isLoading, isFetching } = useGetChargesQuery({
+  const { data, isLoading, isFetching, isError } = useGetChargesQuery({
     page: itemsPerPage === 0 ? 1 : currentPage, limit: effectiveLimit,
     search: debouncedSearch || undefined,
     sortBy, sortDir,
@@ -2095,10 +2096,7 @@ const ChargesListPage: React.FC = () => {
     }
   };
 
-  const totalCumuleCharges = charges.reduce(
-    (acc: number, f: any) => acc + (Number(f?.total_cumule) || 0),
-    0
-  );
+  const totalCumuleCharges = data?.grandTotalCumule;
 
   const selectedListRows = useMemo(
     () => charges.filter((f: Contact) => selectedListIds.has(Number(f.id))),
@@ -2211,12 +2209,12 @@ const ChargesListPage: React.FC = () => {
 
       <FixedChargesSection />
 
-      <div className="grid grid-cols-1 gap-3">
-        <div className="bg-yellow-50 rounded-xl border border-yellow-200 px-4 py-3">
-          <p className="text-xs text-gray-400 mb-1">Solde cumulé (tous les charges)</p>
-          <p className={`font-bold text-sm ${totalCumuleCharges > 0 ? 'text-red-600' : totalCumuleCharges < 0 ? 'text-green-600' : 'text-gray-500'}`}>{fmt(totalCumuleCharges)}</p>
-        </div>
-      </div>
+      <ChargeSummaryCards
+        normalTotal={totalCumuleCharges}
+        normalLoading={isLoading || isFetching}
+        normalError={isError}
+        filtered={Boolean(debouncedSearch)}
+      />
 
       <div className="bg-white rounded-xl border border-gray-200 p-4 flex flex-wrap gap-3 items-center justify-between">
         <div className="relative flex-1 min-w-[220px] max-w-sm">

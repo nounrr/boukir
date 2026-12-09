@@ -1,3 +1,4 @@
+import { OPERATION_PERMISSION_GROUPS, ensureOperationPermissionSchema } from './operationPermissions.js';
 import {ensureEmployeeBonsSchema} from './employeeBons.js';
 import { ensureFactureSchema } from './factures.js';
 import { ensureProjetPermissionSchema } from './projetPermissions.js';
@@ -12,6 +13,7 @@ import { PURCHASE_HISTORY_PRICE_COLUMN, ensurePurchaseHistoryPricePermissionSche
 import { COMPTANT_PAYMENT_VERIFICATION_COLUMN, ensureComptantPaymentVerificationPermissionSchema } from './comptantPaymentVerificationPermissions.js';
 import { EMPLOYEE_PAGE_COLUMNS, ensureEmployeePagePermissionSchema, normalizeEmployeePagePermissions } from './employeePagePermissions.js';
 import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema } from './chargePermissions.js';
+import { ECOMMERCE_BONS_COLUMN, ensureEcommerceBonPermissionSchema } from './ecommerceBonPermissions.js';
 
 /**
  * Registre unique des autorisations par page.
@@ -28,6 +30,12 @@ import { CHARGE_PAGE_COLUMNS, ensureChargePermissionSchema } from './chargePermi
  *  3. rien d'autre : l'API et l'ecran PDG s'adaptent automatiquement.
  */
 export const PAGE_PERMISSION_GROUPS = Object.freeze([
+  ...OPERATION_PERMISSION_GROUPS,
+  {
+    key: 'delivery', label: 'Livraisons', page: 'Livraisons', href: '/livraisons',
+    description: 'Accès au suivi des livraisons, à la file d’attente et aux statistiques.',
+    permissions: [{ key: 'access', column: 'acces_livraisons', storage: 'delivery', label: 'Accéder aux livraisons', description: 'Consulter et gérer les tournées et leurs résultats.' }],
+  },
   {key:'employee_bons',label:'Bons employés',page:'Bons employés',href:'/bons-employes',description:'Enregistrer un montant pris par un employé dans son suivi existant.',permissions:[{key:'view',column:'acces_bons_employes',label:'Accéder aux bons employés',description:'Consulter et créer les bons employés. Hors PDG, les montants restent en attente de validation.'}]},
   {
     key: 'factures', label: 'Factures', page: 'Factures', href: '/factures',
@@ -69,7 +77,8 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
     key: 'internal_prices',
     label: 'Prix d’achat et coût de revient',
     page: 'Tous les écrans, bons et PDF',
-    href: '/employees/internal-price-permissions',
+    href: '/stock',
+    legacyPage: '/employees/internal-price-permissions',
     description: 'Autorise l’affichage des prix internes et des marges calculées à partir de ces prix.',
     permissions: [{
       key: 'view',
@@ -235,6 +244,19 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
     }],
   },
   {
+    key: 'ecommerce_bons',
+    label: 'Bons Ecommerce',
+    page: 'Bons · Bon Ecommerce et Avoir Ecommerce',
+    href: '/bons?tab=Ecommerce',
+    description: 'Commandes passées sur la boutique en ligne et leurs avoirs. Le Chef chauffeur y a déjà accès par son rôle.',
+    permissions: [{
+      key: 'view',
+      column: ECOMMERCE_BONS_COLUMN,
+      label: 'Accéder aux bons e-commerce',
+      description: 'Afficher les onglets Bon Ecommerce et Avoir Ecommerce et ouvrir les commandes. Changer le statut d’une commande reste réservé au PDG.',
+    }],
+  },
+  {
     key: 'stats_details',
     label: 'Statistiques detaillees',
     page: 'Statistiques detaillees',
@@ -264,7 +286,7 @@ export const PAGE_PERMISSION_INDEX = Object.freeze(
 );
 
 export const PAGE_PERMISSION_COLUMNS = Object.freeze(
-  PAGE_PERMISSION_GROUPS.flatMap((group) => group.permissions.map((p) => p.column))
+  PAGE_PERMISSION_GROUPS.flatMap((group) => group.permissions.filter(p => !p.storage).map((p) => p.column))
 );
 
 /** Le catalogue envoye au front : metadonnees seules, aucune valeur employe. */
@@ -313,9 +335,14 @@ export function normalizePagePermissions(employee) {
     acc[group.key] = group.permissions.reduce((flags, permission) => {
       if (!applicable) flags[permission.key] = false;
       else if (isPdg) flags[permission.key] = true;
-      else flags[permission.key] = normalizePermissionFlag(employee?.[permission.column]);
+      else flags[permission.key] = employee?.[permission.column] == null && permission.defaultEnabled === true ? true : normalizePermissionFlag(employee?.[permission.column]);
       return flags;
     }, {});
+    for (let pass = 0; pass < group.permissions.length; pass++) {
+      for (const permission of group.permissions) {
+        if (permission.requires && !acc[group.key][permission.requires]) acc[group.key][permission.key] = false;
+      }
+    }
     return acc;
   }, {});
 }
@@ -340,6 +367,7 @@ export function parsePagePermissionUpdate(body, employee) {
   const current = normalizePagePermissions(employee);
   const next = JSON.parse(JSON.stringify(current));
   const columns = [];
+  const external = [];
 
   for (const [path, value] of entries) {
     if (typeof value !== 'boolean') {
@@ -356,7 +384,8 @@ export function parsePagePermissionUpdate(body, employee) {
       };
     }
     next[entry.group.key][entry.permission.key] = value;
-    columns.push({ column: entry.permission.column, value });
+    if (entry.permission.storage) external.push({ storage: entry.permission.storage, value });
+    else columns.push({ column: entry.permission.column, value });
   }
 
   // Dependances : un droit fils ne survit pas a la perte de son parent.
@@ -373,11 +402,16 @@ export function parsePagePermissionUpdate(body, employee) {
     }
   }
 
-  return { valid: true, columns, permissions: next };
+  return { valid: true, columns, permissions: next, ...(external.length ? { external } : {}) };
 }
 
 /** Garantit que toutes les colonnes du registre existent avant lecture. */
 export async function ensurePagePermissionSchema(db = pool) {
+  await ensureOperationPermissionSchema(db);
+  await db.query(`CREATE TABLE IF NOT EXISTS delivery_access (
+    employee_id INT NOT NULL PRIMARY KEY, granted_by INT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
   await ensureEmployeeBonsSchema(db);
   await ensureFactureSchema(db);
   await ensureProjetPermissionSchema(db);
@@ -390,4 +424,5 @@ export async function ensurePagePermissionSchema(db = pool) {
   await ensureFondCaissePermissionSchema(db);
   await ensureStatsDetailsPermissionSchema(db);
   await ensureSalePriceCorrectionPermissionSchema(db);
+  await ensureEcommerceBonPermissionSchema(db);
 }

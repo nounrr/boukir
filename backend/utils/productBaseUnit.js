@@ -38,11 +38,13 @@ export async function applyBaseUnitConversion(connection, {
        prix_achat = prix_achat * ?,
        cout_revient = cout_revient * ?,
        prix_gros = prix_gros * ?,
+       prix_commercial = prix_commercial * ?,
+       prix_commercial_2 = prix_commercial_2 * ?,
        prix_vente = prix_vente * ?,
        prix_vente_2 = prix_vente_2 * ?,
        updated_by = ?, updated_at = ?
      WHERE id = ?`,
-    [baseUnit, factor, factor, factor, factor, factor, factor, factor, factor, updatedBy, now, id]
+    [baseUnit, factor, factor, factor, factor, factor, factor, factor, factor, factor, factor, updatedBy, now, id]
   );
   await connection.query(
     `UPDATE product_variants SET
@@ -50,11 +52,13 @@ export async function applyBaseUnitConversion(connection, {
        prix_achat = prix_achat * ?,
        cout_revient = cout_revient * ?,
        prix_gros = prix_gros * ?,
+       prix_commercial = prix_commercial * ?,
+       prix_commercial_2 = prix_commercial_2 * ?,
        prix_vente = prix_vente * ?,
        prix_vente_2 = prix_vente_2 * ?,
        updated_at = ?
      WHERE product_id = ?`,
-    [factor, factor, factor, factor, factor, factor, now, id]
+    [factor, factor, factor, factor, factor, factor, factor, factor, now, id]
   );
   await connection.query(
     `UPDATE product_snapshot SET

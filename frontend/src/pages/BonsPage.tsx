@@ -1,3 +1,5 @@
+import { canPerformOperation } from '../utils/operationPermissions';
+import ChargePaymentsModal from '../components/ChargePaymentsModal';
 import EcommerceBonEditModal from '../components/EcommerceBonEditModal';
 import { ecommerceStatusLabel, ecommercePaymentLabel, ecommerceNextStatuses } from '../utils/ecommerceOrderWorkflow';
 import DocumentSaisieCheckbox from '../components/DocumentSaisieCheckbox';
@@ -87,15 +89,17 @@ const STATUS_FILTER_OPTIONS = [
 const ACTION_ICON_SIZE = 24; // increased from 20 per user request
 const VehicleConsumptionCharts = lazy(() => import('../components/VehicleConsumptionCharts'));
 
-type BonTabKey = 'Commande' | 'Sortie' | 'VendreFournisseur' | 'Comptant' | 'ComptantNonPaye' | 'Charge' | 'AvoirCharge' | 'Avoir' | 'AvoirVendreFournisseur' | 'AvoirComptant' | 'AvoirFournisseur' | 'AvoirEcommerce' | 'Devis' | 'Vehicule' | 'Ecommerce';
+type BonTabKey = 'Commercial' | 'Commande' | 'Sortie' | 'VendreFournisseur' | 'Comptant' | 'ComptantNonPaye' | 'Charge' | 'ChargeNonPaye' | 'AvoirCharge' | 'Avoir' | 'AvoirVendreFournisseur' | 'AvoirComptant' | 'AvoirFournisseur' | 'AvoirEcommerce' | 'Devis' | 'Vehicule' | 'Ecommerce';
 
 const BON_TAB_LABELS: Record<BonTabKey, string> = {
+  Commercial: 'Bon commercial',
   Commande: 'Bon de Commande',
   Sortie: 'Bon de Sortie',
   VendreFournisseur: 'Vendre fournisseur',
   Comptant: 'Bon Comptant',
   ComptantNonPaye: 'Bon Comptant non payé',
   Charge: 'Bon Charge',
+  ChargeNonPaye: 'Charges non payées',
   AvoirCharge: 'Avoir Charge',
   Vehicule: 'Bon Véhicule',
   Avoir: 'Avoir Client',
@@ -113,6 +117,7 @@ type BonTabColor = {
 };
 
 const BON_TAB_COLORS: Record<BonTabKey, BonTabColor> = {
+  Commercial: { active: 'border-indigo-700 bg-indigo-700 text-white shadow-sm', inactive: 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100' },
   Commande: {
     active: 'border-blue-600 bg-blue-600 text-white shadow-sm',
     inactive: 'border-blue-200 bg-blue-50 text-blue-700 hover:border-blue-400 hover:bg-blue-100',
@@ -134,6 +139,10 @@ const BON_TAB_COLORS: Record<BonTabKey, BonTabColor> = {
     inactive: 'border-teal-200 bg-teal-50 text-teal-700 hover:border-teal-400 hover:bg-teal-100',
   },
   Charge: {
+    active: 'border-rose-600 bg-rose-600 text-white shadow-sm',
+    inactive: 'border-rose-200 bg-rose-50 text-rose-700 hover:border-rose-400 hover:bg-rose-100',
+  },
+  ChargeNonPaye: {
     active: 'border-rose-600 bg-rose-600 text-white shadow-sm',
     inactive: 'border-rose-200 bg-rose-50 text-rose-700 hover:border-rose-400 hover:bg-rose-100',
   },
@@ -179,8 +188,8 @@ const getBonTabFromParam = (value: string | null): BonTabKey | null => (
   value && Object.prototype.hasOwnProperty.call(BON_TAB_LABELS, value) ? value as BonTabKey : null
 );
 
-const normalizeBonTab = (tab: BonTabKey): Exclude<BonTabKey, 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur'> => (
-  tab === 'ComptantNonPaye' ? 'Comptant' : tab === 'VendreFournisseur' ? 'Sortie' : tab === 'AvoirVendreFournisseur' ? 'Avoir' : tab
+const normalizeBonTab = (tab: BonTabKey): Exclude<BonTabKey, 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur'> => (
+  tab === 'Commercial' ? 'Sortie' : tab === 'ChargeNonPaye' ? 'Charge' : tab === 'ComptantNonPaye' ? 'Comptant' : tab === 'VendreFournisseur' ? 'Sortie' : tab === 'AvoirVendreFournisseur' ? 'Avoir' : tab
 );
 
 const isComptantPaymentPending = (bon: {
@@ -286,6 +295,7 @@ const BonsPage = () => {
     setBatchPrintBons(new Map());
     setBatchPrintMode(null);
   }, [currentTab]);
+  const [chargeForPayments, setChargeForPayments] = useState<any>(null);
   const [isComptantPaymentsModalOpen, setIsComptantPaymentsModalOpen] = useState(false);
   const [selectedComptantForPayments, setSelectedComptantForPayments] = useState<any>(null);
   const [newComptantPaymentAmount, setNewComptantPaymentAmount] = useState('');
@@ -332,7 +342,7 @@ const BonsPage = () => {
   const isEmployee = currentUser?.role === 'Employé';
   const isChefChauffeur = currentUser?.role === 'ChefChauffeur';
   const canMarkLivre = Boolean(currentUser);
-  const canSeeEcommerce = (uiSettings?.toggles?.showEcommerceBons ?? true) && (isPdg || isChefChauffeur);
+  const canSeeEcommerce = (uiSettings?.toggles?.showEcommerceBons ?? true) && (isPdg || isChefChauffeur || currentUser?.ecommerce_bons_access === true);
   // Manager full access only for Commande & AvoirFournisseur
   const isFullAccessManager = currentUser?.role === 'Manager' && (currentTab === 'Commande' || currentTab === 'AvoirFournisseur');
   const isManager = currentUser?.role === 'Manager';
@@ -373,7 +383,7 @@ const BonsPage = () => {
     isNewClientModalOpen || isNewSupplierModalOpen || isNewVehicleModalOpen ||
     isCreateAvoirModalOpen || isCreateAvoirClientModalOpen || isProductModalOpen ||
     isDevisTransformModalOpen || isThermalPrintModalOpen || isPrintModalOpen || isDuplicateModalOpen ||
-    isComptantPaymentsModalOpen || batchPrintMode !== null;
+    chargeForPayments !== null || isComptantPaymentsModalOpen || batchPrintMode !== null;
   useEffect(() => {
     if (anyModalOpen) {
       document.body.style.overflow = 'hidden';
@@ -384,7 +394,7 @@ const BonsPage = () => {
   }, [anyModalOpen]);
 
   // UI restrictions:
-  // - Ecommerce + AvoirEcommerce: allowed for PDG and ChefChauffeur
+  // - Ecommerce + AvoirEcommerce: allowed for PDG, ChefChauffeur and employees granted in Autorisations
   // - Devis: not allowed for ChefChauffeur
   useEffect(() => {
     if (!canSeeEcommerce && (currentTab === 'Ecommerce' || currentTab === 'AvoirEcommerce')) {
@@ -400,6 +410,8 @@ const BonsPage = () => {
       setCurrentTab('Sortie');
     }
   }, [canSeeEcommerce, isChefChauffeur, currentTab]);
+
+  useEffect(() => { if (currentTab === 'Commercial' && !isPdg) setCurrentTab('Sortie'); }, [currentTab, isPdg]);
 
   // Helper to build the per-type storage key for auto-send checkbox
   const getAutoSendKey = (type: string) => `autoSendWhatsAppOnValidation_${type}`;
@@ -469,11 +481,11 @@ const BonsPage = () => {
     setSortDirection(next.sortDirection === 'asc' ? 'asc' : 'desc');
     setCurrentPage(1);
   };
-  const backendPaymentState = currentTab === 'Sortie'
+  const backendPaymentState = currentTab === 'Commercial' ? 'commercial' : currentTab === 'Sortie'
     ? 'normal_sortie'
     : currentTab === 'Avoir'
       ? 'normal_avoir_client'
-      : currentTab === 'Comptant'
+      : (currentTab === 'Comptant' || currentTab === 'Charge')
         ? 'paid'
         : undefined;
 
@@ -493,8 +505,8 @@ const BonsPage = () => {
     dateTo: advancedFilters.dateTo || undefined,
     amountMin: advancedFilters.amountMin || undefined,
     amountMax: advancedFilters.amountMax || undefined,
-  });
-  const requiresCurrentBons = isComptantTab || effectiveCurrentTab === 'Vehicule';
+  }, { skip: currentTab === 'Commercial' && !isPdg });
+  const requiresCurrentBons = effectiveCurrentTab === 'Sortie' || isComptantTab || effectiveCurrentTab === 'Vehicule';
   const bonsResponse = requiresCurrentBons ? currentData : lastBonsResponse;
   const bonsLoading = isLoading || (requiresCurrentBons && isFetching && !currentData);
   const bons = bonsResponse?.data || [];
@@ -1314,7 +1326,7 @@ const BonsPage = () => {
   };
 
     // Ensure Devis numbers are displayed with uppercase DEV prefix and Avoirs with AVO prefix
-  const getDisplayNumero = (bon: any) => getBonNumeroDisplay({ id: bon?.id, type: bon?.type, numero: bon?.numero });
+  const getDisplayNumero = (bon: any) => getBonNumeroDisplay(bon);
 
   // Compute mouvement (profit) and margin% for a bon EXACTLY comme dans BonFormModal :
   // FORMULE: profit = Σ ( (prix_unitaire - adjustedCost) * quantite )
@@ -1589,7 +1601,7 @@ const BonsPage = () => {
   // et certains endpoints ne renvoyaient pas `type`.
   // Garder les bons dans leur onglet selon leur état de paiement, même annulés.
   const sortedBons = useMemo(() => {
-    if (currentTab === 'ComptantNonPaye') {
+    if (currentTab === 'ComptantNonPaye' || currentTab === 'ChargeNonPaye') {
       return bons.filter(isBonComptantNonPaye);
     }
     return bons;
@@ -1729,7 +1741,7 @@ const BonsPage = () => {
   }, [currentPage, currentTab, itemsPerPage, searchInput, searchTerm, sortDirection, sortField, statusFilter, unassignedVehicleOnly]);
 
   const refreshFirstBonsPageAfterCreate = useCallback(() => {
-    if (currentTab === 'ComptantNonPaye') {
+    if (currentTab === 'ComptantNonPaye' || currentTab === 'ChargeNonPaye') {
       pendingListRestoreRef.current = getCurrentListState();
       void refetchBons().finally(() => {
         window.setTimeout(() => {
@@ -2243,10 +2255,12 @@ const BonsPage = () => {
     const base = [
       { key: 'Commande', label: 'Bon de Commande' },
       { key: 'Sortie', label: 'Bon de Sortie' },
+      ...(isPdg ? [{ key: 'Commercial', label: 'Bon commercial' }] : []),
       { key: 'VendreFournisseur', label: 'Vendre fournisseur' },
       { key: 'Comptant', label: 'Bon Comptant' },
       { key: 'ComptantNonPaye', label: 'Bon Comptant non payé' },
       { key: 'Charge', label: 'Bon Charge' },
+      { key: 'ChargeNonPaye', label: 'Charges non payées' },
       { key: 'AvoirCharge', label: 'Avoir Charge' },
       { key: 'Vehicule', label: 'Bon Véhicule' },
       { key: 'Avoir', label: 'Avoir Client' },
@@ -2269,7 +2283,7 @@ const BonsPage = () => {
     }
 
     return base;
-  }, [canSeeEcommerce, isChefChauffeur]);
+  }, [canSeeEcommerce, isChefChauffeur, isPdg]);
 
   const toMySQLDateTime = (d: Date = new Date()) => d.toISOString().slice(0, 19).replace('T', ' ');
 
@@ -2622,6 +2636,7 @@ const BonsPage = () => {
 
   // Fonction pour ouvrir le modal de création d'un nouveau bon
   const handleAddNew = () => {
+    if (!canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(effectiveCurrentTab) ? 'charge_creer' : 'bon_creer')) { showError('Création non autorisée.'); return; }
     if (isChefChauffeur) {
       showError("Permission refusée: Chef Chauffeur ne peut pas ajouter de bon/avoir/devis.");
       return;
@@ -2631,6 +2646,7 @@ const BonsPage = () => {
   };
 
   const openEditPage = (bon: any) => {
+    if (!canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(String(bon.type || effectiveCurrentTab)) ? 'charge_modifier' : 'bon_modifier')) { showError('Modification non autorisée.'); return; }
     navigate(`/bons/edit/${currentTab}/${bon.id}`, {
       state: {
         initialValues: bon,
@@ -2944,6 +2960,7 @@ const BonsPage = () => {
             </button>
             {!isChefChauffeur && (
               <button
+                disabled={!canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(effectiveCurrentTab) ? 'charge_creer' : 'bon_creer')}
                 onClick={handleAddNew}
                 className="ap-btn ap-btn-primary ap-btn-lg"
               >
@@ -3441,6 +3458,11 @@ const BonsPage = () => {
                       </>}
                       <td className="px-4 py-2 text-sm">
                         <div>{getDisplayNumero(bon)}</div>
+                        {effectiveCurrentTab === 'Charge' && (Number((bon as any).non_paye) === 1 || Number((bon as any).montant_paye) > 0) && (
+                          <button type="button" onClick={() => setChargeForPayments(bon)} className="mt-1 block rounded bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100">
+                            Paiements · Reste : {formatNumber4(Number((bon as any).reste || 0))} DH
+                          </button>
+                        )}
                         {isUnpaidComptantTab && isComptantPaymentPending(bon) && (
                           <button
                             type="button"
@@ -4516,6 +4538,7 @@ const BonsPage = () => {
           </div>
         )}
 
+        {chargeForPayments && <ChargePaymentsModal bon={chargeForPayments} onClose={() => setChargeForPayments(null)} onUpdated={() => { void refetchBons(); }} />}
         {isComptantPaymentsModalOpen && selectedComptantForPayments && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
             <div className="bg-white rounded-lg w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6">
@@ -4690,6 +4713,7 @@ const BonsPage = () => {
             key={bonFormKey}
             isOpen={isCreateModalOpen}
             onClose={() => setIsCreateModalOpen(false)}
+            commercialMode={currentTab === 'Commercial'}
             currentTab={effectiveCurrentTab as any}
             comptantPartialPaymentMode={isUnpaidComptantTab ? 'required' : 'hidden'}
             defaultVendreAuFournisseur={currentTab === 'VendreFournisseur' || currentTab === 'AvoirVendreFournisseur'}

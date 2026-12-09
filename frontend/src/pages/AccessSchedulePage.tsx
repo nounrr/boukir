@@ -4,7 +4,7 @@ import {
   CheckSquare, Square, CalendarClock, AlertTriangle,
   UserCheck, UserX, Settings
 } from 'lucide-react';
-import { useGetEmployeesQuery } from '../store/api/employeesApi';
+import { useGetEmployeesQueryServer as useGetEmployeesQuery } from '../store/api/employeesApi.server';
 import {
   useGetAccessSchedulesQuery,
   useSaveAccessScheduleMutation,

@@ -1,5 +1,5 @@
 // Types pour l'authentification
-export type Role = 'PDG' | 'Manager' | 'ManagerPlus' | 'Chauffeur' | 'ChefChauffeur' | 'Employé';
+export type Role = 'PDG' | 'Manager' | 'ManagerPlus' | 'Chauffeur' | 'ChefChauffeur' | 'Commercial' | 'Employé';
 export interface User {
   id: number;
   nom_complet?: string | null;
@@ -9,7 +9,9 @@ export interface User {
   acces_prix_internes?: boolean | number | null;
   acces_modif_prix_historique_achat?: boolean | number | null;
   employee_page_permissions?: Record<'view' | 'documents' | 'salaries' | 'salary_details' | 'archives' | 'edit', boolean>;
+  operation_permissions?: Record<string, boolean>;
   charge_permissions?: Record<'view' | 'fixed', boolean>;
+  ecommerce_bons_access?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -216,6 +218,8 @@ export interface ProductVariant {
   cout_revient?: number;
   cout_revient_pourcentage?: number;
     prix_gros?: number;
+  prix_commercial?: number | null;
+  prix_commercial_2?: number | null;
     prix_gros_pourcentage?: number;
     prix_vente_pourcentage?: number;
     prix_vente: number;
@@ -360,6 +364,8 @@ export interface Product {
   cout_revient: number;
   prix_gros_pourcentage: number;
   prix_gros: number;
+  prix_commercial?: number | null;
+  prix_commercial_2?: number | null;
   prix_vente_pourcentage: number;
   prix_vente: number;
   prix_vente_2?: number;
@@ -424,6 +430,8 @@ export interface CreateProductData {
   prix_gros_pourcentage?: number;
   prix_vente_pourcentage?: number;
   prix_vente_2?: number;
+  prix_commercial?: number | null;
+  prix_commercial_2?: number | null;
   readonly prix_vente_3?: number;
   est_service?: boolean;
   rappel_non_calcule?: boolean;
@@ -453,6 +461,8 @@ export interface ContactGroup {
 }
 
 export interface Contact {
+  is_commercial?: boolean | number;
+  commercial_id?: number | null;
   id: number;
   reference?: string; // Référence auto-générée
   societe?: string | null;
@@ -615,6 +625,10 @@ export interface CreateVehiculeData {
 
 // Types pour les bons
 export interface Bon {
+  is_commercial?: boolean | number;
+  commercial_id?: number | null;
+  commercial_projet_id?: number | null;
+  commercial_price_tier?: 'commercial' | 'commercial2' | 'gros' | 'vente';
   /** Sortie / avoir sold to a supplier (bons « vendre au fournisseur »). */
   vendre_au_fournisseur?: boolean | number | null;
   id: number;

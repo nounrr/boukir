@@ -6,7 +6,7 @@ import express from 'express';
 import pool from '../db/pool.js';
 import { verifyToken, forbidRoles } from '../middleware/auth.js';
 import { canManageBon, canValidate } from '../utils/permissions.js';
-import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, mergeStockDeltaMaps, toBaseStockItems } from '../utils/stock.js';
+import { applyStockDeltas, reconcileBonStockSnapshots, attachLatestStockLots, buildStockDeltaMaps, mergeStockDeltaMaps, toCurrentStockItems } from '../utils/stock.js';
 
 const router = express.Router();
 
@@ -36,9 +36,9 @@ async function ensureInclusEnCaisseColumn() {
 ensureInclusEnCaisseColumn();
 
 const averageSnapshotCoutRevientExpr = (itemAlias) => `COALESCE((
-  SELECT SUM(COALESCE(ps_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
+  SELECT SUM(COALESCE(ci_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
   FROM product_snapshot ps_avg
-  JOIN commande_items ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
+  JOIN inventory_cost_quantities ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
   WHERE ps_avg.product_id = ${itemAlias}.product_id
     AND ((COALESCE(${itemAlias}.variant_id, ps.variant_id) IS NULL AND ps_avg.variant_id IS NULL)
       OR ps_avg.variant_id <=> COALESCE(${itemAlias}.variant_id, ps.variant_id))
@@ -247,7 +247,7 @@ router.post('/', verifyToken, forbidRoles('ChefChauffeur'), async (req, res) => 
     // Stock (nouvelle règle): AvoirFournisseur => retire du stock dès la création (inverse de commande)
     // Sauf si créé directement en "Annulé".
     if (st !== 'Annulé') {
-      const stockItems = await toBaseStockItems(connection, items);
+      const stockItems = await toCurrentStockItems(connection, items);
       const deltas = buildStockDeltaMaps(stockItems, -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Deduct snapshot quantities (returning to supplier)
@@ -388,7 +388,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         date_creation = ?, fournisseur_id = ?, phone = ?, lieu_chargement = ?, adresse_livraison = ?, montant_total = ?, statut = ?, isNotCalculated = ?
       WHERE id = ?
     `, [date_creation, fId, phone, lieu, adresseLiv, montant_total, st, isNotCalculated, id]);
-    items = await attachLatestStockLots(connection, items);
+    items = await attachLatestStockLots(connection, items, oldItemsStock);
 
     await connection.execute('DELETE FROM avoir_fournisseur_items WHERE avoir_fournisseur_id = ?', [id]);
 
@@ -419,35 +419,14 @@ router.put('/:id', verifyToken, async (req, res) => {
 
     // Stock: annuler l'effet des anciens items (si pas Annulé), puis appliquer les nouveaux (si pas Annulé)
     // AvoirFournisseur => effet = -quantite au stock
+    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock);
+    const newStockItems = await toCurrentStockItems(connection, items);
+    const previousMoves = oldStatut !== 'Annulé';
+    const nextMoves = st !== 'Annulé';
     const deltas = buildStockDeltaMaps([], 1);
-    if (oldStatut !== 'Annulé') {
-      // On remet le stock (inverse de l'effet appliqué)
-      const oldStockItems = await toBaseStockItems(connection, oldItemsStock);
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, +1));
-      // Restore old snapshot quantities
-      for (const oldItem of oldStockItems) {
-        if (oldItem.product_snapshot_id) {
-          await connection.execute(
-            'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?',
-            [Number(oldItem.quantite) || 0, oldItem.product_snapshot_id]
-          );
-        }
-      }
-    }
-    if (st !== 'Annulé') {
-      // On retire le stock selon les nouveaux items
-      const newStockItems = await toBaseStockItems(connection, items);
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, -1));
-      // Deduct new snapshot quantities
-      for (const item of newStockItems) {
-        if (item.product_snapshot_id) {
-          await connection.execute(
-            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
-            [Number(item.quantite) || 0, item.product_snapshot_id]
-          );
-        }
-      }
-    }
+    if (previousMoves) mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, +1));
+    if (nextMoves) mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, -1));
+    await reconcileBonStockSnapshots(connection, oldStockItems, newStockItems, { multiplier: -1, previousMoves, nextMoves });
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'avoirs_fournisseur', id, req.body?.numero_gerant, req.user);
@@ -538,7 +517,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM avoir_fournisseur_items WHERE avoir_fournisseur_id = ?',
         [id]
       );
-      const itemsStock = await toBaseStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows);
       const deltas = buildStockDeltaMaps(itemsStock, enteringCancelled ? +1 : -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Snapshot: cancel avoir_fournisseur = restore snapshot (+), uncancel = deduct (-)
@@ -620,7 +599,7 @@ router.delete('/:id', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM avoir_fournisseur_items WHERE avoir_fournisseur_id = ?',
         [id]
       );
-      const itemsStock = await toBaseStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows);
       // Reverse: avoir creation removed stock, so delete must add it back
       const deltas = buildStockDeltaMaps(itemsStock, +1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { readFile } from 'node:fs/promises';
 import pool from '../db/pool.js';
 import { ensureCommandeStockAppliedColumn, findLegacyPendingCommandes, releaseLegacyPendingCommandes } from '../utils/commandeStock.js';
 
@@ -25,9 +26,19 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       await connection.query(`CREATE TABLE \`${fixture}\`.\`${table}\` LIKE \`${sourceDb}\`.\`${table}\``);
     }
     await connection.query('USE `' + fixture + '`');
+    // The local source schema may predate the production inventory baseline.
+    // Apply only its schema migrations inside this disposable database.
+    for (const migration of ['2026-11-18-base-unit-precision.sql', '2026-12-06-inventory-count-stock-baseline.sql', '2026-12-07-purchase-cost-validation.sql']) {
+      const sql = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
+      for (const statement of sql.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean)) {
+        const alteredTable = /^ALTER TABLE (\w+)/i.exec(statement)?.[1];
+        if (alteredTable && !tables.some(row => row.TABLE_NAME === alteredTable)) continue;
+        await connection.query(statement);
+      }
+    }
     pool.query = connection.query.bind(connection); pool.execute = connection.execute.bind(connection);
     pool.getConnection = async () => ({ query: connection.query.bind(connection), execute: connection.execute.bind(connection), beginTransaction: connection.beginTransaction.bind(connection), commit: connection.commit.bind(connection), rollback: connection.rollback.bind(connection), release() {} });
-    const routes = { Commande: 'commandes', Sortie: 'sorties', Comptant: 'comptant', Avoir: 'avoirs_client' };
+    const routes = { Commande: 'commandes', Sortie: 'sorties', Comptant: 'comptant', Avoir: 'avoirs_client', AvoirComptant: 'avoirs_comptant', AvoirFournisseur: 'avoirs_fournisseur' };
     const app = express(); app.use(express.json());
     app.use((req, _res, next) => { req.user = { _currentUserValidated: true, id: 1, role: 'PDG' }; next(); });
     for (const path of Object.values(routes)) {
@@ -202,8 +213,27 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       const mlLine = (quantite) => line(roll.id, quantite, { unit_id: unit.insertId, product_snapshot_id: roll.lots[0] });
       const sale = await call(type, 'POST', payload([mlLine(3)]));
       close(await stock(roll.id), 0.78, `${type}: 3 ML sold`);
+      await call(type, 'PUT', payload([mlLine(0.84), { ...mlLine(2.16), is_indisponible: true }]), sale.id);
+      close(await stock(roll.id), 0.78, `${type}: legacy available/unavailable split still totals 3 ML`);
       await call(type, 'PUT', payload([mlLine(5)]), sale.id);
       close(await stock(roll.id), 0.74, `${type}: edited to 5 ML`);
+      // Editing an existing line must restore its OLD unit before consuming
+      // the NEW unit; replaying the same save must not consume it twice.
+      const baseLine = (quantite) => line(roll.id, quantite, { product_snapshot_id: roll.lots[0] });
+      await call(type, 'PUT', payload([baseLine(0.5)]), sale.id);
+      close(await stock(roll.id), 0.34, `${type}: change 5 ML to 0.5 base unit`);
+      await call(type, 'PUT', payload([baseLine(0.5)]), sale.id);
+      close(await stock(roll.id), 0.34, `${type}: repeat identical base-unit save`);
+      await call(type, 'PUT', payload([mlLine(10)]), sale.id);
+      close(await stock(roll.id), 0.64, `${type}: change base unit back to 10 ML`);
+      const [pack] = await connection.query("INSERT INTO product_units (product_id,unit_name,conversion_factor,prix_vente,is_default) VALUES (?, 'Pack 2', 2, 20, 0)", [roll.id]);
+      await call(type, 'PUT', payload([line(roll.id, 0.25, { unit_id: pack.insertId, product_snapshot_id: roll.lots[0] })]), sale.id);
+      close(await stock(roll.id), 0.34, `${type}: change between two non-base units`);
+      const [baseUnit] = await connection.query("INSERT INTO product_units (product_id,unit_name,conversion_factor,prix_vente,is_default) VALUES (?, 'Base', 50, 10, 1)", [roll.id]);
+      await call(type, 'PUT', payload([line(roll.id, 0.5, { unit_id: baseUnit.insertId, product_snapshot_id: roll.lots[0] })]), sale.id);
+      close(await stock(roll.id), 0.34, `${type}: explicit default unit counts as base`);
+      await call(type, 'PUT', payload([mlLine(5)]), sale.id);
+      close(await stock(roll.id), 0.74, `${type}: return to 5 ML before cancellation`);
       await setStatus(type, sale.id, 'Annulé');
       close(await stock(roll.id), 0.84, `${type}: cancelled ML sale`);
       await setStatus(type, sale.id, 'En attente');
@@ -223,6 +253,74 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       await call(type, 'DELETE', undefined, rolls.id);
       close(await stock(roll.id), 0.84, `${type}: mixed bon deleted`);
     }
+    // Reproduce CMD6025: old purchase quantities were replaced by the count,
+    // then a later cancellation incorrectly deducted those quantities again.
+    const counted = await seed(0);
+    const oldPurchase = await call('Commande', 'POST', payload([line(counted.id, 50)]));
+    await connection.query("UPDATE bons_commande SET created_at='2026-12-05 12:00:00' WHERE id=?", [oldPurchase.id]);
+    await connection.query('UPDATE product_snapshot SET quantite=0 WHERE product_id=?', [counted.id]);
+    const [countLot] = await connection.query('INSERT INTO product_snapshot (product_id,quantite,en_validation) VALUES (?,50,1)', [counted.id]);
+    const [countRun] = await connection.query("INSERT INTO inventory_count_stock_runs (session_id,applied_at) VALUES (999999,'2026-12-07 00:11:40')");
+    await connection.query('INSERT INTO inventory_count_stock_baselines (snapshot_id,run_id,product_id,variant_id,quantity,average_cost) VALUES (?,?,?,NULL,50,5)', [countLot.insertId,countRun.insertId,counted.id]);
+    await setStatus('Commande', oldPurchase.id, 'Annulé');
+    close(await stock(counted.id), 50, 'old purchase cancellation preserves counted stock');
+    await setStatus('Commande', oldPurchase.id, 'En attente');
+    close(await stock(counted.id), 50, 'old purchase reactivation does not add counted stock twice');
+    await call('Commande', 'DELETE', undefined, oldPurchase.id);
+    close(await stock(counted.id), 50, 'old purchase deletion preserves counted stock');
+    const newPurchase = await call('Commande', 'POST', payload([line(counted.id, 20)]));
+    close(await stock(counted.id), 70, 'new purchase after count adds stock');
+    await setStatus('Commande', newPurchase.id, 'Annulé');
+    close(await stock(counted.id), 50, 'new purchase cancellation still deducts stock');
+    // Regression: an old 45-unit bon saved as paid after a zero count must
+    // stay at zero, even when its old line had NULL or a superseded lot.
+    for (const type of ['Comptant', 'Sortie', 'Avoir', 'AvoirComptant', 'AvoirFournisseur']) {
+      const sign = ['Avoir', 'AvoirComptant'].includes(type) ? 1 : -1;
+      const table = { Comptant: ['comptant_items', 'bon_comptant_id'], Sortie: ['sortie_items', 'bon_sortie_id'], Avoir: ['avoir_client_items', 'avoir_client_id'], AvoirComptant: ['avoir_comptant_items', 'avoir_comptant_id'], AvoirFournisseur: ['avoir_fournisseur_items', 'avoir_fournisseur_id'] }[type];
+      for (const missingLot of [true, false]) {
+        const entity = await seed(100, [100]);
+        const oldLine = line(entity.id, 45, { product_snapshot_id: entity.lots[0] });
+        const doc = await call(type, 'POST', payload([oldLine], type === 'Comptant' ? { non_paye: true } : {}));
+        if (missingLot) await connection.query(`UPDATE ${table[0]} SET product_snapshot_id=NULL WHERE ${table[1]}=?`, [doc.id]);
+        await connection.query('UPDATE product_snapshot SET quantite=0 WHERE product_id=?', [entity.id]);
+        await connection.query('UPDATE products SET quantite=0 WHERE id=?', [entity.id]);
+        const [count] = await connection.query('INSERT INTO product_snapshot (product_id,quantite,cout_revient,en_validation) VALUES (?,0,5,1)', [entity.id]);
+        await connection.query('INSERT INTO inventory_count_stock_baselines (snapshot_id,run_id,product_id,variant_id,quantity,average_cost) VALUES (?,?,?,NULL,0,5)', [count.insertId,countRun.insertId,entity.id]);
+        const currentLine = q => line(entity.id, q, { product_snapshot_id: count.insertId });
+        for (let repeat=0; repeat<2; repeat++) {
+          await call(type, 'PUT', payload([currentLine(45)], { non_paye: false }), doc.id);
+          close(await stock(entity.id), 0, `${type}: same save after count, missing=${missingLot}`);
+          assert.equal(await lotQuantity(entity.lots[0]), 0, 'obsolete lot stays absorbed by count');
+        }
+        await call(type, 'PUT', payload([currentLine(20), currentLine(25)]), doc.id);
+        close(await stock(entity.id), 0, `${type}: splitting unchanged quantity is neutral`);
+        await call(type, 'PUT', payload([currentLine(50)]), doc.id);
+        close(await stock(entity.id), sign*5, `${type}: only five extra units move stock`);
+        await setStatus(type, doc.id, 'Annulé');
+        close(await stock(entity.id), -sign*45, `${type}: cancellation updates current lots and catalogue equally`);
+        await setStatus(type, doc.id, 'En attente');
+        close(await stock(entity.id), sign*5, `${type}: reactivation exactly reverses cancellation`);
+        await call(type, 'DELETE', undefined, doc.id);
+        close(await stock(entity.id), -sign*45, `${type}: deletion keeps stock and lots aligned`);
+      }
+    }
+    // Validation changes purchase prices/availability, not quantities already
+    // booked by pending purchases and unavailable internal bons.
+    const validationProduct = await seed(0, [0]);
+    await call('Comptant', 'POST', payload([line(validationProduct.id, 45, { is_indisponible: true })]));
+    await connection.query('UPDATE products SET quantite=0 WHERE id=?', [validationProduct.id]);
+    await connection.query('UPDATE product_snapshot SET quantite=0 WHERE product_id=?', [validationProduct.id]);
+    const [validationBaseline] = await connection.query('INSERT INTO product_snapshot (product_id,quantite,cout_revient,en_validation) VALUES (?,0,5,1)', [validationProduct.id]);
+    await connection.query('INSERT INTO inventory_count_stock_baselines (snapshot_id,run_id,product_id,quantity,average_cost) VALUES (?,?,?,0,5)', [validationBaseline.insertId,countRun.insertId,validationProduct.id]);
+    const incomingPurchase = await call('Commande', 'POST', payload([line(validationProduct.id, 60)]));
+    close(await stock(validationProduct.id), 60, 'pending purchase quantity is already available');
+    await setStatus('Commande', incomingPurchase.id, 'Validé');
+    close(await stock(validationProduct.id), 60, 'validation never deducts old unavailable counted sales');
+    await call('Sortie', 'POST', payload([line(validationProduct.id, 15, { is_indisponible: true })]));
+    close(await stock(validationProduct.id), 45, 'new unavailable sale already deducted');
+    await setStatus('Commande', incomingPurchase.id, 'En attente');
+    await setStatus('Commande', incomingPurchase.id, 'Validé');
+    close(await stock(validationProduct.id), 45, 'revalidation does not deduct current unavailable sales twice');
     console.log('STOCK_LIFECYCLE_PASSED');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));

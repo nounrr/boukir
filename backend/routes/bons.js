@@ -1,3 +1,4 @@
+import { ensureCommercialSalesSchema, commercialFlag, requireCommercialBonAccess } from '../utils/commercialSales.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
 import express from 'express';
 import { buildAdvancedBonFilters } from '../utils/bonAdvancedFilters.js';
@@ -8,6 +9,17 @@ import { parseSaisieUpdate } from '../utils/bonSaisie.js';
 import { attachContactHistoryModification } from '../utils/contactHistoryModification.js';
 
 const router = express.Router();
+router.use(async (req, res, next) => {
+  try {
+    const parts = req.path.split('/').filter(Boolean).map(part => decodeURIComponent(part));
+    if (parts[0]?.toLowerCase() === 'sortie') {
+      await ensureCommercialSalesSchema();
+      const id = Number(parts[1]);
+      if (Number.isSafeInteger(id) && id > 0) await requireCommercialBonAccess(pool, id, req.user);
+    }
+    next();
+  } catch (error) { res.status(error.status || 500).json({ message: error.message }); }
+});
 
 router.get('/:type/:id/modification', async (req, res, next) => {
   if (!req.user?.role || req.user.type_compte != null) {
@@ -53,9 +65,9 @@ const averageSnapshotCoutRevientExpr = (
   variantAlias = 'pv',
   includeHistoricalAverage = true
 ) => `(CASE WHEN COALESCE(${productAlias}.est_service, 0) = 1 THEN 0 ELSE COALESCE(${includeHistoricalAverage ? `(
-  SELECT SUM(COALESCE(ps_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
+  SELECT SUM(COALESCE(ci_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
   FROM product_snapshot ps_avg
-  JOIN commande_items ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
+  JOIN inventory_cost_quantities ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
   WHERE ps_avg.product_id = ${itemAlias}.product_id
     AND ((COALESCE(${itemAlias}.variant_id, ${snapshotAlias}.variant_id) IS NULL AND ps_avg.variant_id IS NULL)
       OR ps_avg.variant_id <=> COALESCE(${itemAlias}.variant_id, ${snapshotAlias}.variant_id))
@@ -368,9 +380,9 @@ async function loadAverageSnapshotCosts(items) {
     `SELECT
        ps.product_id,
        ps.variant_id,
-       SUM(COALESCE(ps.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient
+       SUM(COALESCE(ci.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient
      FROM product_snapshot ps
-     JOIN commande_items ci ON ci.product_snapshot_id = ps.id
+     JOIN inventory_cost_quantities ci ON ci.product_snapshot_id = ps.id
      WHERE ps.product_id IN (?)
        AND ci.quantite IS NOT NULL
        AND ci.quantite <> 0
@@ -396,7 +408,8 @@ function applyAverageSnapshotCosts(items, averageCosts) {
   }
 }
 
-async function getBonRowsForContext(type) {
+async function getBonRowsForContext(type, user) {
+  if (type === 'Sortie') await ensureCommercialSalesSchema();
   if (type === 'Ecommerce') return getEcommerceRowsForContext();
 
   const cfg = bonPagedConfigs[type];
@@ -407,13 +420,14 @@ async function getBonRowsForContext(type) {
     `SELECT b.*, ${cfg.selectExtra}, ${buildItemsSql(cfg)}
      FROM ${cfg.table} b
      ${cfg.joins}
+     ${type === 'Sortie' && (user?.role !== 'PDG' || user?.type_compte != null) ? 'WHERE COALESCE(b.is_commercial, 0) = 0' : ''}
      ORDER BY ${orderExpr} DESC, b.id DESC`
   );
 
   return rows.map((row) => ({
     ...row,
     type: cfg.type,
-    numero: row.numero || `${cfg.prefix}${String(row.id).padStart(2, '0')}`,
+    numero: cfg.type === 'Sortie' && commercialFlag(row.is_commercial) ? `BCL${String(row.id).padStart(2, '0')}` : row.numero || `${cfg.prefix}${String(row.id).padStart(2, '0')}`,
     items: parseJsonArray(row.items),
   }));
 }
@@ -476,10 +490,10 @@ async function getEcommerceRowsForContext() {
   }));
 }
 
-router.get('/context/caisse', async (_req, res) => {
+router.get('/context/caisse', async (req, res) => {
   try {
     const [sorties, comptants, commandes, avoirsClient, avoirsFournisseur, ecommerceOrders, avoirsEcommerce] = await Promise.all([
-      getBonRowsForContext('Sortie'),
+      getBonRowsForContext('Sortie', req.user),
       getBonRowsForContext('Comptant'),
       getBonRowsForContext('Commande'),
       getBonRowsForContext('Avoir'),
@@ -495,10 +509,10 @@ router.get('/context/caisse', async (_req, res) => {
   }
 });
 
-router.get('/context/remises', async (_req, res) => {
+router.get('/context/remises', async (req, res) => {
   try {
     const [sorties, comptants, ecommerceOrders, commandes] = await Promise.all([
-      getBonRowsForContext('Sortie'),
+      getBonRowsForContext('Sortie', req.user),
       getBonRowsForContext('Comptant'),
       getBonRowsForContext('Ecommerce'),
       getBonRowsForContext('Commande'),
@@ -511,11 +525,11 @@ router.get('/context/remises', async (_req, res) => {
   }
 });
 
-router.get('/context/reports', async (_req, res) => {
+router.get('/context/reports', async (req, res) => {
   try {
     const [comptants, sorties, commandes, vehicules, avoirsClient, avoirsFournisseur] = await Promise.all([
       getBonRowsForContext('Comptant'),
-      getBonRowsForContext('Sortie'),
+      getBonRowsForContext('Sortie', req.user),
       getBonRowsForContext('Commande'),
       getBonRowsForContext('Vehicule'),
       getBonRowsForContext('Avoir'),
@@ -529,10 +543,10 @@ router.get('/context/reports', async (_req, res) => {
   }
 });
 
-router.get('/context/payment-print', async (_req, res) => {
+router.get('/context/payment-print', async (req, res) => {
   try {
     const [sorties, comptants, commandes, avoirsClient, avoirsFournisseur] = await Promise.all([
-      getBonRowsForContext('Sortie'),
+      getBonRowsForContext('Sortie', req.user),
       getBonRowsForContext('Comptant'),
       getBonRowsForContext('Commande'),
       getBonRowsForContext('Avoir'),
@@ -563,6 +577,7 @@ router.get('/remises/client/:clientId', async (req, res) => {
          LEFT JOIN contacts c ON c.id = b.client_id
          LEFT JOIN vehicules v ON v.id = b.vehicule_id
          WHERE b.client_id = ?
+           ${req.user?.role === 'PDG' && req.user?.type_compte == null ? '' : 'AND COALESCE(b.is_commercial, 0) = 0'}
          ORDER BY COALESCE(b.date_creation, b.created_at) DESC, b.id DESC`,
         [clientId]
       ),
@@ -893,6 +908,7 @@ router.get('/price-history', async (req, res) => {
           FROM bons_sortie b
           JOIN sortie_items i ON i.bon_sortie_id = b.id
           WHERE b.client_id = ? AND COALESCE(b.vendre_au_fournisseur, 0) = 0
+            ${req.user?.role === 'PDG' && req.user?.type_compte == null ? '' : 'AND COALESCE(b.is_commercial, 0) = 0'}
           ORDER BY b.date_creation DESC, b.id DESC, i.id DESC
         `, [contactId]),
         pool.query(`
@@ -938,6 +954,7 @@ router.get('/paged/:type', async (req, res) => {
     const search = String(req.query.search || '').trim();
     const statuses = parseCsv(req.query.status);
     const paymentState = String(req.query.paymentState || '').trim();
+    const searchPrefix = type === 'Sortie' && paymentState === 'commercial' ? 'BCL' : cfg.prefix;
 
     const whereParts = [];
     const params = [];
@@ -968,10 +985,10 @@ router.get('/paged/:type', async (req, res) => {
       )`);
       params.push(
         like,
-        cfg.prefix, like,
-        cfg.prefix, like,
-        cfg.prefix, like,
-        cfg.prefix, like,
+        searchPrefix, like,
+        searchPrefix, like,
+        searchPrefix, like,
+        searchPrefix, like,
         like,
         like,
         like,
@@ -987,12 +1004,21 @@ router.get('/paged/:type', async (req, res) => {
       params.push(...statuses);
     }
 
-    if (type === 'Comptant') {
+    if (type === 'Charge') { const { chargeSchemaReady } = await import('./charges.js'); await chargeSchemaReady; }
+    if (type === 'Comptant' || type === 'Charge') {
       if (paymentState === 'unpaid') {
         whereParts.push(`COALESCE(b.non_paye, 0) = 1 AND LOWER(COALESCE(b.statut, '')) <> 'avoir'`);
       } else if (paymentState === 'paid') {
         whereParts.push(`COALESCE(b.non_paye, 0) <> 1`);
       }
+    }
+
+    if (type === 'Sortie') {
+      await ensureCommercialSalesSchema();
+      if (paymentState === 'commercial') {
+        if (req.user?.role !== 'PDG' || req.user?.type_compte != null) return res.status(403).json({ message: 'Les bons commerciaux sont réservés au PDG.' });
+        whereParts.push('COALESCE(b.is_commercial, 0) = 1');
+      } else if (paymentState === 'normal_sortie' || req.user?.role !== 'PDG' || req.user?.type_compte != null) whereParts.push('COALESCE(b.is_commercial, 0) = 0');
     }
 
     if (type === 'Sortie' && paymentState === 'vendre_fournisseur') {
@@ -1108,7 +1134,7 @@ router.get('/paged/:type', async (req, res) => {
       return {
         ...row,
         type: cfg.type,
-        numero: row.numero || `${cfg.prefix}${String(row.id).padStart(2, '0')}`,
+        numero: cfg.type === 'Sortie' && commercialFlag(row.is_commercial) ? `BCL${String(row.id).padStart(2, '0')}` : row.numero || `${cfg.prefix}${String(row.id).padStart(2, '0')}`,
         livraisons: livraisonsByBonId.get(row.id) || [],
       };
     });

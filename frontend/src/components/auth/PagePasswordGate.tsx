@@ -39,7 +39,7 @@ type Props = {
 
 /**
  * Popup de re-saisie du mot de passe avant d'entrer sur une page sensible
- * avec un mot de passe personnel distinct de celui du compte.
+ * avec le mot de passe du compte, sauf pour le PDG qui conserve un code distinct.
  */
 const PagePasswordGate = ({
   gateKey,

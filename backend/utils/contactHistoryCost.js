@@ -1,9 +1,9 @@
 // History costs are per selected sale unit, just like prix_unitaire.
 // The weighted snapshot cost remains in the product's base unit until conversion.
 export const historyItemCostExpr = (itemAlias, { snapshotAlias = 'ps' } = {}) => `(COALESCE((
-  SELECT SUM(COALESCE(ps_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
+  SELECT SUM(COALESCE(ci_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
   FROM product_snapshot ps_avg
-  JOIN commande_items ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
+  JOIN inventory_cost_quantities ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
   WHERE ps_avg.product_id = ${itemAlias}.product_id
     AND ((${snapshotAlias ? `COALESCE(${itemAlias}.variant_id, ${snapshotAlias}.variant_id)` : `${itemAlias}.variant_id`} IS NULL AND ps_avg.variant_id IS NULL)
       OR ps_avg.variant_id <=> ${snapshotAlias ? `COALESCE(${itemAlias}.variant_id, ${snapshotAlias}.variant_id)` : `${itemAlias}.variant_id`})

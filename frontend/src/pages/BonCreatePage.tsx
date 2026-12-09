@@ -1,3 +1,4 @@
+import { useAuth } from '../hooks/redux';
 import { useCallback, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import BonFormModal from '../components/BonFormModal';
@@ -21,6 +22,8 @@ type CreateTab =
   | 'Ecommerce';
 
 const normalizeTab = (tab: string): CreateTab => {
+  if (tab === 'Commercial') return 'Sortie';
+  if (tab === 'ChargeNonPaye') return 'Charge';
   if (tab === 'ComptantNonPaye') return 'Comptant';
   if (tab === 'VendreFournisseur') return 'Sortie';
   if (tab === 'AvoirVendreFournisseur') return 'Avoir';
@@ -29,6 +32,7 @@ const normalizeTab = (tab: string): CreateTab => {
 
 const BonCreatePage = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const location = useLocation();
   const { type, id } = useParams<{ type: string; id?: string }>();
 
@@ -68,6 +72,8 @@ const BonCreatePage = () => {
     },
     [currentTab, goBackToList, isEditMode]
   );
+
+  if ((type === 'Commercial' || Number(initialValues?.is_commercial) === 1) && user?.role !== 'PDG') return <p role="alert" className="p-6 text-red-700">Les bons commerciaux sont réservés au PDG.</p>;
 
   if (isEditMode && !initialValues) {
     return (
@@ -109,6 +115,10 @@ const BonCreatePage = () => {
       isOpen={true}
       onClose={goBackToList}
       currentTab={currentTab as any}
+      commercialMode={type === 'Commercial'}
+      defaultCommercialClientId={(location.state as any)?.defaultCommercialClientId}
+      defaultCommercialId={(location.state as any)?.defaultCommercialId}
+      defaultChargeNonPaye={type === 'ChargeNonPaye'}
       comptantPartialPaymentMode={isUnpaidComptantTab ? 'required' : 'hidden'}
       defaultVendreAuFournisseur={defaultVendreAuFournisseur}
       initialValues={initialValues}

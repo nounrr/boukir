@@ -6,7 +6,8 @@ import { stockSnapshotEligibilitySql } from './stockSnapshotEligibility.js';
 test('cancelled and pending purchase snapshots never supply the latest stock price or quantity', () => {
   const db=new DatabaseSync(':memory:');
   try {
-    db.exec(`CREATE TABLE bons_commande (id INTEGER PRIMARY KEY,statut TEXT);
+    db.exec(`CREATE TABLE inventory_count_stock_baselines (snapshot_id INTEGER, product_id INTEGER, variant_id INTEGER);
+      CREATE TABLE bons_commande (id INTEGER PRIMARY KEY,statut TEXT);
       CREATE TABLE product_snapshot (id INTEGER PRIMARY KEY,product_id INTEGER,variant_id INTEGER,bon_commande_id INTEGER,prix_achat REAL,quantite REAL,en_validation INTEGER,created_at TEXT);
       INSERT INTO bons_commande VALUES (3571,'Validé'),(5433,'Annulé'),(6000,'En attente');
       INSERT INTO product_snapshot VALUES

@@ -18,7 +18,7 @@ import {
   comptantRemisePaymentGroupId,
   syncComptantRemisePayment,
 } from '../utils/comptantRemisePayment.js';
-import { applyStockDeltas, attachLatestStockLots, bonMovesStock, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps, toBaseStockItems } from '../utils/stock.js';
+import { applyStockDeltas, reconcileBonStockSnapshots, attachLatestStockLots, bonMovesStock, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps, toCurrentStockItems } from '../utils/stock.js';
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import { normalizeComptantModePaiement } from '../utils/paymentModes.js';
@@ -34,9 +34,9 @@ import {
 const router = express.Router();
 
 const averageSnapshotCoutRevientExpr = (itemAlias) => `COALESCE((
-  SELECT SUM(COALESCE(ps_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
+  SELECT SUM(COALESCE(ci_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
   FROM product_snapshot ps_avg
-  JOIN commande_items ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
+  JOIN inventory_cost_quantities ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
   WHERE ps_avg.product_id = ${itemAlias}.product_id
     AND ((COALESCE(${itemAlias}.variant_id, ps.variant_id) IS NULL AND ps_avg.variant_id IS NULL)
       OR ps_avg.variant_id <=> COALESCE(${itemAlias}.variant_id, ps.variant_id))
@@ -1085,7 +1085,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     // Stock: Comptant => retire du stock dès la création (même "En attente")
     // Sauf si statut = "Annulé".
     if (st !== 'Annulé') {
-      const stockItems = await toBaseStockItems(connection, items);
+      const stockItems = await toCurrentStockItems(connection, items);
       const deltas = buildStockDeltaMaps(stockItems, -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? created_by ?? null);
       await decrementSnapshotQuantities(connection, stockItems);
@@ -1287,7 +1287,7 @@ router.put('/:id', async (req, res) => {
       });
     }
 
-    items = await attachLatestStockLots(connection, items);
+    items = await attachLatestStockLots(connection, items, oldItemsStock);
     const remiseExterneUpd = Number(resolved.remise_is_client) === 0
       && Number.isFinite(Number(resolved.remise_id))
       && Number(resolved.remise_id) > 0;
@@ -1469,35 +1469,14 @@ router.put('/:id', async (req, res) => {
 
     // Stock: Comptant => effet = -quantite au stock
     // On annule l'effet des anciens items (si pas Annulé), puis on applique les nouveaux (si pas Annulé)
+    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock);
+    const newStockItems = await toCurrentStockItems(connection, items);
+    const previousMoves = bonMovesStock(oldStatut);
+    const nextMoves = bonMovesStock(st);
     const deltas = buildStockDeltaMaps([], 1);
-    if (bonMovesStock(oldStatut)) {
-      // revert old: add back
-      const oldStockItems = await toBaseStockItems(connection, oldItemsStock);
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, +1));
-      // Restore old snapshot quantities
-      for (const oldItem of oldStockItems) {
-        if (oldItem.product_snapshot_id) {
-          await connection.execute(
-            'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?',
-            [Number(oldItem.quantite) || 0, oldItem.product_snapshot_id]
-          );
-        }
-      }
-    }
-    if (bonMovesStock(st)) {
-      // apply new: subtract
-      const newStockItems = await toBaseStockItems(connection, items);
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, -1));
-      // Deduct new snapshot quantities
-      for (const item of newStockItems) {
-        if (item.product_snapshot_id) {
-          await connection.execute(
-            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
-            [Number(item.quantite) || 0, item.product_snapshot_id]
-          );
-        }
-      }
-    }
+    if (previousMoves) mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, +1));
+    if (nextMoves) mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, -1));
+    await reconcileBonStockSnapshots(connection, oldStockItems, newStockItems, { multiplier: -1, previousMoves, nextMoves });
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'bons_comptant', id, req.body?.numero_gerant, req.user);
@@ -1540,7 +1519,7 @@ router.delete('/:id', async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM comptant_items WHERE bon_comptant_id = ?',
         [id]
       );
-      const itemsStock = await toBaseStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows);
       // Delete should restore stock
       const deltas = buildStockDeltaMaps(itemsStock, +1);
       await applyStockDeltas(connection, deltas, null);
@@ -1668,7 +1647,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM comptant_items WHERE bon_comptant_id = ?',
         [id]
       );
-      const itemsStock = await toBaseStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows);
       const deltas = buildStockDeltaMaps(itemsStock, stockGivenBack ? +1 : -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Restore/deduct snapshot quantities on cancel/uncancel
@@ -1796,7 +1775,7 @@ router.post('/:id/mark-avoir', async (req, res) => {
     }
 
     // Stock: création d'un avoir (client) depuis comptant => on remet le stock (+)
-    const stockItems = await toBaseStockItems(connection, items);
+    const stockItems = await toCurrentStockItems(connection, items);
     const deltas = buildStockDeltaMaps(stockItems, +1);
     await applyStockDeltas(connection, deltas, created_by ?? null);
     // Restore snapshot quantities

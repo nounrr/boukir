@@ -667,6 +667,8 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
     prix_gros_pourcentage: 15,
     prix_vente_pourcentage: 25,
     prix_vente_2: 0,
+    prix_commercial: '' as string | number,
+    prix_commercial_2: '' as string | number,
     est_service: false,
     rappel_non_calcule: false,
     non_stockable: defaultNonStockable,
@@ -727,6 +729,8 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           prix_vente: toNonNegativeNum(variant?.prix_vente),
           prix_vente_pourcentage: derivePct(variant?.prix_vente, prixAchat, toNonNegativeNum(variant?.prix_vente_pourcentage)),
           prix_vente_2: toNonNegativeNum(variant?.prix_vente_2 ?? 0),
+          prix_commercial: variant?.prix_commercial ?? '',
+          prix_commercial_2: variant?.prix_commercial_2 ?? '',
           stock_quantity: shownStock(variant, 'stock_quantity'),
           remise_client: toNonNegativeNum(variant?.remise_client ?? 0),
           remise_artisan: toNonNegativeNum(variant?.remise_artisan ?? 0),
@@ -817,6 +821,8 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           prix_gros_pourcentage: derivePct((baseEdit as any).prix_gros, (baseEdit as any).prix_achat, toNonNegativeNum((baseEdit as any).prix_gros_pourcentage ?? 10)),
           prix_vente_pourcentage: derivePct((baseEdit as any).prix_vente, (baseEdit as any).prix_achat, toNonNegativeNum((baseEdit as any).prix_vente_pourcentage ?? 25)),
           prix_vente_2: toNonNegativeNum((baseEdit as any).prix_vente_2 ?? 0),
+          prix_commercial: (baseEdit as any).prix_commercial ?? '',
+          prix_commercial_2: (baseEdit as any).prix_commercial_2 ?? '',
           est_service: (baseEdit as any).est_service ?? false,
           rappel_non_calcule: (baseEdit as any).rappel_non_calcule ?? false,
           non_stockable: (baseEdit as any).non_stockable ?? false,
@@ -883,6 +889,10 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
         ? toNonNegativeNum(priceRaw.prix_vente)
         : (Number(dynamicPrices.prix_vente) || computed.prix_vente);
       const prixVente2Num = toNonNegativeNum((values as any).prix_vente_2 ?? 0);
+      if (currentUserRole === 'PDG') {
+        const invalidTariff = [values, ...(Array.isArray(values.variants) ? values.variants : [])].some((row: any) => ['prix_commercial', 'prix_commercial_2'].some(field => row[field] != null && row[field] !== '' && (!Number.isFinite(Number(row[field])) || Number(row[field]) < 0)));
+        if (invalidTariff) { showError('Les prix commerciaux doivent être positifs ou nuls.'); return; }
+      }
 
       const unit0 = Array.isArray(values.units) ? values.units[0] : undefined;
       const lockVariantPrixVente =
@@ -988,7 +998,11 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
             formData.append('prix_achat', String(prixAchatNum));
           }
           formData.append('cout_revient_pourcentage', String(crPctNum));
-          formData.append('prix_gros_pourcentage', String(pgPctNum));
+          if (currentUserRole === 'PDG') {
+            formData.append('prix_gros_pourcentage', String(pgPctNum));
+            formData.append('prix_commercial', String((values as any).prix_commercial ?? ''));
+            formData.append('prix_commercial_2', String((values as any).prix_commercial_2 ?? ''));
+          }
           formData.append('prix_vente_pourcentage', String(pvPctNum));
           formData.append('prix_vente', String(productPrixVenteNum));
           formData.append('prix_vente_2', String(prixVente2Num));
@@ -1013,7 +1027,10 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
           formData.append('base_unit', productData.base_unit || 'u');
 
           if (Array.isArray(productData.variants)) {
-            formData.append('variants', JSON.stringify(productData.variants));
+            formData.append('variants', JSON.stringify(productData.variants?.map((variant: any) => {
+              if (currentUserRole === 'PDG') return variant;
+              return Object.fromEntries(Object.entries(variant).filter(([key]) => !['prix_gros', 'prix_gros_pourcentage', 'prix_commercial', 'prix_commercial_2'].includes(key)));
+            })));
           }
           if (Array.isArray(productData.units)) {
             formData.append('units', JSON.stringify(productData.units));
@@ -1124,7 +1141,11 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
           if (kgNum !== null && kgNum !== undefined) formData.append('kg', String(kgNum));
           formData.append('prix_achat', String(prixAchatNum));
           formData.append('cout_revient_pourcentage', String(crPctNum));
-          formData.append('prix_gros_pourcentage', String(pgPctNum));
+          if (currentUserRole === 'PDG') {
+            formData.append('prix_gros_pourcentage', String(pgPctNum));
+            formData.append('prix_commercial', String((values as any).prix_commercial ?? ''));
+            formData.append('prix_commercial_2', String((values as any).prix_commercial_2 ?? ''));
+          }
           formData.append('prix_vente_pourcentage', String(pvPctNum));
           formData.append('prix_vente', String(productPrixVenteNum));
           formData.append('prix_vente_2', String(prixVente2Num));
@@ -1149,7 +1170,10 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
           formData.append('categorie_base', String((productData as any).categorie_base || 'Maison'));
           
           if (Array.isArray(productData.variants)) {
-            formData.append('variants', JSON.stringify(productData.variants));
+            formData.append('variants', JSON.stringify(productData.variants?.map((variant: any) => {
+              if (currentUserRole === 'PDG') return variant;
+              return Object.fromEntries(Object.entries(variant).filter(([key]) => !['prix_gros', 'prix_gros_pourcentage', 'prix_commercial', 'prix_commercial_2'].includes(key)));
+            })));
           }
           if (Array.isArray(productData.units)) {
             formData.append('units', JSON.stringify(productData.units));
@@ -2383,7 +2407,7 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
               </div>)}
 
               {/* Prix gros */}
-              {showInternalPrices && (<div className="space-y-2">
+              {currentUserRole === 'PDG' && (<div className="space-y-2">
                 <label htmlFor="prix_gros_pourcentage" className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">
                   Prix gros
                 </label>
@@ -2439,6 +2463,14 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
                   <div className="text-xs text-gray-500">DH</div>
                 </div>
               </div>)}
+
+              {currentUserRole === 'PDG' && (['prix_commercial', 'prix_commercial_2'] as const).map((field, index) => (
+                <div key={field} className="space-y-2">
+                  <label htmlFor={field} className="block text-xs font-semibold uppercase tracking-wide text-indigo-800">{index === 0 ? 'Prix commercial' : 'Prix commercial 2'}</label>
+                  <input id={field} name={field} type="number" min="0" step="0.000001" value={(formik.values as any)[field] ?? ''} onChange={e => formik.setFieldValue(field, e.target.value)} onBlur={formik.handleBlur} placeholder="Non défini" className="w-full rounded-xl border-2 border-indigo-100 bg-white px-3 py-2 text-right text-lg font-semibold text-gray-900 focus:border-indigo-500 focus:outline-none" />
+                  <p className="text-xs text-gray-500">DH · tarif réservé au PDG</p>
+                </div>
+              ))}
 
               {/* Prix de vente */}
               <div className="space-y-2">
@@ -2659,7 +2691,7 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
                                   { key: 'prix_vente_pourcentage', label: '% Vente' },
                                   { key: 'prix_vente_2', label: 'Prix Vente 2' },
                                   { key: 'prix_vente_3', label: 'Prix Vente 3 · PV2 − 3 %' },
-                                ].filter(({ key }) => showInternalPrices || !isInternalPriceField(key)).map(({ key, label }) => (
+                                ].filter(({ key }) => (currentUserRole === 'PDG' || !key.startsWith('prix_gros')) && (showInternalPrices || !isInternalPriceField(key))).map(({ key, label }) => (
                                   <div key={key}>
                                     <label className="block text-xs font-semibold text-gray-600 mb-1">{label}</label>
                                     <input
@@ -3440,7 +3472,7 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
                                               { key: 'prix_vente_pourcentage', label: '% Vente' },
                                               { key: 'prix_vente_2', label: 'Prix Vente 2' },
                                               { key: 'prix_vente_3', label: 'Prix Vente 3 · PV2 − 3 %' },
-                                            ].filter(({ key }) => showInternalPrices || !isInternalPriceField(key)).map(({ key, label }) => (
+                                            ].filter(({ key }) => (currentUserRole === 'PDG' || !key.startsWith('prix_gros')) && (showInternalPrices || !isInternalPriceField(key))).map(({ key, label }) => (
                                               <div key={key}>
                                                 <label className="block text-xs font-semibold text-gray-600 mb-1">{label}</label>
                                                 <input
@@ -3605,7 +3637,7 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
                             </div>)}
 
                             {/* Prix Gros */}
-                            {showInternalPrices && (<div className="flex gap-2">
+                            {currentUserRole === 'PDG' && (<div className="flex gap-2">
                               <div className="w-1/3">
                                 <label className="block text-xs font-medium text-gray-500 mb-1">% Gros</label>
                                 <input
@@ -3642,6 +3674,14 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
                           </div>
                           </VariantSection>
                           )}
+
+                          {currentUserRole === 'PDG' && <div className="grid grid-cols-1 gap-3 rounded-lg border border-indigo-100 bg-indigo-50/30 p-3 sm:grid-cols-2">
+                            {(['prix_commercial', 'prix_commercial_2'] as const).map((field, priceIndex) => <label key={field} className="block text-xs font-medium text-indigo-900">
+                              {priceIndex === 0 ? 'Prix commercial' : 'Prix commercial 2'}
+                              <input type="number" min="0" step="0.000001" value={(variant as any)[field] ?? ''} onChange={e => formik.setFieldValue(`variants.${index}.${field}`, e.target.value)} placeholder="Hériter du produit" className="mt-1 w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm text-gray-900" />
+                              <span className="mt-1 block text-[11px] text-slate-500">Vide : tarif du produit · 0 : tarif nul</span>
+                            </label>)}
+                          </div>}
 
                           {/* Remises */}
                           <VariantSection

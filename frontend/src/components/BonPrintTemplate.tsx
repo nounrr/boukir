@@ -545,6 +545,7 @@ const BonPrintTemplate: React.FC<BonPrintTemplateProps> = ({
               {(() => {
                 if (projectContext) return projectContext.title;
                 const t = bon?.type;
+                if (t === 'Sortie' && Number(bon?.is_commercial) === 1) return 'BON COMMERCIAL';
                 if (t === 'AvoirCharge') return 'AVOIR CHARGE';
                 if (t === 'Charge') return 'BON CHARGE';
                 return 'BON DEVIS';

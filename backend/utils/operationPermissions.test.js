@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { enforceOperationPermissions, normalizeOperationPermissions, operationForRequest, OPERATION_PERMISSIONS } from './operationPermissions.js';
+import { normalizePagePermissions, parsePagePermissionUpdate, PAGE_PERMISSION_COLUMNS } from './pagePermissionsRegistry.js';
+
+test('operation rights preserve existing access and allow explicit revocation, with PDG and client rules', () => {
+  assert.equal(OPERATION_PERMISSIONS.length, 24);
+  assert.equal(new Set(OPERATION_PERMISSIONS.map(p => p.column)).size, 24);
+  assert.ok(Object.values(normalizeOperationPermissions({ role: 'Employé' })).every(Boolean));
+  const employee = { role: 'Employé', autor_charge_regler: 0, autor_import_produits: '0' };
+  assert.equal(normalizeOperationPermissions(employee).charge_regler, false);
+  assert.equal(normalizeOperationPermissions(employee).import_produits, false);
+  assert.equal(normalizePagePermissions(employee).charge_actions.charge_regler, false);
+  assert.equal(normalizePagePermissions(employee).product_actions.produit_creer, true);
+  assert.equal(normalizeOperationPermissions({ role: 'PDG', autor_charge_regler: 0 }).charge_regler, true);
+  assert.ok(Object.values(normalizeOperationPermissions({ role: 'PDG', type_compte: 'Client' })).every(v => !v));
+  assert.ok(Object.values(normalizeOperationPermissions(null)).every(v => !v));
+});
+
+test('operation routing separates payment deletion, charge settlement, stock changes and imports', () => {
+  for (const [method, path, expected] of [
+    ['POST', '/api/charges/7/paiements', 'charge_regler'],
+    ['POST', '/API/CHARGES/%37/PAIEMENTS', 'charge_regler'],
+    ['POST', '/api/charges/7e0/paiements', 'charge_regler'],
+    ['PUT', '/api/products/%37', 'produit_modifier'],
+    ['DELETE', '/api/charges/7/paiements/3', 'charge_paiement_supprimer'],
+    ['POST', '/api/charges/', 'charge_creer'],
+    ['PATCH', '/api/charges/7/inclus-en-caisse', 'charge_modifier'],
+    ['DELETE', '/api/charges/7', 'charge_supprimer'],
+    ['POST', '/api/bons', 'bon_creer'],
+    ['PATCH', '/api/bons/Comptant/7/saisie', 'bon_modifier'],
+    ['POST', '/api/comptant/7/paiements', 'bon_modifier'],
+    ['DELETE', '/api/comptant/7/paiements/3', 'bon_supprimer'],
+    ['POST', '/api/import/products-excel', 'import_produits'],
+    ['POST', '/api/import/contacts-excel', 'import_contacts'],
+    ['PATCH', '/api/products/7/stock', 'stock_corriger'],
+    ['PUT', '/api/products/7', 'produit_modifier'],
+    ['DELETE', '/api/products/7', 'produit_archiver'],
+    ['PATCH', '/api/stock-depot/transferts/7/annuler', 'depot_annuler'],
+    ['POST', '/api/payments/multi-client-cheque', 'paiement_creer'],
+    ['GET', '/api/products', null], ['GET', '/api/charges/7/paiements', null],
+    ['POST', '/api/ecommerce/orders', null], ['POST', '/api/auth/login', null],
+  ]) assert.equal(operationForRequest(method, path), expected, `${method} ${path}`);
+});
+
+test('API middleware rejects a revoked action before its handler, while reads and PDG continue', () => {
+  let status, payload, calls = 0;
+  const res = { status(value) { status = value; return this; }, json(value) { payload = value; } };
+  enforceOperationPermissions({ method: 'POST', path: '/api/charges/7/paiements', user: { role: 'Employé', autor_charge_regler: 0 } }, res, () => calls++);
+  assert.equal(status, 403);
+  assert.equal(payload.permission, 'charge_regler');
+  assert.equal(calls, 0);
+  enforceOperationPermissions({ method: 'GET', path: '/api/charges/7/paiements', user: { role: 'Employé', autor_charge_regler: 0 } }, res, () => calls++);
+  enforceOperationPermissions({ method: 'POST', path: '/api/charges/7/paiements', user: { role: 'PDG', autor_charge_regler: 0 } }, res, () => calls++);
+  assert.equal(calls, 2);
+});
+
+test('central permissions map existing delivery grants to their original storage and validate updates', () => {
+  assert.equal(PAGE_PERMISSION_COLUMNS.includes('acces_livraisons'), false);
+  assert.equal(normalizePagePermissions({ role: 'Employé', acces_livraisons: 1 }).delivery.access, true);
+  const parsed = parsePagePermissionUpdate({ permissions: { 'delivery.access': true, 'charge_actions.charge_regler': false } }, { role: 'Employé' });
+  assert.equal(parsed.valid, true);
+  assert.deepEqual(parsed.columns, [{ column: 'autor_charge_regler', value: false }]);
+  assert.deepEqual(parsed.external, [{ storage: 'delivery', value: true }]);
+  assert.equal(parsePagePermissionUpdate({ permissions: { 'charge_actions.charge_regler': 1 } }, { role: 'Employé' }).valid, false);
+  assert.equal(parsePagePermissionUpdate({ permissions: { 'unknown.action': true } }, { role: 'Employé' }).valid, false);
+});

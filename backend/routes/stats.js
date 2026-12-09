@@ -966,9 +966,9 @@ function buildBasePrixAchatExpr(productAlias = 'p', snapshotAlias = 'ps', varian
 function buildBaseCoutRevientExpr(productAlias = 'p', snapshotAlias = 'ps', variantAlias = 'pv') {
   const variantIdExpr = `COALESCE(${variantAlias}.id, ${snapshotAlias}.variant_id)`;
   return `(CASE WHEN COALESCE(${productAlias}.est_service, 0) = 1 THEN 0 ELSE COALESCE((
-    SELECT SUM(COALESCE(ps_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
+    SELECT SUM(COALESCE(ci_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
     FROM product_snapshot ps_avg
-    JOIN commande_items ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
+    JOIN inventory_cost_quantities ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
     WHERE ps_avg.product_id = ${productAlias}.id
       AND ((${variantIdExpr} IS NULL AND ps_avg.variant_id IS NULL) OR ps_avg.variant_id <=> ${variantIdExpr})
       AND ci_avg.quantite IS NOT NULL

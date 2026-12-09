@@ -1,7 +1,19 @@
 import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from './stock.js';
 
 // Commande quantities are entered in the selected unit; stock is stored in base units.
-export async function buildCommandeStockDeltaMaps(connection, items = [], multiplier = 1) {
+export async function buildCommandeStockDeltaMaps(connection, items = [], multiplier = 1, { bonId } = {}) {
+  // A physical count replaces the effects of older purchases. Editing,
+  // cancelling or deleting those documents must not move that counted stock.
+  if (Number(bonId) > 0 && items.length) {
+    const ids = [...new Set(items.map(item => Number(item.product_id)).filter(id => id > 0))];
+    const [counted] = ids.length ? await connection.query(`SELECT DISTINCT b.product_id,b.variant_id
+      FROM inventory_count_stock_baselines b
+      JOIN inventory_count_stock_runs r ON r.id=b.run_id
+      JOIN bons_commande bc ON bc.id=?
+      WHERE b.product_id IN (?) AND bc.created_at <= r.applied_at`, [bonId, ids]) : [[]];
+    const keys = new Set(counted.map(row => `${Number(row.product_id)}:${Number(row.variant_id || 0)}`));
+    items = items.filter(item => !keys.has(`${Number(item.product_id)}:${Number(item.variant_id || 0)}`));
+  }
   const unitIds = [...new Set(items.map((item) => Number(item?.unit_id))
     .filter((id) => Number.isInteger(id) && id > 0))];
   const units = unitIds.length
@@ -24,9 +36,9 @@ export async function buildCommandeStockDeltaMaps(connection, items = [], multip
 
 // Changing a purchase quantity changes its remaining lot by the delta. The
 // already-consumed portion must never be put back by a metadata/quantity edit.
-export async function updateRemainingCommandeSnapshots(connection, snapshots, previousItems, items) {
-  const deltas=await buildCommandeStockDeltaMaps(connection,items,+1);
-  mergeStockDeltaMaps(deltas,await buildCommandeStockDeltaMaps(connection,previousItems,-1));
+export async function updateRemainingCommandeSnapshots(connection, snapshots, previousItems, items, options = {}) {
+  const deltas=await buildCommandeStockDeltaMaps(connection,items,+1,options);
+  mergeStockDeltaMaps(deltas,await buildCommandeStockDeltaMaps(connection,previousItems,-1,options));
   const seen=new Set();
   for(const snapshot of snapshots){
     const key=`${snapshot.product_id}:${snapshot.variant_id || 0}`;

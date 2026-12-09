@@ -37,6 +37,7 @@ const formatDateTime = (date: string) => {
 };
 
 const getTypeLabel = (t: string, bon?: any) => {
+  if (t === 'Sortie' && Number(bon?.is_commercial) === 1) return 'BON COMMERCIAL';
   const isAvoirVendreFournisseur =
     t === 'Avoir' &&
     (bon?.vendre_au_fournisseur === 1 ||
@@ -618,8 +619,8 @@ const ThermalPrintModal: React.FC<ThermalPrintModalProps> = ({
             {bon?.id != null && (
               <div className="thermal-barcode" style={{ marginTop: '2mm', textAlign: 'center' }}>
                 {/* QR code (lecture webcam fiable) + code-barres (douchette) : même contenu */}
-                <BonQrCode type={bon?.type || (type === 'AvoirClient' ? 'Avoir' : type)} id={bon?.id} />
-                <BonBarcode type={bon?.type || (type === 'AvoirClient' ? 'Avoir' : type)} id={bon?.id} height={30} />
+                <BonQrCode type={Number(bon?.is_commercial) === 1 ? 'Commercial' : bon?.type || (type === 'AvoirClient' ? 'Avoir' : type)} id={bon?.id} />
+                <BonBarcode type={Number(bon?.is_commercial) === 1 ? 'Commercial' : bon?.type || (type === 'AvoirClient' ? 'Avoir' : type)} id={bon?.id} height={30} />
               </div>
             )}
 

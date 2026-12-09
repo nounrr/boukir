@@ -1,4 +1,5 @@
 import express from 'express';
+import { chargeSchemaReady } from './charges.js';
 import pool from '../db/pool.js';
 import { ensurePaymentRemiseColumns, getDirectContactRemiseInfo, getRemisePaymentAccounts } from '../utils/remisePaymentAccounts.js';
 import { requireRole, verifyToken } from '../middleware/auth.js';
@@ -13,6 +14,7 @@ const router = express.Router();
 router.use(verifyToken);
 router.use(async (_req, _res, next) => {
   try {
+    await chargeSchemaReady;
     await ensureFondCaissePermissionSchema();
     next();
   } catch (error) { next(error); }
@@ -959,11 +961,24 @@ async function getCaisseMovementsByDay(dateFrom, dateTo) {
           ) ci_sum ON ci_sum.bon_charge_id = bc.id
          WHERE DATE(COALESCE(bc.inclus_en_caisse_at, bc.created_at)) BETWEEN ? AND ?
            AND COALESCE(bc.inclus_en_caisse, 0) = 1
+            AND COALESCE(bc.non_paye, 0) = 0
+            AND NOT EXISTS (SELECT 1 FROM paiement_charge_nonpaye cp WHERE cp.bon_charge_id = bc.id)
            AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
            ${afterLatestCaisseStartSql('COALESCE(bc.inclus_en_caisse_at, bc.created_at)')}
          GROUP BY DATE(COALESCE(bc.inclus_en_caisse_at, bc.created_at))
       `,
     },
+      { label: 'paiement_charge_nonpaye', field: 'bonChargeInclusCaisse', sql: `
+          SELECT DATE(GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at))) AS jour, COALESCE(SUM(p.montant), 0) AS total
+          FROM paiement_charge_nonpaye p
+          JOIN bons_charge bc ON bc.id = p.bon_charge_id
+          WHERE DATE(GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at))) BETWEEN ? AND ?
+            AND COALESCE(bc.inclus_en_caisse, 0) = 1
+            AND p.mode_paiement = 'Espèces'
+            AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
+            ${afterLatestCaisseStartSql('GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at))')}
+          GROUP BY DATE(GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at)))
+        `, },
     {
       label: 'avoirs_charge',
       field: 'avoirChargeInclusCaisse',
@@ -1302,10 +1317,27 @@ router.get('/days/:date', async (req, res) => {
           LEFT JOIN contacts c ON c.id = bc.client_id
           WHERE DATE(COALESCE(bc.inclus_en_caisse_at, bc.created_at)) = ?
             AND COALESCE(bc.inclus_en_caisse, 0) = 1
+            AND COALESCE(bc.non_paye, 0) = 0
+            AND NOT EXISTS (SELECT 1 FROM paiement_charge_nonpaye cp WHERE cp.bon_charge_id = bc.id)
             AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
             ${afterLatestCaisseStartSql('COALESCE(bc.inclus_en_caisse_at, bc.created_at)')}
         `,
       },
+      { label: 'paiement_charge_nonpaye',  sql: `
+          SELECT p.id, GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at)) AS action_date,
+            'Paiement charge' AS type, 'SORTIE' AS direction, p.montant AS amount,
+            CONCAT('CHG', ${paddedReferenceIdSql('bc.id')}) AS reference,
+            COALESCE(c.nom_complet, '') AS actor, bc.statut,
+            COALESCE(p.note, 'Règlement charge') AS description
+          FROM paiement_charge_nonpaye p
+          JOIN bons_charge bc ON bc.id = p.bon_charge_id
+          LEFT JOIN contacts c ON c.id = bc.client_id
+          WHERE DATE(GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at))) = ?
+            AND COALESCE(bc.inclus_en_caisse, 0) = 1
+            AND p.mode_paiement = 'Espèces'
+            AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
+            ${afterLatestCaisseStartSql('GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at))')}
+        `, },
       {
         label: 'avoirs_charge',
         sql: `
@@ -1677,11 +1709,24 @@ router.get('/mouvements', async (req, res) => {
             ) ci_sum ON ci_sum.bon_charge_id = bc.id
            WHERE DATE(COALESCE(bc.inclus_en_caisse_at, bc.created_at)) BETWEEN ? AND ?
              AND COALESCE(bc.inclus_en_caisse, 0) = 1
+            AND COALESCE(bc.non_paye, 0) = 0
+            AND NOT EXISTS (SELECT 1 FROM paiement_charge_nonpaye cp WHERE cp.bon_charge_id = bc.id)
              AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
              ${afterLatestCaisseStartSql('COALESCE(bc.inclus_en_caisse_at, bc.created_at)')}
            GROUP BY DATE(COALESCE(bc.inclus_en_caisse_at, bc.created_at))
         `,
       },
+      { label: 'paiement_charge_nonpaye', field: 'bonChargeInclusCaisse', sql: `
+          SELECT DATE(GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at))) AS jour, COALESCE(SUM(p.montant), 0) AS total
+          FROM paiement_charge_nonpaye p
+          JOIN bons_charge bc ON bc.id = p.bon_charge_id
+          WHERE DATE(GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at))) BETWEEN ? AND ?
+            AND COALESCE(bc.inclus_en_caisse, 0) = 1
+            AND p.mode_paiement = 'Espèces'
+            AND LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%'
+            ${afterLatestCaisseStartSql('GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at))')}
+          GROUP BY DATE(GREATEST(p.created_at, COALESCE(bc.inclus_en_caisse_at, bc.created_at)))
+        `, },
       {
         label: 'avoirs_charge',
         field: 'avoirChargeInclusCaisse',

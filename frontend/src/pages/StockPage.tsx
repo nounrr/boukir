@@ -1,3 +1,4 @@
+import { canPerformOperation } from '../utils/operationPermissions';
 import { resolveStockDisplayPrices } from '../../../shared/stockDisplayPrices.js';
 import { getStockVariantCostFields } from '../utils/stockVariantCosts';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
@@ -66,6 +67,7 @@ const hasSupportedDraggedImage = (dataTransfer: DataTransfer) => {
 
 const StockPage: React.FC = () => {
   // const dispatch = useDispatch();
+  const operationUser = useSelector((state: any) => state.auth?.user);
   const authToken = useSelector((state: any) => state.auth?.token);
   const currentUserRole = useSelector((state: any) => state.auth?.user?.role);
   // Same roles as the server's /products/:id/stock-adjustment.
@@ -74,6 +76,7 @@ const StockPage: React.FC = () => {
   // Row (product.id of the table row) whose quantity is being typed in place.
   const [inlineStockRowId, setInlineStockRowId] = useState<string | null>(null);
   const showInternalPrices = useCanViewInternalPrices();
+  const showCommercialPrices = operationUser?.role === 'PDG';
   const [searchInput, setSearchInput] = useState('');
   const [searchInput2, setSearchInput2] = useState('');
   const [priceInput, setPriceInput] = useState('');
@@ -415,6 +418,7 @@ const StockPage: React.FC = () => {
   };
 
   const handleEdit = (product: any) => {
+    if (!canPerformOperation(operationUser, 'produit_modifier')) { showError('Modification des produits non autorisée.'); return; }
     const realProduct = product.isVariantRow
       ? products.find((p: any) => p.id === product.originalId)
       : product;
@@ -490,6 +494,7 @@ const StockPage: React.FC = () => {
   };
 
   const handleDelete = async (id: number) => {
+    if (!canPerformOperation(operationUser, 'produit_archiver')) { showError('Archivage des produits non autorisé.'); return; }
     const result = await showConfirmation(
       'Cette action est irréversible.',
       'Êtes-vous sûr de vouloir supprimer ce produit ?',
@@ -540,6 +545,8 @@ const StockPage: React.FC = () => {
             ...getStockVariantCostFields(variant),
             prix_vente: variant.prix_vente,
             prix_vente_2: variant.prix_vente_2 ?? product.prix_vente_2,
+            prix_commercial: variant.prix_commercial ?? product.prix_commercial,
+            prix_commercial_2: variant.prix_commercial_2 ?? product.prix_commercial_2,
             quantite: variant.stock_quantity,
             snapshot_quantite_total: variant.snapshot_quantite_total ?? null,
             snapshot_prix_achat_old: variant.snapshot_prix_achat_old ?? null,
@@ -846,7 +853,7 @@ const StockPage: React.FC = () => {
                     <th className="px-2 py-1 text-right font-semibold">PV2</th>
                     <th className="px-2 py-1 text-right font-semibold">PV3</th>
                     {showInternalPrices && (<th className="px-2 py-1 text-right font-semibold">C.Revient</th>)}
-                    {showInternalPrices && (<th className="px-2 py-1 text-right font-semibold">P.Gros</th>)}
+                    {showCommercialPrices && (<th className="px-2 py-1 text-right font-semibold">P.Gros</th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -883,7 +890,7 @@ const StockPage: React.FC = () => {
                         <td className="px-2 py-1 text-right">{g.prix_vente_2 != null ? `${formatNum(g.prix_vente_2)} DH` : '—'}</td>
                         <td className="px-2 py-1 text-right">{g.prix_vente_2 != null ? `${formatNum(calculateSalePrice3(g.prix_vente_2))} DH` : '—'}</td>
                         {showInternalPrices && (<td className="px-2 py-1 text-right">{g.cout_revient != null ? `${formatNum(g.cout_revient)} DH` : '—'}</td>)}
-                        {showInternalPrices && (<td className="px-2 py-1 text-right">{g.prix_gros != null ? `${formatNum(g.prix_gros)} DH` : '—'}</td>)}
+                        {showCommercialPrices && (<td className="px-2 py-1 text-right">{g.prix_gros != null ? `${formatNum(g.prix_gros)} DH` : '—'}</td>)}
                       </tr>
                     ));
                   })()}
@@ -1389,6 +1396,7 @@ const StockPage: React.FC = () => {
           </button>
           <button
             onClick={() => {
+              if (!canPerformOperation(operationUser, 'produit_creer')) { showError('Création des produits non autorisée.'); return; }
               setEditingProduct(null);
               setIsModalOpen(true);
             }}
@@ -1670,7 +1678,9 @@ const StockPage: React.FC = () => {
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Unité</th>
                 {showInternalPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix d'achat</th>)}
                 {showInternalPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Coût de revient</th>)}
-                {showInternalPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix gros</th>)}
+                {showCommercialPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix gros</th>)}
+                {showCommercialPrices && <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-indigo-700">Prix commercial</th>}
+                {showCommercialPrices && <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-indigo-700">Prix commercial 2</th>}
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente 2</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" title="PV2 − 3 % · automatique">Prix vente 3</th>
@@ -2059,7 +2069,7 @@ const StockPage: React.FC = () => {
                       );
                     })()}
                   </td>)}
-                  {showInternalPrices && (<td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                  {showCommercialPrices && (<td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
                       const dp = getUnitDisplayPrices(product);
                       return (
@@ -2069,6 +2079,9 @@ const StockPage: React.FC = () => {
                         </>
                       );
                     })()}
+                  </td>)}
+                  {showCommercialPrices && (['prix_commercial', 'prix_commercial_2'] as const).map(field => <td key={field} className="whitespace-nowrap px-6 py-4 text-sm font-medium text-indigo-900">
+                    {product[field] == null ? '—' : `${formatNum(Number(product[field]) * getSelectedUnitFactor(product))} DH`}
                   </td>)}
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
@@ -2147,6 +2160,7 @@ const StockPage: React.FC = () => {
                         <Download size={16} />
                       </button>
                       <button
+                        disabled={!canPerformOperation(operationUser, 'produit_modifier')}
                         onClick={() => handleEdit(product)}
                         className="text-blue-600 hover:text-blue-900"
                         title="Modifier"
@@ -2155,6 +2169,7 @@ const StockPage: React.FC = () => {
                       </button>
                       {!product.isVariantRow && (
                         <button
+                          disabled={!canPerformOperation(operationUser, 'produit_archiver')}
                           onClick={() => handleDelete(product.id)}
                           className="text-red-600 hover:text-red-900"
                           title="Supprimer"

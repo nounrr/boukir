@@ -3,9 +3,11 @@ import type { Bon } from '../../types';
 
 // Shared union for bon-like types
 type AnyBonType = 'Commande' | 'Sortie' | 'Comptant' | 'Charge' | 'AvoirCharge' | 'Devis' | 'Avoir' | 'AvoirFournisseur' | 'AvoirComptant' | 'AvoirEcommerce' | 'Vehicule' | 'Ecommerce';
-type PagedBonType = AnyBonType | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur';
+type PagedBonType = AnyBonType | 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur';
 
 const normalizeBonType = (type: PagedBonType): AnyBonType => {
+  if (type === 'Commercial') return 'Sortie';
+  if (type === 'ChargeNonPaye') return 'Charge';
   if (type === 'ComptantNonPaye') return 'Comptant';
   if (type === 'VendreFournisseur') return 'Sortie';
   if (type === 'AvoirVendreFournisseur') return 'Avoir';
@@ -25,7 +27,7 @@ type PagedBonsArgs = {
   status?: string;
   sortBy?: 'numero' | 'date' | 'contact' | 'montant';
   sortDir?: 'asc' | 'desc';
-  paymentState?: 'paid' | 'unpaid' | 'vendre_fournisseur' | 'normal_sortie' | 'normal_avoir_client';
+  paymentState?: 'paid' | 'unpaid' | 'vendre_fournisseur' | 'normal_sortie' | 'commercial' | 'normal_avoir_client';
   vehiculeId?: number | 'unassigned';
   dateFrom?: string;
   dateTo?: string;
@@ -382,7 +384,13 @@ export const bonsApi = api.injectEndpoints({
         let backendType: AnyBonType = type as AnyBonType;
         let resolvedPaymentState = paymentState;
 
-        if (type === 'ComptantNonPaye') {
+        if (type === 'Commercial') {
+          backendType = 'Sortie';
+          resolvedPaymentState = 'commercial';
+        } else if (type === 'ChargeNonPaye') {
+          backendType = 'Charge';
+          resolvedPaymentState = resolvedPaymentState ?? 'unpaid';
+        } else if (type === 'ComptantNonPaye') {
           backendType = 'Comptant';
           resolvedPaymentState = resolvedPaymentState ?? 'unpaid';
         } else if (type === 'VendreFournisseur') {
@@ -463,7 +471,9 @@ export const bonsApi = api.injectEndpoints({
       },
       providesTags: (result, _error, { type }) => {
         let actual: any = type;
-        if (type === 'ComptantNonPaye') actual = 'Comptant';
+        if (type === 'Commercial') actual = 'Sortie';
+        else if (type === 'ChargeNonPaye') actual = 'Charge';
+        else if (type === 'ComptantNonPaye') actual = 'Comptant';
         else if (type === 'VendreFournisseur') actual = 'Sortie';
         else if (type === 'AvoirVendreFournisseur') actual = 'Avoir';
         if (type === 'Avoir') actual = 'AvoirClient';

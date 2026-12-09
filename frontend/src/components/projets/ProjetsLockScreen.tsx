@@ -12,6 +12,7 @@ const ProjetsLockScreen: React.FC<{ onUnlocked: (token: string) => void; notice?
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const configured = data?.configured;
+  const usesLoginPassword = data?.passwordMode === 'login';
   const busy = unlocking || settingUp;
 
   useEffect(() => { inputRef.current?.focus(); }, [configured]);
@@ -59,7 +60,7 @@ const ProjetsLockScreen: React.FC<{ onUnlocked: (token: string) => void; notice?
           <h1 className="text-lg font-semibold text-slate-900">Espace Projets</h1>
           <p className="mt-1 text-sm text-slate-500">
             {configured
-              ? 'Saisissez le mot de passe spécial pour accéder aux projets.'
+              ? (usesLoginPassword ? 'Saisissez votre mot de passe de connexion au backoffice pour accéder aux projets.' : 'Saisissez votre mot de passe interne distinct pour accéder aux projets.')
               : 'Première ouverture : définissez le mot de passe spécial de cet espace.'}
           </p>
         </div>

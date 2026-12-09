@@ -20,13 +20,13 @@ import { AccessWarningPopup } from './components/AccessWarningPopup';
 // Toutes les pages de route sont chargées à la demande : un import statique ici
 // les ferait entrer dans le bundle principal, qui doit être téléchargé et parsé
 // avant l'affichage de n'importe quelle page (xlsx/jspdf/recharts inclus).
+const CommercialClientsPage = React.lazy(() => import('./pages/CommercialClientsPage'));
+const CommercialSpacePage = React.lazy(() => import('./pages/CommercialSpacePage'));
+const CommercialManagementPage = React.lazy(() => import('./pages/CommercialManagementPage'));
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
 const EmployeePage = React.lazy(() => import('./pages/EmployeePage'));
 const PointageSettingsPage = React.lazy(() => import('./pages/PointageSettingsPage'));
-const ClientCollaborationPermissionsPage = React.lazy(() => import('./pages/ClientCollaborationPermissionsPage'));
 const PagePermissionsPage = React.lazy(() => import('./pages/PagePermissionsPage'));
-const InternalPricePermissionsPage = React.lazy(() => import('./pages/InternalPricePermissionsPage'));
-const MaalemReviewPermissionsPage = React.lazy(() => import('./pages/MaalemReviewPermissionsPage'));
 const EmployeeSelfPage = React.lazy(() => import('./pages/EmployeeSelfPage'));
 const EmployeeArchivePage = React.lazy(() => import('./pages/EmployeeArchivePage'));
 const EmployeeDocumentsPage = React.lazy(() => import('./pages/EmployeeDocumentsPage'));
@@ -179,7 +179,7 @@ const AppContent: React.FC = () => {
             path="/login" 
             element={
               isAuthenticated
-                ? <Navigate to={passwordChangeRequired ? '/change-password' : user?.role === 'ChefChauffeur' ? '/bons' : '/dashboard'} replace />
+                ? <Navigate to={passwordChangeRequired ? '/change-password' : user?.role === 'Commercial' ? '/espace-commercial' : user?.role === 'ChefChauffeur' ? '/bons' : '/dashboard'} replace />
                 : <LoginPage />
             } 
           />
@@ -196,6 +196,7 @@ const AppContent: React.FC = () => {
           />
           
           {/* Routes protégées */}
+        <Route path="/espace-commercial" element={<ProtectedRoute requiredRoles={['Commercial']}><CommercialSpacePage /></ProtectedRoute>} />
         <Route
           path="/dashboard"
           element={
@@ -338,8 +339,11 @@ const AppContent: React.FC = () => {
           }
         />
 
+        <Route path="/clients-commerciaux" element={<ProtectedRoute requiredRoles={['PDG']}><LayoutWithAccessCheck><CommercialClientsPage /></LayoutWithAccessCheck></ProtectedRoute>} />
+        <Route path="/gestion-commerciale" element={<ProtectedRoute requiredRoles={['PDG']}><LayoutWithAccessCheck><CommercialManagementPage /></LayoutWithAccessCheck></ProtectedRoute>} />
+        <Route path="/employees/page-permissions" element={<Navigate to="/employees/permissions" replace />} />
         <Route
-          path="/employees/page-permissions"
+          path="/employees/permissions"
           element={
             <ProtectedRoute requiredRoles={['PDG']}>
               <LayoutWithAccessCheck>
@@ -354,7 +358,7 @@ const AppContent: React.FC = () => {
           element={
             <ProtectedRoute requiredRoles={['PDG']}>
               <LayoutWithAccessCheck>
-                <ClientCollaborationPermissionsPage />
+                <Navigate to="/employees/permissions?group=clients" replace />
               </LayoutWithAccessCheck>
             </ProtectedRoute>
           }
@@ -443,28 +447,28 @@ const AppContent: React.FC = () => {
           </ProtectedRoute>
         } />
         <Route path="/clients" element={
-          <ProtectedRoute forbiddenRoles={['Employé']}>
+          <ProtectedRoute forbiddenRoles={['Employé', 'Commercial']}>
             <LayoutWithAccessCheck>
               <ClientPage />
             </LayoutWithAccessCheck>
           </ProtectedRoute>
         } />
         <Route path="/clients/:id" element={
-          <ProtectedRoute forbiddenRoles={['Employé']}>
+          <ProtectedRoute forbiddenRoles={['Employé', 'Commercial']}>
             <LayoutWithAccessCheck>
               <ClientDetailPage />
             </LayoutWithAccessCheck>
           </ProtectedRoute>
         } />
         <Route path="/fournisseurs" element={
-          <ProtectedRoute forbiddenRoles={['Employé']}>
+          <ProtectedRoute forbiddenRoles={['Employé', 'Commercial']}>
             <LayoutWithAccessCheck>
               <FournisseurPage />
             </LayoutWithAccessCheck>
           </ProtectedRoute>
         } />
         <Route path="/fournisseurs/:id" element={
-          <ProtectedRoute forbiddenRoles={['Employé']}>
+          <ProtectedRoute forbiddenRoles={['Employé', 'Commercial']}>
             <LayoutWithAccessCheck>
               <FournisseurDetailPage />
             </LayoutWithAccessCheck>
@@ -620,7 +624,7 @@ const AppContent: React.FC = () => {
           path="/employees/maalem-review-permissions"
           element={
             <ProtectedRoute requiredRoles={['PDG']}>
-              <LayoutWithAccessCheck><MaalemReviewPermissionsPage /></LayoutWithAccessCheck>
+              <LayoutWithAccessCheck><Navigate to="/employees/permissions?group=maalem_reviews" replace /></LayoutWithAccessCheck>
             </ProtectedRoute>
           }
         />
@@ -743,7 +747,7 @@ const AppContent: React.FC = () => {
           element={
             <ProtectedRoute requiredRoles={['PDG']}>
               <LayoutWithAccessCheck>
-                <InternalPricePermissionsPage />
+                <Navigate to="/employees/permissions?group=internal_prices" replace />
               </LayoutWithAccessCheck>
             </ProtectedRoute>
           }

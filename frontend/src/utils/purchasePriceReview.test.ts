@@ -27,3 +27,10 @@ test('apply payload contains only selected review identity and four validated de
   assert.equal('sale_price_3' in payload.prices, false);
   assert.throws(() => purchaseReviewDecision(row, { sale_price: '', sale_price_2: '150', cost_price: '126', wholesale_price: '138' }), /Produit test/);
 });
+
+
+test('non-PDG decisions omit hidden wholesale prices without clearing the stored tier', () => {
+  const row = { id: 7, revision: 3, designation: 'Produit test' } as any;
+  const payload = purchaseReviewDecision(row, { sale_price: '180', sale_price_2: '150', cost_price: '126', wholesale_price: '' }, { allowWholesaleEdit: false });
+  assert.deepEqual(payload.prices, { sale_price: 180, sale_price_2: 150, cost_price: 126 });
+});

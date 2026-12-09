@@ -1,3 +1,4 @@
+import { commercialFlag, commercialBonMetadata, saveCommercialBonMetadata, ensureCommercialSalesSchema, requireCommercialBonAccess } from '../utils/commercialSales.js';
 import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { historyItemPurchasePriceExpr } from '../utils/historyPurchasePrice.js';
@@ -9,7 +10,7 @@ import { forbidRoles } from '../middleware/auth.js';
 import { verifyToken } from '../middleware/auth.js';
 import { resolveRemiseTarget } from '../utils/remiseTarget.js';
 import { syncBonItemRemises } from '../utils/syncBonItemRemises.js';
-import { applyStockDeltas, attachLatestStockLots, bonMovesStock, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps, toBaseStockItems } from '../utils/stock.js';
+import { applyStockDeltas, reconcileBonStockSnapshots, attachLatestStockLots, bonMovesStock, buildStockDeltaMaps, decrementSnapshotQuantities, mergeStockDeltaMaps, toCurrentStockItems } from '../utils/stock.js';
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import {
@@ -21,11 +22,20 @@ import {
 } from '../utils/bonExceptionAuthorization.js';
 
 const router = express.Router();
+router.use(async (req, res, next) => {
+  try {
+    await ensureCommercialSalesSchema();
+    const segment = decodeURIComponent(req.path.split('/')[1] || '');
+    const id = Number(segment);
+    if (Number.isSafeInteger(id) && id > 0) await requireCommercialBonAccess(pool, id, req.user);
+    next();
+  } catch (error) { res.status(error.status || 500).json({ message: error.message }); }
+});
 
 const averageSnapshotCoutRevientExpr = (itemAlias) => `COALESCE((
-  SELECT SUM(COALESCE(ps_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
+  SELECT SUM(COALESCE(ci_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
   FROM product_snapshot ps_avg
-  JOIN commande_items ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
+  JOIN inventory_cost_quantities ci_avg ON ci_avg.product_snapshot_id = ps_avg.id
   WHERE ps_avg.product_id = ${itemAlias}.product_id
     AND ((COALESCE(${itemAlias}.variant_id, ps.variant_id) IS NULL AND ps_avg.variant_id IS NULL)
       OR ps_avg.variant_id <=> COALESCE(${itemAlias}.variant_id, ps.variant_id))
@@ -49,7 +59,7 @@ const normalizeSqlDateTime = (value) => {
 /* =========================
    GET /sorties (liste)
    ========================= */
-router.get('/', async (_req, res) => {
+router.get('/', async (req, res) => {
   try {
     const [rows] = await pool.execute(`
       SELECT
@@ -104,6 +114,7 @@ router.get('/', async (_req, res) => {
       LEFT JOIN contacts  c ON c.id = bs.client_id
       LEFT JOIN contacts  f ON f.id = bs.fournisseur_id
       LEFT JOIN vehicules v ON v.id = bs.vehicule_id
+      WHERE ${req.user?.role === 'PDG' && req.user?.type_compte == null ? '1=1' : 'COALESCE(bs.is_commercial, 0) = 0'}
       ORDER BY bs.created_at DESC
     `);
 
@@ -128,7 +139,7 @@ router.get('/', async (_req, res) => {
     let data = rows.map(r => ({
       ...r,
       type: 'Sortie',
-      numero: `SOR${String(r.id).padStart(2, '0')}`,
+      numero: `${commercialFlag(r.is_commercial) ? 'BCL' : 'SOR'}${String(r.id).padStart(2, '0')}`,
       items: typeof r.items === 'string' ? JSON.parse(r.items) : (r.items || []),
       livraisons: byBonId.get(r.id) || []
     }));
@@ -258,7 +269,7 @@ router.get('/:id', async (req, res) => {
       ...r,
       ...(legacyRemiseId && !r.remise_id ? { remise_is_client: 0, remise_id: legacyRemiseId } : {}),
       type: 'Sortie',
-      numero: `SOR${String(r.id).padStart(2, '0')}`,
+      numero: `${commercialFlag(r.is_commercial) ? 'BCL' : 'SOR'}${String(r.id).padStart(2, '0')}`,
       items: parsedItems,
       livraisons: livs
     };
@@ -283,6 +294,8 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    const accessId = Number(req.params?.id);
+    if (Number.isSafeInteger(accessId) && accessId > 0) await requireCommercialBonAccess(connection, accessId, req.user);
 
     const {
       date_creation,
@@ -322,6 +335,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       await connection.rollback();
       return res.status(400).json({ message: 'Client requis' });
     }
+    const commercialMetadata = await commercialBonMetadata(connection, req.body, null, req.user, cId, vendreAuFournisseur);
     const exceptionReservation = await reserveBonExceptionAuthorizations({
       db: connection,
       user: req.user,
@@ -450,22 +464,24 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     // Stock: Sortie => retire du stock dès la création (même "En attente")
     // Sauf si statut = "Annulé".
     if (st !== 'Annulé') {
-      const stockItems = await toBaseStockItems(connection, items);
+      const stockItems = await toCurrentStockItems(connection, items);
       const deltas = buildStockDeltaMaps(stockItems, -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? created_by ?? null);
       await decrementSnapshotQuantities(connection, stockItems);
     }
 
+  await saveCommercialBonMetadata(connection, sortieId, commercialMetadata);
   await saveBonGerantNumber(connection, 'bons_sortie', sortieId, req.body?.numero_gerant, req.user);
     await saveBonFreeLines(connection,'Sortie',sortieId,req);
     await connection.commit();
-  const numero = `SOR${String(sortieId).padStart(2, '0')}`;
-  res.status(201).json({ message: 'Bon de sortie créé avec succès', id: sortieId, numero });
+  const numero = `${commercialMetadata.is_commercial ? 'BCL' : 'SOR'}${String(sortieId).padStart(2, '0')}`;
+  res.status(201).json({ message: 'Bon créé avec succès', id: sortieId, numero, ...commercialMetadata });
   } catch (error) {
     await connection.rollback();
     if (error instanceof BonAuthorizationError) {
       return res.status(error.statusCode).json(bonAuthorizationErrorPayload(error));
     }
+    if (error.status) return res.status(error.status).json({ message: error.message });
     console.error('Erreur POST /sorties:', error);
     res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message || String(error) });
   } finally {
@@ -480,6 +496,8 @@ router.put('/:id', async (req, res) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    const accessId = Number(req.params?.id);
+    if (Number.isSafeInteger(accessId) && accessId > 0) await requireCommercialBonAccess(connection, accessId, req.user);
 
     const { id } = req.params;
     const userRole = req.user?.role;
@@ -505,7 +523,7 @@ router.put('/:id', async (req, res) => {
     const remise_id = req.body?.remise_id;
     const remise_client_nom = req.body?.remise_client_nom;
 
-    const [exists] = await connection.execute('SELECT date_creation, client_id, fournisseur_id, vendre_au_fournisseur, vehicule_id, phone, lieu_chargement, adresse_livraison, montant_total, statut, isNotCalculated, remise_is_client, remise_id FROM bons_sortie WHERE id = ? FOR UPDATE', [id]);
+    const [exists] = await connection.execute('SELECT date_creation, client_id, fournisseur_id, vendre_au_fournisseur, vehicule_id, phone, lieu_chargement, adresse_livraison, montant_total, statut, isNotCalculated, remise_is_client, remise_id, is_commercial, commercial_id, commercial_projet_id, commercial_price_tier FROM bons_sortie WHERE id = ? FOR UPDATE', [id]);
     if (!Array.isArray(exists) || exists.length === 0) {
       await connection.rollback();
       return res.status(404).json({ message: 'Bon de sortie non trouvé' });
@@ -598,6 +616,7 @@ router.put('/:id', async (req, res) => {
       await connection.rollback();
       return res.status(400).json({ message: 'Client requis' });
     }
+    const commercialMetadata = await commercialBonMetadata(connection, req.body, oldBon, req.user, cId, vendreAuFournisseur);
     const exceptionReservation = await reserveBonExceptionAuthorizations({
       db: connection,
       user: req.user,
@@ -668,7 +687,7 @@ router.put('/:id', async (req, res) => {
       }
     }
 
-    items = await attachLatestStockLots(connection, items);
+    items = await attachLatestStockLots(connection, items, oldItemsStock);
     const remiseExterneUpd = Number(resolved.remise_is_client) === 0
       && Number.isFinite(Number(resolved.remise_id))
       && Number(resolved.remise_id) > 0;
@@ -735,35 +754,17 @@ router.put('/:id', async (req, res) => {
 
     // Stock: Sortie => effet = -quantite au stock
     // On annule l'effet des anciens items (si pas Annulé), puis on applique les nouveaux (si pas Annulé)
+    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock);
+    const newStockItems = await toCurrentStockItems(connection, items);
+    const previousMoves = bonMovesStock(oldStatut);
+    const nextMoves = bonMovesStock(st);
     const deltas = buildStockDeltaMaps([], 1);
-    if (bonMovesStock(oldStatut)) {
-      const oldStockItems = await toBaseStockItems(connection, oldItemsStock);
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, +1));
-      // Restore old snapshot quantities
-      for (const oldItem of oldStockItems) {
-        if (oldItem.product_snapshot_id) {
-          await connection.execute(
-            'UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?',
-            [Number(oldItem.quantite) || 0, oldItem.product_snapshot_id]
-          );
-        }
-      }
-    }
-    if (bonMovesStock(st)) {
-      const newStockItems = await toBaseStockItems(connection, items);
-      mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, -1));
-      // Deduct new snapshot quantities
-      for (const item of newStockItems) {
-        if (item.product_snapshot_id) {
-          await connection.execute(
-            'UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?',
-            [Number(item.quantite) || 0, item.product_snapshot_id]
-          );
-        }
-      }
-    }
+    if (previousMoves) mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, +1));
+    if (nextMoves) mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, -1));
+    await reconcileBonStockSnapshots(connection, oldStockItems, newStockItems, { multiplier: -1, previousMoves, nextMoves });
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
+    await saveCommercialBonMetadata(connection, id, commercialMetadata);
     await saveBonGerantNumber(connection, 'bons_sortie', id, req.body?.numero_gerant, req.user);
     await saveBonFreeLines(connection,'Sortie',id,req);
     await connection.commit();
@@ -773,6 +774,7 @@ router.put('/:id', async (req, res) => {
     if (error instanceof BonAuthorizationError) {
       return res.status(error.statusCode).json(bonAuthorizationErrorPayload(error));
     }
+    if (error.status) return res.status(error.status).json({ message: error.message });
     console.error('Erreur PUT /sorties/:id:', error);
     const status = error?.statusCode && Number.isFinite(Number(error.statusCode)) ? Number(error.statusCode) : 500;
     const msg = status === 500 ? 'Erreur du serveur' : (error?.message || 'Erreur');
@@ -790,6 +792,8 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    const accessId = Number(req.params?.id);
+    if (Number.isSafeInteger(accessId) && accessId > 0) await requireCommercialBonAccess(connection, accessId, req.user);
     const { id } = req.params;
     const { statut } = req.body;
 
@@ -864,7 +868,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM sortie_items WHERE bon_sortie_id = ?',
         [id]
       );
-      const itemsStock = await toBaseStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows);
       const deltas = buildStockDeltaMaps(itemsStock, enteringCancelled ? +1 : -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Restore/deduct snapshot quantities on cancel/uncancel
@@ -912,6 +916,8 @@ router.delete('/:id', async (req, res) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    const accessId = Number(req.params?.id);
+    if (Number.isSafeInteger(accessId) && accessId > 0) await requireCommercialBonAccess(connection, accessId, req.user);
 
     const { id } = req.params;
 
@@ -927,7 +933,7 @@ router.delete('/:id', async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM sortie_items WHERE bon_sortie_id = ?',
         [id]
       );
-      const itemsStock = await toBaseStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows);
       // Delete should restore stock
       const deltas = buildStockDeltaMaps(itemsStock, +1);
       await applyStockDeltas(connection, deltas, null);
@@ -963,6 +969,8 @@ router.post('/:id/mark-avoir', async (req, res) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    const accessId = Number(req.params?.id);
+    if (Number.isSafeInteger(accessId) && accessId > 0) await requireCommercialBonAccess(connection, accessId, req.user);
 
     const { id } = req.params;
     const { created_by } = req.body || {};
@@ -1060,7 +1068,7 @@ router.post('/:id/mark-avoir', async (req, res) => {
     }
 
     // Stock: création d'un avoir (client) depuis sortie => on remet le stock (+)
-    const stockItems = await toBaseStockItems(connection, items);
+    const stockItems = await toCurrentStockItems(connection, items);
     const deltas = buildStockDeltaMaps(stockItems, +1);
     await applyStockDeltas(connection, deltas, created_by ?? null);
     // Restore snapshot quantities

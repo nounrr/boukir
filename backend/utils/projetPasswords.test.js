@@ -23,7 +23,9 @@ test('personal setup and password changes never alter the shared credential', { 
  const { default: mysql } = await import('mysql2/promise');
  const db = await mysql.createConnection({ host: '127.0.0.1', port: Number(process.env.DB_PORT || 3307), user: process.env.DB_USER || 'root', password: process.env.DB_PASSWORD ?? 'root', database: process.env.DB_NAME || 'boukir3' });
  try {
-  // Both names shadow actual tables on this connection; no business rows are touched.
+  // Temporary tables shadow real records; no business rows are touched.
+  await db.query('CREATE TEMPORARY TABLE employees (id INT PRIMARY KEY, role VARCHAR(30), password VARCHAR(255), deleted_at DATETIME NULL)');
+  await db.query("INSERT INTO employees VALUES (1,'PDG','login-one',NULL),(9,'PDG','login-nine',NULL)");
   await db.query('CREATE TEMPORARY TABLE projets_settings (id INT PRIMARY KEY, password_hash VARCHAR(255), updated_by INT)');
   await db.query(PROJET_USER_PASSWORDS_SQL.replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE'));
   await db.query("INSERT INTO projets_settings VALUES (1, 'original-shared', 1)");

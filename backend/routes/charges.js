@@ -5,6 +5,9 @@ import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../u
 import { blockedClientPayload, findBlockedClient } from '../utils/contactBlock.js';
 import { priceChargeProductItemsAtCost } from '../utils/chargeItemCost.js';
 
+import { chargeFlag, chargePaymentState, syncChargePayments } from '../utils/chargePayments.js';
+import { normalizeComptantModePaiement } from '../utils/paymentModes.js';
+
 const router = express.Router();
 
 async function ensureChargeTables() {
@@ -59,6 +62,23 @@ async function ensureChargeTables() {
   } catch (e) {
     console.error('ensureChargeTables bons_charge inclus_en_caisse_at:', e);
   }
+
+  for (const [name, definition] of Object.entries({ non_paye: 'TINYINT(1) NOT NULL DEFAULT 0', reste: 'DECIMAL(12,2) NOT NULL DEFAULT 0', montant_paye: 'DECIMAL(12,2) NOT NULL DEFAULT 0' })) {
+    const [columns] = await pool.query('SHOW COLUMNS FROM bons_charge LIKE ?', [name]);
+    if (!columns.length) await pool.query(`ALTER TABLE bons_charge ADD COLUMN ${name} ${definition}`);
+  }
+  await pool.query(`CREATE TABLE IF NOT EXISTS paiement_charge_nonpaye (
+    id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    bon_charge_id INT NOT NULL,
+    montant DECIMAL(12,2) NOT NULL,
+    date_paiement DATETIME NOT NULL,
+    mode_paiement VARCHAR(30) NOT NULL,
+    note TEXT NULL,
+    created_by INT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_charge_payment_date (date_paiement),
+    CONSTRAINT fk_charge_payment_bon FOREIGN KEY (bon_charge_id) REFERENCES bons_charge(id) ON DELETE CASCADE
+  )`);
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS charge_items (
@@ -166,8 +186,11 @@ async function ensureChargeTables() {
   `);
 }
 
-ensureChargeTables().catch((error) => {
-  console.error('ensureChargeTables:', error);
+export const chargeSchemaReady = ensureChargeTables();
+chargeSchemaReady.catch(error => console.error('ensureChargeTables:', error));
+router.use(async (_req, res, next) => {
+  try { await chargeSchemaReady; next(); }
+  catch { res.status(500).json({ message: 'Initialisation des charges indisponible' }); }
 });
 
 const normalizeSqlDateTime = (value) => {
@@ -449,6 +472,9 @@ router.post('/', async (req, res) => {
       }
     }
 
+    if (operationType === 'charge' && chargeFlag(req.body?.non_paye)) {
+      await syncChargePayments(connection, result.insertId, montantTotal);
+    }
     await saveBonGerantNumber(connection, cfg.table, result.insertId, req.body?.numero_gerant, req.user);
     await connection.commit();
     const [rows] = await buildChargeSelect('WHERE bc.id = ?', [result.insertId], operationType);
@@ -456,6 +482,7 @@ router.post('/', async (req, res) => {
     res.status(201).json(formatChargeRow(row, operationType));
   } catch (error) {
     await connection.rollback();
+    if (error?.statusCode === 400) return res.status(400).json({ message: error.message });
     console.error('POST /charges error:', error);
     res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message });
   } finally {
@@ -498,7 +525,7 @@ router.put('/:id', async (req, res) => {
     }
 
     const [existingRows] = await connection.execute(
-      `SELECT statut, inclus_en_caisse FROM ${cfg.table} WHERE id = ? FOR UPDATE`,
+      `SELECT * FROM ${cfg.table} WHERE id = ? FOR UPDATE`,
       [id]
     );
     if (!Array.isArray(existingRows) || existingRows.length === 0) {
@@ -600,6 +627,15 @@ router.put('/:id', async (req, res) => {
     }
     await applyStockDeltas(connection, deltas, updatedBy);
 
+    if (operationType === 'charge') {
+      const [[paymentCount]] = await connection.execute('SELECT COUNT(*) AS count FROM paiement_charge_nonpaye WHERE bon_charge_id = ?', [id]);
+      const wasUnpaid = chargeFlag(existingRows[0].non_paye);
+      const requestedUnpaid = req.body?.non_paye == null ? wasUnpaid : chargeFlag(req.body.non_paye);
+      if ((wasUnpaid || Number(paymentCount.count) > 0) && !requestedUnpaid && Number(existingRows[0].reste) > 0) {
+        throw Object.assign(new Error('Enregistrez le règlement du reste dans les paiements de la charge.'), { statusCode: 400 });
+      }
+      if (requestedUnpaid || wasUnpaid || Number(paymentCount.count) > 0) await syncChargePayments(connection, id, montantTotal);
+    }
     await saveBonGerantNumber(connection, cfg.table, id, req.body?.numero_gerant, req.user);
     await connection.commit();
     const [rows] = await buildChargeSelect('WHERE bc.id = ?', [id], operationType);
@@ -607,11 +643,65 @@ router.put('/:id', async (req, res) => {
     res.json(formatChargeRow(row, operationType));
   } catch (error) {
     await connection.rollback();
+    if (error?.statusCode === 400) return res.status(400).json({ message: error.message });
     console.error('PUT /charges/:id error:', error);
     res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message });
   } finally {
     connection.release();
   }
+});
+
+router.get('/:id/paiements', async (req, res) => {
+  try {
+    const [rows] = await pool.execute('SELECT * FROM paiement_charge_nonpaye WHERE bon_charge_id = ? ORDER BY date_paiement, id', [req.params.id]);
+    res.json(rows);
+  } catch (error) { res.status(500).json({ message: 'Impossible de charger les paiements' }); }
+});
+
+router.post('/:id/paiements', async (req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) throw Object.assign(new Error('Charge invalide'), { statusCode: 400 });
+    const [[bon]] = await connection.execute('SELECT * FROM bons_charge WHERE id = ? FOR UPDATE', [id]);
+    if (!bon) throw Object.assign(new Error('Charge introuvable'), { statusCode: 404 });
+    if (!chargeFlag(bon.non_paye) || String(bon.statut).toLowerCase().startsWith('annul')) {
+      throw Object.assign(new Error('Cette charge ne peut pas recevoir de règlement.'), { statusCode: 400 });
+    }
+    const amount = Number(req.body?.montant);
+    const date = normalizeSqlDateTime(req.body?.date_paiement);
+    const mode = normalizeComptantModePaiement(req.body?.mode_paiement);
+    if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001 || !date) throw Object.assign(new Error('Montant ou date de paiement invalide'), { statusCode: 400 });
+    const [[sum]] = await connection.execute('SELECT COALESCE(SUM(montant), 0) AS paid FROM paiement_charge_nonpaye WHERE bon_charge_id = ?', [id]);
+    chargePaymentState(bon.montant_total, Number(sum.paid) + amount);
+    await connection.execute('INSERT INTO paiement_charge_nonpaye (bon_charge_id, montant, date_paiement, mode_paiement, note, created_by) VALUES (?, ?, ?, ?, ?, ?)', [id, amount.toFixed(2), date, mode, req.body?.note || null, req.user?.id ?? null]);
+    const state = await syncChargePayments(connection, id, bon.montant_total);
+    await connection.commit();
+    res.status(201).json({ bon: state });
+  } catch (error) {
+    await connection.rollback();
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Impossible d’enregistrer le paiement' });
+  } finally { connection.release(); }
+});
+
+router.delete('/:id/paiements/:paymentId', async (req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) throw Object.assign(new Error('Charge invalide'), { statusCode: 400 });
+    const [[bon]] = await connection.execute('SELECT * FROM bons_charge WHERE id = ? FOR UPDATE', [id]);
+    if (!bon) throw Object.assign(new Error('Charge introuvable'), { statusCode: 404 });
+    const [result] = await connection.execute('DELETE FROM paiement_charge_nonpaye WHERE id = ? AND bon_charge_id = ?', [req.params.paymentId, id]);
+    if (!result.affectedRows) throw Object.assign(new Error('Paiement introuvable'), { statusCode: 404 });
+    const state = await syncChargePayments(connection, id, bon.montant_total);
+    await connection.commit();
+    res.json({ bon: state });
+  } catch (error) {
+    await connection.rollback();
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Impossible de supprimer le paiement' });
+  } finally { connection.release(); }
 });
 
 router.patch('/:id/inclus-en-caisse', async (req, res) => {

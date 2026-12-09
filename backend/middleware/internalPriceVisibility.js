@@ -29,9 +29,25 @@ export function stripInternalPrices(value) {
   );
 }
 
+// These catalogue tiers remain PDG-only even when internal-price access is granted.
+export const isPdgOnlyPriceKey = key => {
+  const name = normalizedKey(key);
+  return name.includes('prixcommercial') || name.includes('commercialprice') || name.includes('prixgros') || name.includes('wholesaleprice') || name.includes('wholesalepercentage');
+};
+export function stripPdgOnlyPrices(value) {
+  if (Array.isArray(value)) return value.map(stripPdgOnlyPrices);
+  if (value == null || typeof value !== 'object' || value instanceof Date || Buffer.isBuffer(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !isPdgOnlyPriceKey(key)).map(([key, nested]) => [key, stripPdgOnlyPrices(nested)]));
+}
+
 export function hideInternalPricesInApiResponses(req, res, next) {
-  if (!req.path.startsWith('/api/') || !req.user?.role || canViewInternalPrices(req.user)) return next();
+  if (!req.path.startsWith('/api/')) return next();
   const sendJson = res.json.bind(res);
-  res.json = (payload) => sendJson(stripInternalPrices(payload));
+  res.json = payload => {
+    const isPdg = req.user?.role === 'PDG' && req.user?.type_compte == null;
+    let visible = isPdg ? payload : stripPdgOnlyPrices(payload);
+    if (req.user?.role && !canViewInternalPrices(req.user)) visible = stripInternalPrices(visible);
+    return sendJson(visible);
+  };
   return next();
 }

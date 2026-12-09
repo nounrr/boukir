@@ -2,6 +2,19 @@
 // be collected with their result, without retaining the full catalogue.
 const indexes = new WeakMap<any[], Map<string, Map<string, any[]>>>();
 
+// Keep selected lots available after the remote search is cleared or changed.
+// Fresh search results replace cached rows (quantities/prices may have changed).
+export const mergeBonSnapshotProducts = (cached: any[], current: any[]): any[] => {
+  const rows = new Map<string, any>();
+  for (const row of [...cached, ...current]) {
+    const key = row.snapshot_id
+      ? `snapshot:${row.snapshot_id}`
+      : `product:${row.id}:${row.variant_id || ''}`;
+    rows.set(key, row);
+  }
+  return [...rows.values()];
+};
+
 export const snapshotsForProductVariant = (snapshots: any[], productId: any, variantId: any): any[] => {
   let index = indexes.get(snapshots);
   if (!index) {
