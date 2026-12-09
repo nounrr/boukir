@@ -9,27 +9,40 @@ type Props = {
   normalLoading: boolean;
   normalError: boolean;
   filtered: boolean;
+  /** Période affichée (jours inclusifs AAAA-MM-JJ) : semaine en cours ou archives. */
+  period?: { from?: string; to?: string };
+  /** Libellé de la période dans les cartes, ex. « de la semaine » ou « archivées ». */
+  periodLabel?: string;
 };
 
-export default function ChargeSummaryCards({ normalTotal, normalLoading, normalError, filtered }: Props) {
-  const { data, isFetching, isError } = useGetFixedChargesSummaryQuery();
+export default function ChargeSummaryCards({ normalTotal, normalLoading, normalError, filtered, period, periodLabel }: Props) {
+  const { data, isFetching, isError } = useGetFixedChargesSummaryQuery(period ? { from: period.from, to: period.to } : undefined);
   const fixedTotal = data?.totalCumule;
   const pending = normalLoading || isFetching;
   const failed = normalError || isError;
   const total = normalTotal != null && fixedTotal != null ? Math.round((normalTotal + fixedTotal) * 1000) / 1000 : undefined;
+  const suffix = periodLabel ? ` ${periodLabel}` : '';
+  const fixedNote = period?.from
+    ? 'Au prorata des dates configurées, depuis lundi jusqu’à aujourd’hui.'
+    : period?.to
+      ? 'Au prorata des dates configurées, jusqu’au dimanche dernier inclus.'
+      : 'Au prorata des dates configurées, jusqu’à aujourd’hui.';
+  const normalScope = period?.from ? 'mouvements de la semaine' : period?.to ? 'mouvements archivés (solde initial compris)' : 'solde cumulé';
   const cards = [
     {
-      label: 'Cumul des charges fixes', value: fixedTotal, loading: isFetching, error: isError,
-      note: 'Au prorata des dates configurées, jusqu’à aujourd’hui.',
+      label: `Cumul des charges fixes${suffix}`, value: fixedTotal, loading: isFetching, error: isError,
+      note: fixedNote,
       style: 'border-violet-200 bg-violet-50',
     },
     {
-      label: 'Cumul des charges normales', value: normalTotal, loading: normalLoading, error: normalError,
-      note: filtered ? 'Solde cumulé des charges correspondant à la recherche, toutes pages.' : 'Solde cumulé de toutes les charges normales, toutes pages.',
+      label: `Cumul des charges normales${suffix}`, value: normalTotal, loading: normalLoading, error: normalError,
+      note: filtered
+        ? `Charges correspondant à la recherche, toutes pages (${normalScope}).`
+        : `Toutes les charges normales, toutes pages (${normalScope}).`,
       style: 'border-gray-200 bg-white',
     },
     {
-      label: 'Total cumulé des charges', value: total, loading: pending, error: failed,
+      label: `Total cumulé des charges${suffix}`, value: total, loading: pending, error: failed,
       note: 'Charges fixes + charges normales.',
       style: 'border-yellow-200 bg-yellow-50',
     },

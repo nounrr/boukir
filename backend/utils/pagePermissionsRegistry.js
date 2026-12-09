@@ -69,7 +69,7 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
     href: '/charges',
     description: 'Accès à la page Charges et gestion des charges fixes mensuelles.',
     permissions: [
-      { key: 'view', column: CHARGE_PAGE_COLUMNS.view, label: 'Accéder à la page Charges', description: 'Ouvrir la page Charges et consulter les charges fixes.' },
+      { key: 'view', column: CHARGE_PAGE_COLUMNS.view, label: 'Accéder à la page Charges', description: 'Ouvrir la page Charges (semaine en cours) et les charges archivées, et consulter les charges fixes.' },
       { key: 'fixed', column: CHARGE_PAGE_COLUMNS.fixed, label: 'Modifier les charges fixes', description: 'Ajouter, modifier et supprimer les charges fixes mensuelles.', requires: 'view' },
     ],
   },

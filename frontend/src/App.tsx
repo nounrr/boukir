@@ -38,6 +38,7 @@ const FournisseurPage = React.lazy(() => import('./pages/FournisseurPage'));
 const FournisseurDetailPage = React.lazy(() => import('./pages/FournisseurPage').then(m => ({ default: m.FournisseurDetailPage })));
 const ChargePage = React.lazy(() => import('./pages/ChargePage'));
 const ChargeDetailPage = React.lazy(() => import('./pages/ChargePage').then(m => ({ default: m.ChargeDetailPage })));
+const ArchivedChargesPage = React.lazy(() => import('./pages/ChargePage').then(m => ({ default: m.ArchivedChargesPage })));
 const GarantiesPage = React.lazy(() => import('./pages/GarantiesPage'));
 const BonCreatePage = React.lazy(() => import('./pages/BonCreatePage'));
 const VehiculesPage = React.lazy(() => import('./pages/VehiculesPage'));
@@ -478,6 +479,13 @@ const AppContent: React.FC = () => {
           <ProtectedRoute requiredRoles={['PDG']} chargePermission="view">
             <LayoutWithAccessCheck>
               <ChargePage />
+            </LayoutWithAccessCheck>
+          </ProtectedRoute>
+        } />
+        <Route path="/charges/archives" element={
+          <ProtectedRoute requiredRoles={['PDG']} chargePermission="view">
+            <LayoutWithAccessCheck>
+              <ArchivedChargesPage />
             </LayoutWithAccessCheck>
           </ProtectedRoute>
         } />

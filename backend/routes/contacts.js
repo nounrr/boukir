@@ -3,6 +3,7 @@ import { canMarkClientTaoufik, parseClientTaoufik } from '../utils/clientTaoufik
 import { canDeleteClient, canDeleteContact } from '../../shared/clientDeletionPermission.js';
 import { CONTACT_BALANCE_JOINS, TOTAL_CUMULE_EXPR, contactBalanceJoins } from '../utils/contactBalanceSql.js';
 import { buildContactLedger } from '../utils/contactLedger.js';
+import { buildChargePeriod, chargePeriodJoins } from '../utils/chargePeriod.js';
 import { correctValidatedClientBon } from '../utils/clientHistoryCorrection.js';
 import { requireRoles } from '../middleware/auth.js';
 import { getClientCreditState } from '../utils/bonExceptionAuthorization.js';
@@ -350,8 +351,55 @@ const SINGLE_CONTACT_QUERY = () => `
 `;
 
 // GET /api/contacts - Get all contacts with optional type filter (avec solde_cumule calculÃ©) et pagination
+// Page Charges : semaine en cours (periodFrom = lundi) ou archives (periodTo = dimanche dernier).
+// Les soldes et le total sont calculés sur les mouvements de la période uniquement.
+async function listChargesForPeriod(req, res, period) {
+  const { page = 1, limit = 50, search, groupId, sortBy, sortDir } = req.query;
+  const pageNumber = Math.max(1, parseInt(page) || 1);
+  const pageSize = Math.max(1, parseInt(limit) || 50);
+  const { whereSql, params: filterParams } = applyContactsFilters({ user: req.user, type: 'Client', search, groupId, onlyCharge: true });
+  const joins = chargePeriodJoins(period);
+  const fromSql = `FROM contacts c ${joins.sql} ${whereSql} AND ${joins.visibleSql}`;
+  const baseParams = [...joins.params, ...filterParams, ...joins.visibleParams];
+  const direction = String(sortDir || 'asc').toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+  const sortExpr = ({ nom: 'c.nom_complet', nom_complet: 'c.nom_complet', societe: 'c.societe', solde: 'solde_cumule', solde_cumule: 'solde_cumule', total_cumule: 'total_cumule', created_at: 'c.created_at' })[String(sortBy || '').toLowerCase()] || 'c.nom_complet';
+  const orderSql = sortExpr === 'solde_cumule' || sortExpr === 'total_cumule'
+    ? `${sortExpr} ${direction}, c.id ${direction}`
+    : `COALESCE(${sortExpr}, '') ${direction}, c.id ${direction}`;
+
+  const [[totals]] = await pool.query(
+    `SELECT COUNT(*) AS total, ${GROUPED_CONTACT_COUNT_SQL} AS totalGrouped, COALESCE(SUM(${joins.totalExpr}), 0) AS grandTotal ${fromSql}`,
+    baseParams,
+  );
+  const [rows] = await pool.query(
+    `SELECT c.*, cg.name AS group_name, ${joins.totalExpr} AS total_cumule, -${joins.totalExpr} AS solde_cumule,
+       ${joins.movementsExpr} AS mouvements_periode
+     FROM contacts c LEFT JOIN contact_groups cg ON cg.id = c.group_id ${joins.sql} ${whereSql} AND ${joins.visibleSql}
+     ORDER BY ${orderSql} LIMIT ?, ?`,
+    [...baseParams, (pageNumber - 1) * pageSize, pageSize],
+  );
+  const total = Number(totals.total || 0);
+  res.json({
+    data: rows.map(row => protectReminderFields({
+      ...row,
+      total_cumule: Number(row.total_cumule || 0),
+      solde_cumule: Number(row.solde_cumule || 0),
+      mouvements_periode: Number(row.mouvements_periode || 0),
+    }, req.user)),
+    pagination: { page: pageNumber, limit: pageSize, total, totalGrouped: Number(totals.totalGrouped || 0), totalPages: Math.ceil(total / pageSize) },
+    grandTotalCumule: Number(totals.grandTotal || 0),
+    period: { from: period.from, to: period.to },
+  });
+}
+
 router.get('/', async (req, res) => {
   try {
+    if (req.query.only_charge === 'true' && (req.query.periodFrom || req.query.periodTo)) {
+      let period;
+      try { period = buildChargePeriod({ from: req.query.periodFrom, to: req.query.periodTo }); }
+      catch (error) { return res.status(400).json({ error: error.message }); }
+      return await listChargesForPeriod(req, res, period);
+    }
     const { type, page = 1, limit = 50, search, clientSubTab, groupId, sortBy, sortDir, dateFrom, dateTo, exclude_charge, only_charge } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
 
