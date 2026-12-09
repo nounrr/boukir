@@ -28,3 +28,14 @@ test('lit le droit en base quand le jeton ne le porte pas', async () => {
   value = 0;
   assert.equal(await loadEcommerceBonsAccess({ id: 5, role: 'Employé' }, db), false);
 });
+
+test('l’autorisation « Bons Ecommerce » donne la gestion complète (CRUD)', async () => {
+  const { loadEcommerceBonsFullAccess } = await import('./ecommerceBonPermissions.js');
+  assert.equal(await loadEcommerceBonsFullAccess({ role: 'PDG' }), true);
+  assert.equal(await loadEcommerceBonsFullAccess({ role: 'ManagerPlus' }), true);
+  assert.equal(await loadEcommerceBonsFullAccess({ role: 'Employé', acces_bons_ecommerce: 1 }), true);
+  assert.equal(await loadEcommerceBonsFullAccess({ role: 'ChefChauffeur', acces_bons_ecommerce: 0 }), false);
+  assert.equal(await loadEcommerceBonsFullAccess({ role: 'Manager', type_compte: 'Client', acces_bons_ecommerce: 1 }), false);
+  const db = { query: async (sql) => sql.startsWith('SHOW') ? [[{ Field: 'acces_bons_ecommerce' }]] : [[{ acces_bons_ecommerce: 1 }]] };
+  assert.equal(await loadEcommerceBonsFullAccess({ id: 7, role: 'Manager' }, db), true);
+});

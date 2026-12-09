@@ -25,6 +25,9 @@ interface MonthlyRevenuePoint {
   monthLongLabel: string;
   normalRevenue: number;
   netRevenue: number;
+  /** Marge avant charges (ventes − avoirs, au coût d'achat). */
+  grossProfit: number;
+  /** Bénéfice net = marge avant charges − charges nettes. */
   profit: number;
   charges: number;
   chargePercentage: number;
@@ -111,12 +114,16 @@ const RevenueChargesTooltip: React.FC<ChartTooltipProps> = ({ active, payload })
           <span className="font-semibold tabular-nums text-blue-700">{formatAmount(point.normalRevenue)}</span>
         </p>
         <p className="flex items-center justify-between gap-4 text-slate-600">
-          <span>Charges nettes</span>
-          <span className="font-semibold tabular-nums text-amber-700">{formatAmount(point.charges)}</span>
+          <span>Marge avant charges</span>
+          <span className="font-semibold tabular-nums text-violet-700">{formatAmount(point.grossProfit)}</span>
         </p>
         <p className="flex items-center justify-between gap-4 text-slate-600">
-          <span>Chiffre bénéficiaire</span>
-          <span className="font-semibold tabular-nums text-emerald-700">{formatAmount(point.profit)}</span>
+          <span>− Charges nettes</span>
+          <span className="font-semibold tabular-nums text-amber-700">{formatAmount(point.charges)}</span>
+        </p>
+        <p className="flex items-center justify-between gap-4 border-t border-slate-200 pt-1.5 text-slate-600">
+          <span className="font-semibold text-slate-800">= Bénéfice net</span>
+          <span className={`font-bold tabular-nums ${point.profit < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{formatAmount(point.profit)}</span>
         </p>
       </div>
     </div>
@@ -165,9 +172,9 @@ const ChiffreAffairesMonthlyCharts: React.FC<ChiffreAffairesMonthlyChartsProps> 
   const monthlyData = useMemo<MonthlyRevenuePoint[]>(() => {
     if (!hasValidRange) return [];
 
-    const totalsByMonth = new Map<string, { normalRevenue: number; netRevenue: number; charges: number; profit: number }>();
+    const totalsByMonth = new Map<string, { normalRevenue: number; netRevenue: number; charges: number; grossProfit: number; profit: number }>();
     getMonthKeys(startMonth, endMonth).forEach((monthKey) => {
-      totalsByMonth.set(monthKey, { normalRevenue: 0, netRevenue: 0, charges: 0, profit: 0 });
+      totalsByMonth.set(monthKey, { normalRevenue: 0, netRevenue: 0, charges: 0, grossProfit: 0, profit: 0 });
     });
 
     (data?.dailyData ?? []).forEach((row) => {
@@ -179,7 +186,10 @@ const ChiffreAffairesMonthlyCharts: React.FC<ChiffreAffairesMonthlyChartsProps> 
       const netRevenue = Number(row.chiffreAffaires ?? 0);
       current.charges += charges;
       current.netRevenue += netRevenue;
-      current.profit += Number(row.chiffreAffairesAchat ?? 0);
+      // chiffreAffairesAchat est déjà calculé après déduction des charges nettes.
+      const profit = Number(row.chiffreAffairesAchat ?? 0);
+      current.profit += profit;
+      current.grossProfit += profit + charges;
       current.normalRevenue += Number(row.chiffreAffairesSansCharges ?? netRevenue + charges);
     });
 
@@ -204,8 +214,10 @@ const ChiffreAffairesMonthlyCharts: React.FC<ChiffreAffairesMonthlyChartsProps> 
           normalRevenue: accumulator.normalRevenue + point.normalRevenue,
           netRevenue: accumulator.netRevenue + point.netRevenue,
           charges: accumulator.charges + point.charges,
+          grossProfit: accumulator.grossProfit + point.grossProfit,
+          profit: accumulator.profit + point.profit,
         }),
-        { normalRevenue: 0, netRevenue: 0, charges: 0 }
+        { normalRevenue: 0, netRevenue: 0, charges: 0, grossProfit: 0, profit: 0 }
       ),
     [monthlyData]
   );
@@ -339,6 +351,14 @@ const ChiffreAffairesMonthlyCharts: React.FC<ChiffreAffairesMonthlyChartsProps> 
             </div>
           </div>
 
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm" aria-label="Calcul du bénéfice net sur la période">
+            <span className="text-slate-600">Marge avant charges <strong className="tabular-nums text-violet-800">{formatAmount(totals.grossProfit)}</strong></span>
+            <span className="font-bold text-slate-400" aria-hidden="true">−</span>
+            <span className="text-slate-600">Charges nettes <strong className="tabular-nums text-amber-800">{formatAmount(totals.charges)}</strong></span>
+            <span className="font-bold text-slate-400" aria-hidden="true">=</span>
+            <span className="text-slate-700">Bénéfice net <strong className={`text-base tabular-nums ${totals.profit < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{formatAmount(totals.profit)}</strong></span>
+          </div>
+
           {alertMonths.length > 0 ? (
             <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-4" role="alert">
               <div className="flex items-start gap-3">
@@ -372,11 +392,11 @@ const ChiffreAffairesMonthlyCharts: React.FC<ChiffreAffairesMonthlyChartsProps> 
               <figcaption className="mb-4">
                 <div className="flex items-center gap-2">
                   <WalletCards className="text-blue-600" size={18} aria-hidden="true" />
-                  <h3 className="font-semibold text-slate-900">CA normal, charges nettes et bénéfice</h3>
+                  <h3 className="font-semibold text-slate-900">CA, charges et bénéfice net</h3>
                 </div>
-                <p className="mt-1 text-xs text-slate-500">Comparaison mensuelle du chiffre d'affaires, des charges et du bénéfice après charges, en dirhams</p>
+                <p className="mt-1 text-xs text-slate-500">Bénéfice net = marge avant charges − charges nettes, par mois, en dirhams</p>
               </figcaption>
-              <div style={{ height: chartHeight }} role="img" aria-label="Graphique en barres comparant le chiffre d'affaires normal, les charges nettes et le chiffre bénéficiaire par mois">
+              <div style={{ height: chartHeight }} role="img" aria-label="Graphique en barres comparant par mois le chiffre d'affaires normal, la marge avant charges, les charges nettes et le bénéfice net">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={monthlyData} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
                     <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 3" vertical={false} />
@@ -384,9 +404,11 @@ const ChiffreAffairesMonthlyCharts: React.FC<ChiffreAffairesMonthlyChartsProps> 
                     <YAxis width={54} tickFormatter={formatAxisAmount} tick={{ fill: '#64748b', fontSize: 11 }} tickLine={false} axisLine={false} />
                     <Tooltip content={<RevenueChargesTooltip />} cursor={{ fill: '#e2e8f0', opacity: 0.35 }} />
                     <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
-                    <Bar dataKey="normalRevenue" name="CA normal" fill="#2563eb" radius={[3, 3, 0, 0]} maxBarSize={34} />
-                    <Bar dataKey="charges" name="Charges nettes" fill="#d97706" radius={[3, 3, 0, 0]} maxBarSize={34} />
-                    <Bar dataKey="profit" name="Chiffre bénéficiaire" fill="#059669" radius={[3, 3, 0, 0]} maxBarSize={34} />
+                    <ReferenceLine y={0} stroke="#94a3b8" />
+                    <Bar dataKey="normalRevenue" name="CA normal" fill="#2563eb" radius={[3, 3, 0, 0]} maxBarSize={28} />
+                    <Bar dataKey="grossProfit" name="Marge avant charges" fill="#7c3aed" radius={[3, 3, 0, 0]} maxBarSize={28} />
+                    <Bar dataKey="charges" name="Charges nettes" fill="#d97706" radius={[3, 3, 0, 0]} maxBarSize={28} />
+                    <Bar dataKey="profit" name="Bénéfice net (après charges)" fill="#059669" radius={[3, 3, 0, 0]} maxBarSize={28} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

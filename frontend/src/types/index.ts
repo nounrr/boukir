@@ -12,6 +12,8 @@ export interface User {
   operation_permissions?: Record<string, boolean>;
   charge_permissions?: Record<'view' | 'fixed', boolean>;
   ecommerce_bons_access?: boolean;
+  /** Gestion complète (CRUD) des bons et avoirs e-commerce. */
+  ecommerce_bons_full_access?: boolean;
   created_at?: string;
   updated_at?: string;
 }

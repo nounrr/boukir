@@ -1,7 +1,8 @@
 import {saveBonFreeLines,validateFreeEcommerceCredit} from '../utils/bonFreeLines.js';
 import express from 'express';
 import pool from '../db/pool.js';
-import { forbidRoles, requireRoles, verifyToken } from '../middleware/auth.js';
+import { requireRoles, verifyToken } from '../middleware/auth.js';
+import { loadEcommerceBonsFullAccess } from '../utils/ecommerceBonPermissions.js';
 
 const router = express.Router();
 
@@ -498,7 +499,17 @@ router.get('/:id', async (req, res) => {
 });
 
 /* =================== POST / (création) =================== */
-router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
+// Le Chef chauffeur ne crée pas d'avoir, sauf s'il a reçu l'autorisation « Bons Ecommerce ».
+async function forbidChefChauffeurWithoutFullAccess(req, res, next) {
+  try {
+    if (req.user?.role === 'ChefChauffeur' && !(await loadEcommerceBonsFullAccess(req.user))) {
+      return res.status(403).json({ message: 'Accès refusé' });
+    }
+    return next();
+  } catch (error) { return next(error); }
+}
+
+router.post('/', forbidChefChauffeurWithoutFullAccess, async (req, res) => {
   const connection = await pool.getConnection();
   try {
     await ensureAvoirEcommerceTables(connection);
@@ -621,7 +632,8 @@ router.put('/:id', async (req, res) => {
 
     const { id } = req.params;
     const userRole = req.user?.role;
-    const isChefChauffeur = userRole === 'ChefChauffeur';
+    const hasFullAccess = await loadEcommerceBonsFullAccess(req.user);
+    const isChefChauffeur = userRole === 'ChefChauffeur' && !hasFullAccess;
 
     let {
       ecommerce_order_id,
@@ -840,7 +852,8 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     }
 
     const userRole = req.user?.role;
-    const isChefChauffeur = userRole === 'ChefChauffeur';
+    const hasFullAccess = await loadEcommerceBonsFullAccess(req.user);
+    const isChefChauffeur = userRole === 'ChefChauffeur' && !hasFullAccess;
 
     const [oldRows] = await connection.execute('SELECT statut, ecommerce_order_id FROM avoirs_ecommerce WHERE id = ? FOR UPDATE', [id]);
     if (!Array.isArray(oldRows) || oldRows.length === 0) {
@@ -861,11 +874,11 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       }
     }
 
-    // PDG/ManagerPlus restriction for validation (ChefChauffeur ne valide pas)
+    // Validation : PDG, ManagerPlus ou employé autorisé « Bons Ecommerce » (ChefChauffeur ne valide pas)
     const lower = String(statut).toLowerCase();
-    if (!isChefChauffeur && (lower === 'validé' || lower === 'valide') && userRole !== 'PDG' && userRole !== 'ManagerPlus') {
+    if (!isChefChauffeur && (lower === 'validé' || lower === 'valide') && !hasFullAccess) {
       await connection.rollback();
-      return res.status(403).json({ message: 'Rôle PDG requis pour valider' });
+      return res.status(403).json({ message: 'Autorisation « Bons Ecommerce » requise pour valider' });
     }
     if (oldStatut === statut) {
       await connection.rollback();

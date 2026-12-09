@@ -12,6 +12,7 @@ import {
   type DeletedEmployee 
 } from '../store/api/employeeArchiveApi';
 import { showError, showSuccess, showConfirmation } from '../utils/notifications';
+import { hasFullEmployeeAccess } from '../utils/employeePagePermissions';
 
 const EmployeeArchivePage: React.FC = () => {
   const user = useSelector((state: RootState) => state.auth.user);
@@ -288,7 +289,7 @@ const EmployeeArchivePage: React.FC = () => {
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    {user?.role === 'PDG' && <button
+                    {(user?.role === 'PDG' || (hasFullEmployeeAccess(user) && employee.role !== 'PDG')) && <button
                       onClick={() => handleRestore(employee)}
                       className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-md text-sm transition-colors"
                     >

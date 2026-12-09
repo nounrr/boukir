@@ -27,6 +27,31 @@ export async function loadEcommerceBonsAccess(user, db = pool) {
   return rows[0] ? canAccessEcommerceBons(rows[0]) : false;
 }
 
+/**
+ * Gestion complète (CRUD) des bons et avoirs e-commerce : modifier, changer le
+ * statut, les remises, créer et valider les avoirs. PDG et ManagerPlus l'ont par
+ * leur rôle ; tout autre employé l'obtient avec l'autorisation « Bons Ecommerce ».
+ * Le Chef chauffeur sans cette autorisation garde ses limites de rôle.
+ */
+const ROLES_WITH_FULL_ACCESS = new Set(['PDG', 'ManagerPlus']);
+
+export function canManageEcommerceBons(user) {
+  if (!user?.role || user.type_compte != null) return false;
+  return ROLES_WITH_FULL_ACCESS.has(user.role) || normalizePermissionFlag(user[ECOMMERCE_BONS_COLUMN]);
+}
+
+export async function loadEcommerceBonsFullAccess(user, db = pool) {
+  if (!user?.role || user.type_compte != null) return false;
+  if (ROLES_WITH_FULL_ACCESS.has(user.role)) return true;
+  if (user[ECOMMERCE_BONS_COLUMN] !== undefined) return canManageEcommerceBons(user);
+  await ensureEcommerceBonPermissionSchema(db);
+  const [rows] = await db.query(
+    `SELECT ${ECOMMERCE_BONS_COLUMN} FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+    [user.id]
+  );
+  return rows[0] ? normalizePermissionFlag(rows[0][ECOMMERCE_BONS_COLUMN]) : false;
+}
+
 let schemaReady;
 export function ensureEcommerceBonPermissionSchema(db = pool) {
   if (!schemaReady) {
