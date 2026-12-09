@@ -144,6 +144,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
         { name: 'Clients e-commerce', href: '/clients-ecommerce', icon: Users, show: user?.role === 'PDG' },
         { name: 'Fournisseur', href: '/fournisseurs', icon: Users, show: !isChefChauffeur && !['Employé', 'Commercial'].includes(user?.role || '') },
         { name: 'Charge', href: '/charges', icon: Users, show: canAccessCharges(user, 'view') },
+        { name: 'Charges archivées', href: '/charges/archives', icon: Archive, show: canAccessCharges(user, 'view') },
         { name: 'Garanties', href: '/garanties', icon: ShieldCheck, show: user?.role === 'PDG' },
         { name: 'Contacts Archivés', href: '/contacts-archiver', icon: Archive, show: !isChefChauffeur && !['Employé', 'Commercial'].includes(user?.role || '') },
       ],

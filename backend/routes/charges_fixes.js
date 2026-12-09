@@ -1,6 +1,7 @@
 import express from 'express';
 import pool from '../db/pool.js';
 import { requireChargePermission } from '../utils/chargePermissions.js';
+import { buildChargePeriod } from '../utils/chargePeriod.js';
 import { FIXED_CHARGES_SELECT, parseFixedCharge, getFixedChargeDays } from '../utils/fixedCharges.js';
 
 const router = express.Router();
@@ -15,9 +16,13 @@ router.get('/', async (_req, res) => {
   try { const [rows] = await pool.query(`${FIXED_CHARGES_SELECT} ORDER BY libelle, id`); res.json(rows); }
   catch (error) { handleError(res, error); }
 });
-router.get('/summary', async (_req, res) => {
+router.get('/summary', async (req, res) => {
   try {
-    const days = await getFixedChargeDays(pool, { filterType: 'all' });
+    // from/to (jours inclusifs) : page Charges, semaine en cours ou archives.
+    // La répartition par jour ne dépend pas de la plage : semaine + archives = total.
+    const period = buildChargePeriod({ from: req.query.from, to: req.query.to });
+    const days = (await getFixedChargeDays(pool, { filterType: 'all' }))
+      .filter(day => !period || ((!period.from || day.day >= period.from) && (!period.to || day.day <= period.to)));
     const totalCumule = days.reduce((sum, day) => sum + Math.round(day.total * 1000), 0) / 1000;
     res.json({ totalCumule });
   } catch (error) { handleError(res, error); }

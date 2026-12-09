@@ -270,8 +270,9 @@ export const contactsApi = api.injectEndpoints({
       providesTags: ['Contact'],
     }),
 
-    getCharges: builder.query<PaginatedContactsResponse, { page?: number; limit?: number; search?: string; groupId?: number; sortBy?: ContactsSortBy; sortDir?: SortDirection; dateFrom?: string; dateTo?: string }>({
-      query: ({ page = 1, limit = 50, search, groupId, sortBy, sortDir, dateFrom, dateTo } = {}) => ({
+    // periodFrom / periodTo : page Charges (semaine en cours / archives), soldes calculés sur la période.
+    getCharges: builder.query<PaginatedContactsResponse, { page?: number; limit?: number; search?: string; groupId?: number; sortBy?: ContactsSortBy; sortDir?: SortDirection; dateFrom?: string; dateTo?: string; periodFrom?: string; periodTo?: string }>({
+      query: ({ page = 1, limit = 50, search, groupId, sortBy, sortDir, dateFrom, dateTo, periodFrom, periodTo } = {}) => ({
         url: '/contacts',
         params: {
           type: 'Client',
@@ -284,6 +285,8 @@ export const contactsApi = api.injectEndpoints({
           ...(sortDir ? { sortDir } : {}),
           ...(dateFrom ? { dateFrom } : {}),
           ...(dateTo ? { dateTo } : {}),
+          ...(periodFrom ? { periodFrom } : {}),
+          ...(periodTo ? { periodTo } : {}),
         }
       }),
       providesTags: ['Contact'],
