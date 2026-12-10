@@ -14,10 +14,10 @@ let io = null;
  */
 export function initializeSocketServer(httpServer) {
   console.log('\n📡 Initializing Socket.IO server...');
-  
+
   const allowedOrigins = getAllowedCorsOrigins();
   console.log(`  → Frontend origins: ${Array.from(allowedOrigins).join(', ')}`);
-  
+
   io = new Server(httpServer, {
     cors: {
       origin(origin, callback) {
@@ -40,7 +40,7 @@ export function initializeSocketServer(httpServer) {
   io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth.token;
-      
+
       if (!token) {
         return next(new Error('Authentication token required'));
       }
@@ -50,7 +50,7 @@ export function initializeSocketServer(httpServer) {
       if (decoded.weekly_password_change_week) {
         return next(new Error('Changement de mot de passe obligatoire'));
       }
-      
+
       // Get user from database
       // Check EMPLOYEES table first (for employee/PDG users)
       const connection = await pool.getConnection();
@@ -194,7 +194,7 @@ async function checkIfPDG(userId, email) {
     // This is a simple check - you may need to adjust based on your business logic
     // For now, we'll return false for e-commerce users (they're not employees)
     // PDG users should use the main employee login, not e-commerce login
-    
+
     // If you want to link contacts to employees, you'll need to add a reference field
     // For now, e-commerce users (from contacts table) are not PDG
     return false;
