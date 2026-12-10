@@ -54,6 +54,7 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       montant_total: items.reduce((sum, item) => sum + Number(item.total), 0), statut: 'En attente', created_by: 1, items, ...extra });
     const line = (productId, quantite, extra = {}) => ({ product_id: productId, variant_id: null, quantite, prix_unitaire: 10, total: quantite * 10, ...extra });
 
+    await call('Sortie', 'GET'); // Read smoke: optional calculation uses the actual request.
     let sequence = 0;
     const seed = async (catalogue, lots = []) => {
       const id = ++sequence;

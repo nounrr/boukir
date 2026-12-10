@@ -150,7 +150,7 @@ router.get('/', async (req, res) => {
     });
 
     // Optionnel: inclure calcul serveur (profit/mouvement) si demandé
-    const includeCalc = String((_req.query?.includeCalc ?? '')).toLowerCase();
+    const includeCalc = String((req.query?.includeCalc ?? '')).toLowerCase();
     if (includeCalc === '1' || includeCalc === 'true') {
       data = data.map(b => {
         let profit = 0;
