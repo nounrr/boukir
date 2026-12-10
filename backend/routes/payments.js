@@ -409,6 +409,7 @@ router.get('/', verifyToken, async (req, res) => {
     const { bon_id, bon_type, contact_id, mode_paiement, type_paiement, date_from, date_to, search } = req.query;
     const where = [];
     const params = [];
+    if (req.user?.is_commercial_account) { where.push('created_by = ?'); params.push(Number(req.user.id)); }
     if (bon_id) { where.push('bon_id = ?'); params.push(Number(bon_id)); }
     if (bon_type) { where.push('bon_type = ?'); params.push(String(bon_type)); }
     if (contact_id) { where.push('contact_id = ?'); params.push(Number(contact_id)); }
@@ -459,6 +460,8 @@ router.get('/paged', verifyToken, async (req, res) => {
 
     const where = [];
     const params = [];
+
+    if (req.user?.is_commercial_account) { where.push('p.created_by = ?'); params.push(Number(req.user.id)); }
 
     if (chequeReference) {
       where.push("p.mode_paiement = 'Chèque' AND p.code_reglement = ?");

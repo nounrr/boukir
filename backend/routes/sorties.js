@@ -114,7 +114,7 @@ router.get('/', async (req, res) => {
       LEFT JOIN contacts  c ON c.id = bs.client_id
       LEFT JOIN contacts  f ON f.id = bs.fournisseur_id
       LEFT JOIN vehicules v ON v.id = bs.vehicule_id
-      WHERE ${req.user?.role === 'PDG' && req.user?.type_compte == null ? '1=1' : 'COALESCE(bs.is_commercial, 0) = 0'}
+      WHERE ${req.user?.is_commercial_account || (req.user?.role === 'PDG' && req.user?.type_compte == null) ? '1=1' : 'COALESCE(bs.is_commercial, 0) = 0'}
       ORDER BY bs.created_at DESC
     `);
 
@@ -150,7 +150,7 @@ router.get('/', async (req, res) => {
     });
 
     // Optionnel: inclure calcul serveur (profit/mouvement) si demandé
-    const includeCalc = String((_req.query?.includeCalc ?? '')).toLowerCase();
+    const includeCalc = String((req.query?.includeCalc ?? '')).toLowerCase();
     if (includeCalc === '1' || includeCalc === 'true') {
       data = data.map(b => {
         let profit = 0;
@@ -754,8 +754,8 @@ router.put('/:id', async (req, res) => {
 
     // Stock: Sortie => effet = -quantite au stock
     // On annule l'effet des anciens items (si pas Annulé), puis on applique les nouveaux (si pas Annulé)
-    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock);
-    const newStockItems = await toCurrentStockItems(connection, items);
+    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock, { bonTable: 'bons_sortie', bonId: id });
+    const newStockItems = await toCurrentStockItems(connection, items, { bonTable: 'bons_sortie', bonId: id });
     const previousMoves = bonMovesStock(oldStatut);
     const nextMoves = bonMovesStock(st);
     const deltas = buildStockDeltaMaps([], 1);
@@ -868,7 +868,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM sortie_items WHERE bon_sortie_id = ?',
         [id]
       );
-      const itemsStock = await toCurrentStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows, { bonTable: 'bons_sortie', bonId: id });
       const deltas = buildStockDeltaMaps(itemsStock, enteringCancelled ? +1 : -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Restore/deduct snapshot quantities on cancel/uncancel
@@ -933,7 +933,7 @@ router.delete('/:id', async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM sortie_items WHERE bon_sortie_id = ?',
         [id]
       );
-      const itemsStock = await toCurrentStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows, { bonTable: 'bons_sortie', bonId: id });
       // Delete should restore stock
       const deltas = buildStockDeltaMaps(itemsStock, +1);
       await applyStockDeltas(connection, deltas, null);

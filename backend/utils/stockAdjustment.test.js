@@ -45,6 +45,13 @@ test('setting the stock in another unit moves lots, catalogue and journal togeth
       await connection.query(`CREATE TABLE \`${fixture}\`.\`${table}\` LIKE \`${sourceDb}\`.\`${table}\``);
     }
     await connection.query('USE `' + fixture + '`');
+    // The local schema may predate count eligibility and fractional stock.
+    // Apply the required schema only to this disposable fixture.
+    await connection.query('CREATE TABLE inventory_count_stock_baselines (snapshot_id INT PRIMARY KEY, product_id INT NOT NULL, variant_id INT NULL)');
+    await connection.query('ALTER TABLE products MODIFY quantite DECIMAL(24,12) NULL DEFAULT 0');
+    await connection.query('ALTER TABLE product_variants MODIFY stock_quantity DECIMAL(24,12) NULL DEFAULT 0');
+    await connection.query('ALTER TABLE product_units MODIFY conversion_factor DECIMAL(24,12) NULL DEFAULT 1');
+    await connection.query('ALTER TABLE product_snapshot MODIFY quantite DECIMAL(24,12) NOT NULL DEFAULT 0');
     await connection.query("INSERT INTO products (id,designation,quantite,base_unit) VALUES (1,'Double paroi',-2.16,'ROULEAU 50 m'), (2,'Peinture',0,'u'), (3,'Sans lot',4,'u')");
     await connection.query("INSERT INTO product_units (id,product_id,unit_name,conversion_factor,is_default) VALUES (412,1,'ML',0.02,0), (413,2,'ML',0.5,0)");
     await connection.query("INSERT INTO product_variants (id,product_id,variant_name,stock_quantity) VALUES (20,2,'Blanc',3)");

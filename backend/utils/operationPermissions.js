@@ -54,9 +54,18 @@ export const OPERATION_PERMISSION_GROUPS = Object.freeze([
 export const OPERATION_PERMISSIONS = Object.freeze(OPERATION_PERMISSION_GROUPS.flatMap(group => group.permissions));
 export const OPERATION_PERMISSION_COLUMNS = Object.freeze(OPERATION_PERMISSIONS.map(p => p.column));
 
+// Jamais accordé à un compte Commercial : écritures sur le catalogue et le stock,
+// modification et suppression des bons et des paiements.
+const COMMERCIAL_READ_ONLY = new Set([
+  'produit_creer', 'produit_modifier', 'produit_archiver', 'stock_corriger', 'categories_gerer', 'marques_gerer',
+  'photos_gerer', 'noms_corriger', 'images_ameliorer', 'depot_transferer', 'depot_annuler', 'import_produits',
+  'bon_modifier', 'bon_supprimer', 'charge_modifier', 'charge_supprimer', 'charge_paiement_supprimer',
+  'paiement_modifier', 'paiement_supprimer',
+]);
+
 export function normalizeOperationPermissions(user) {
   return Object.fromEntries(OPERATION_PERMISSIONS.map(p => [p.key,
-    Boolean(user?.role) && user?.role !== 'Commercial' && user?.type_compte == null && (user.role === 'PDG' ||
+    Boolean(user?.role) && !((user.role === 'Commercial' || user.is_commercial_account) && COMMERCIAL_READ_ONLY.has(p.key)) && user?.type_compte == null && (user.role === 'PDG' ||
       (user[p.column] == null ? p.defaultEnabled : normalizePermissionFlag(user[p.column]))),
   ]));
 }

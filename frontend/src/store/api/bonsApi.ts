@@ -219,7 +219,9 @@ export const bonsApi = api.injectEndpoints({
     // Créer un bon
   createBon: builder.mutation<any, any>({
       query: (bonData: any) => {
-        const { type, ...data } = bonData;
+        const { type, commercial_space, ...data } = bonData;
+        // Compte commercial : son bon commercial passe par l'espace commercial (vérifications et prix).
+        if (commercial_space) return { url: '/commercial-space/bons', method: 'POST', body: data };
         let endpoint = '';
         
         switch (type) {

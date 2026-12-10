@@ -312,6 +312,11 @@ const productsApi = api.injectEndpoints({
       invalidatesTags: ['Product'],
     }),
 
+    // PDG : cacher un produit du stock des comptes commerciaux.
+    setProductCommercialHidden: builder.mutation<{ id: number; cache_commercial: number }, { id: number; hidden: boolean }>({
+      query: ({ id, hidden }) => ({ url: `/products/${id}/cache-commercial`, method: 'PATCH', body: { hidden } }),
+      invalidatesTags: [{ type: 'Product', id: 'LIST' } as any],
+    }),
     toggleEcomStock: builder.mutation<
       { id: number; ecom_published: boolean; stock_partage_ecom: boolean; stock_partage_ecom_qty: number },
       { id: number; enabled: boolean }
@@ -473,6 +478,7 @@ export const {
   useTranslateProductsMutation,
   useGenerateSpecsMutation,
   useToggleEcomStockMutation,
+  useSetProductCommercialHiddenMutation,
   useUpdateSnapshotsMutation,
   useCorrectBonProductPricesMutation,
   useGetSalePriceCorrectionAccessQuery,

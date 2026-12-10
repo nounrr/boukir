@@ -963,6 +963,13 @@ router.get('/paged/:type', async (req, res) => {
       whereParts.push(cfg.baseWhere);
     }
 
+    // Un compte commercial ne voit que ses bons.
+    const ownerId = req.user?.is_commercial_account ? Number(req.user.id) : null;
+    if (ownerId) {
+      whereParts.push(type === 'Sortie' ? 'COALESCE(b.is_commercial, 0) = 1 AND (b.created_by = ? OR b.commercial_id = ?)' : 'b.created_by = ?');
+      params.push(ownerId, ...(type === 'Sortie' ? [ownerId] : []));
+    }
+
     if (search) {
       const like = `%${search}%`;
       whereParts.push(`(
@@ -1016,9 +1023,9 @@ router.get('/paged/:type', async (req, res) => {
     if (type === 'Sortie') {
       await ensureCommercialSalesSchema();
       if (paymentState === 'commercial') {
-        if (req.user?.role !== 'PDG' || req.user?.type_compte != null) return res.status(403).json({ message: 'Les bons commerciaux sont réservés au PDG.' });
+        if (!ownerId && (req.user?.role !== 'PDG' || req.user?.type_compte != null)) return res.status(403).json({ message: 'Les bons commerciaux sont réservés au PDG.' });
         whereParts.push('COALESCE(b.is_commercial, 0) = 1');
-      } else if (paymentState === 'normal_sortie' || req.user?.role !== 'PDG' || req.user?.type_compte != null) whereParts.push('COALESCE(b.is_commercial, 0) = 0');
+      } else if (!ownerId && (paymentState === 'normal_sortie' || req.user?.role !== 'PDG' || req.user?.type_compte != null)) whereParts.push('COALESCE(b.is_commercial, 0) = 0');
     }
 
     if (type === 'Sortie' && paymentState === 'vendre_fournisseur') {

@@ -23,6 +23,7 @@ import { AccessWarningPopup } from './components/AccessWarningPopup';
 const CommercialClientsPage = React.lazy(() => import('./pages/CommercialClientsPage'));
 const CommercialSpacePage = React.lazy(() => import('./pages/CommercialSpacePage'));
 const CommercialManagementPage = React.lazy(() => import('./pages/CommercialManagementPage'));
+const CommercialClientsSelfPage = React.lazy(() => import('./pages/CommercialClientsSelfPage'));
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
 const EmployeePage = React.lazy(() => import('./pages/EmployeePage'));
 const PointageSettingsPage = React.lazy(() => import('./pages/PointageSettingsPage'));
@@ -180,7 +181,7 @@ const AppContent: React.FC = () => {
             path="/login" 
             element={
               isAuthenticated
-                ? <Navigate to={passwordChangeRequired ? '/change-password' : user?.role === 'Commercial' ? '/espace-commercial' : user?.role === 'ChefChauffeur' ? '/bons' : '/dashboard'} replace />
+                ? <Navigate to={passwordChangeRequired ? '/change-password' : user?.role === 'ChefChauffeur' ? '/bons' : '/dashboard'} replace />
                 : <LoginPage />
             } 
           />
@@ -341,6 +342,7 @@ const AppContent: React.FC = () => {
         />
 
         <Route path="/clients-commerciaux" element={<ProtectedRoute requiredRoles={['PDG']}><LayoutWithAccessCheck><CommercialClientsPage /></LayoutWithAccessCheck></ProtectedRoute>} />
+        <Route path="/mes-clients" element={<ProtectedRoute requiredRoles={['Commercial']}><LayoutWithAccessCheck><CommercialClientsSelfPage /></LayoutWithAccessCheck></ProtectedRoute>} />
         <Route path="/gestion-commerciale" element={<ProtectedRoute requiredRoles={['PDG']}><LayoutWithAccessCheck><CommercialManagementPage /></LayoutWithAccessCheck></ProtectedRoute>} />
         <Route path="/employees/page-permissions" element={<Navigate to="/employees/permissions" replace />} />
         <Route

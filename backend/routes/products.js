@@ -272,6 +272,14 @@ const ensureProductsColumns = initializeOnce(async () => {
   if (!verifiedColumns.length) {
     await pool.query('ALTER TABLE products ADD COLUMN is_verified TINYINT(1) NOT NULL DEFAULT 0');
   }
+  // Produit caché du stock d'un compte commercial (case cochée par le PDG).
+  const [hiddenColumns] = await pool.query(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products' AND COLUMN_NAME = 'cache_commercial'`
+  );
+  if (!hiddenColumns.length) {
+    try { await pool.query('ALTER TABLE products ADD COLUMN cache_commercial TINYINT(1) NOT NULL DEFAULT 0'); }
+    catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+  }
 
   // Ensure product_units has prix_vente column (nullable override; when NULL => auto compute from factor)
   try {
@@ -878,6 +886,7 @@ async function runProductSearch(query) {
     const correctionsTableExists = unvalidatedNamesOnly && await hasNameCorrectionsTable(pool);
     const conditions = ['COALESCE(p.is_deleted, 0) = 0'];
     const params = [];
+    if (query.__hide_commercial) conditions.push('COALESCE(p.cache_commercial, 0) = 0');
 
     const publication = String(query.ecom_published ?? '').trim().toLowerCase();
     if (publication === '1' || publication === 'true') {
@@ -1605,13 +1614,43 @@ export function createStockExcelBuffer(products) {
 }
 
 // Search / Filter / Paginate endpoint
+// Tarifs commerciaux, calculés sur le prix d'achat (unité de base) :
+// Prix base = prix d'achat + 8 % ; Prix gros commercial = prix base + 10 % du prix d'achat (= + 18 %).
+const roundPrice = value => Math.round(value * 100) / 100;
+export function commercialTariffs(prixAchat) {
+  const pa = Number(prixAchat);
+  if (!Number.isFinite(pa) || pa <= 0) return { tarif_base_commercial: null, tarif_gros_commercial: null };
+  return { tarif_base_commercial: roundPrice(pa * 1.08), tarif_gros_commercial: roundPrice(pa * 1.18) };
+}
+function withCommercialTariffs(product) {
+  if (!product || typeof product !== 'object') return product;
+  const variants = Array.isArray(product.variants)
+    ? product.variants.map(variant => ({ ...variant, ...commercialTariffs(variant?.prix_achat ?? product.prix_achat) }))
+    : product.variants;
+  return { ...product, ...commercialTariffs(product.prix_achat), ...(variants ? { variants } : {}) };
+}
+
 router.get('/search', async (req, res, next) => {
   try {
-    const result = await runProductSearch(req.query);
+    // Un compte commercial ne voit pas les produits que le PDG lui a cachés.
+    const result = await runProductSearch({ ...req.query, __hide_commercial: Boolean(req.user?.is_commercial_account) });
+    if (Array.isArray(result?.data)) result.data = result.data.map(withCommercialTariffs);
     res.json(result);
   } catch (err) {
     next(err);
   }
+});
+
+router.patch('/:id/cache-commercial', async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'PDG' || req.user?.type_compte != null) return res.status(403).json({ message: 'Réservé au PDG.' });
+    await ensureProductsColumns();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || typeof req.body?.hidden !== 'boolean') return res.status(400).json({ message: 'Produit ou valeur invalide' });
+    const [result] = await pool.query('UPDATE products SET cache_commercial = ? WHERE id = ? AND COALESCE(is_deleted, 0) = 0', [req.body.hidden ? 1 : 0, id]);
+    if (!result.affectedRows) return res.status(404).json({ message: 'Produit introuvable' });
+    res.json({ id, cache_commercial: req.body.hidden ? 1 : 0 });
+  } catch (error) { next(error); }
 });
 
 router.patch('/:id/verification', async (req, res, next) => {
@@ -3782,6 +3821,29 @@ router.post('/', upload.fields([
   } catch (err) { next(err); }
 });
 
+// Quantity changes from legacy forms share the Stock page's atomic lot correction.
+async function correctFormStock(productId, variantId, target, before, user) {
+  if (Math.abs(Number(target) - Number(before)) < 1e-10) return;
+  if (!['PDG', 'ManagerPlus'].includes(user?.role)) {
+    throw new StockAdjustmentError(403, 'Seuls le PDG et ManagerPlus peuvent corriger le stock');
+  }
+  const connection = await pool.getConnection();
+  try {
+    await ensureStockAdjustmentLog(connection);
+    await connection.beginTransaction();
+    const [[row]] = variantId
+      ? await connection.query('SELECT stock_quantity quantity FROM product_variants WHERE id=? AND product_id=? FOR UPDATE', [variantId, productId])
+      : await connection.query('SELECT quantite quantity FROM products WHERE id=? FOR UPDATE', [productId]);
+    if (!row || Math.abs(Number(row.quantity) - Number(before)) > 1e-9) {
+      throw new StockAdjustmentError(409, 'Le stock a changé. Rechargez le produit avant de corriger sa quantité.');
+    }
+    await adjustStockToTarget(connection, { productId, variantId, quantite: target,
+      motif: 'Correction depuis la fiche produit', employeeId: user?.id ?? null });
+    await connection.commit();
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
+}
+
 // Update a product (basic fields + optional image/gallery). Variants/units are synced if provided.
 router.put('/:id', upload.fields([
   { name: 'image', maxCount: 1 },
@@ -3996,7 +4058,7 @@ router.put('/:id', upload.fields([
       designation_en: (designation_en !== undefined) ? designation_en : existing.designation_en,
       designation_zh: (designation_zh !== undefined) ? designation_zh : existing.designation_zh,
       brand_id: (brand_id !== undefined && brand_id !== null && brand_id !== '') ? Number(brand_id) : existing.brand_id,
-      quantite: newQuantite,
+      ...(isService || isNonStockable ? { quantite: newQuantite } : {}),
       kg: (kg === undefined || kg === null || kg === '') ? existing.kg : Number(kg),
       prix_achat: pa,
       cout_revient_pourcentage: crp,
@@ -4040,6 +4102,9 @@ router.put('/:id', upload.fields([
     values.push(id);
     await pool.query(`UPDATE products SET ${setClause} WHERE id = ?`, values);
     if (categoryIds !== undefined) await saveProductCategories(pool, id, categoryIds);
+    if (!isService && !isNonStockable && !isHasVariants && quantite !== undefined && quantite !== null && quantite !== '') {
+      await correctFormStock(id, null, newQuantite, existing.quantite, req.user);
+    }
 
     // A product can be converted to a service without resending its variants.
     // Clear every historical cost source immediately so later calculations
@@ -4068,7 +4133,7 @@ router.put('/:id', upload.fields([
       try { parsed = typeof variantsJson === 'string' ? JSON.parse(variantsJson) : variantsJson; } catch { }
       if (Array.isArray(parsed)) {
         const [existingVariantRows] = await pool.query(
-          'SELECT id, prix_achat, cout_revient, cout_revient_pourcentage, prix_gros, prix_gros_pourcentage, prix_commercial, prix_commercial_2 FROM product_variants WHERE product_id = ?',
+          'SELECT id, stock_quantity, prix_achat, cout_revient, cout_revient_pourcentage, prix_gros, prix_gros_pourcentage, prix_commercial, prix_commercial_2 FROM product_variants WHERE product_id = ?',
           [id]
         );
         const existingVariantsById = new Map(
@@ -4145,7 +4210,7 @@ router.put('/:id', upload.fields([
               Number(v?.remise_client ?? 0),
               Number(v?.remise_artisan ?? 0),
               Number(v?.remise_promoteur ?? 0),
-              Number(v?.stock_quantity ?? 0),
+              existingVariant ? Number(existingVariant.stock_quantity) : Number(v?.stock_quantity ?? 0),
             ];
 
             if (variantId && Number.isFinite(variantId)) {
@@ -4156,12 +4221,16 @@ router.put('/:id', upload.fields([
                      prix_achat = ?, cout_revient = ?, cout_revient_pourcentage = ?,
                      prix_gros = ?, prix_gros_pourcentage = ?, prix_commercial = ?, prix_commercial_2 = ?,
                      prix_vente_pourcentage = ?, prix_vente = ?, prix_vente_2 = ?,
-                     remise_client = ?, remise_artisan = ?, remise_promoteur = ?, stock_quantity = ?,
+                     remise_client = ?, remise_artisan = ?, remise_promoteur = ?,
                      is_deleted = 0,
                      updated_at = ?
                  WHERE id = ? AND product_id = ?`,
-                [...payloadVals, now, variantId, id]
+                [...payloadVals.slice(0, -1), now, variantId, id]
               );
+
+              if (updated?.affectedRows > 0 && existingVariant && !isService && !isNonStockable && v?.stock_quantity !== undefined) {
+                await correctFormStock(id, variantId, v.stock_quantity, existingVariant.stock_quantity, req.user);
+              }
 
               // If the provided ID doesn't belong to this product, fall back to insert.
               if (!(updated && updated.affectedRows > 0)) {
@@ -4387,18 +4456,26 @@ router.put('/:id', upload.fields([
         is_default: !!u.is_default
       }))
     });
-  } catch (err) { next(err); }
+  } catch (err) { if (err instanceof StockAdjustmentError) return res.status(err.status).json({ message: err.message }); next(err); }
 });
 
 // Specific stock update endpoint
 router.patch('/:id/stock', async (req, res, next) => {
+  let connection;
+  if (!['PDG', 'ManagerPlus'].includes(req.user?.role)) return res.status(403).json({ message: 'Seuls le PDG et ManagerPlus peuvent corriger le stock' });
   try {
     const id = Number(req.params.id);
     const { quantite, updated_by } = req.body;
     const [exists] = await pool.query('SELECT id FROM products WHERE id = ?', [id]);
     if (exists.length === 0) return res.status(404).json({ message: 'Produit introuvable' });
-    const now = new Date();
-    await pool.query('UPDATE products SET quantite = ?, updated_by = ?, updated_at = ? WHERE id = ?', [Number(quantite), updated_by ?? null, now, id]);
+    connection = await pool.getConnection();
+    await ensureStockAdjustmentLog(connection);
+    await connection.beginTransaction();
+    await adjustStockToTarget(connection, { productId: id, quantite,
+      motif: req.body?.motif || 'Correction depuis la fiche produit', employeeId: req.user?.id ?? null,
+      expectedCurrent: req.body?.expected_current });
+    await connection.commit();
+    revalidateProductIds([id]);
     const [rows] = await pool.query(`
       SELECT p.*, 
       (SELECT JSON_ARRAYAGG(JSON_OBJECT(
@@ -4415,7 +4492,11 @@ router.patch('/:id/stock', async (req, res, next) => {
     const gallery = typeof r.gallery === 'string' ? JSON.parse(r.gallery) : (r.gallery || []);
     const categories = (await loadProductCategories(pool, [id])).get(id) || [];
     res.json({ ...r, categories, gallery, reference: String(r.id) });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (connection) await connection.rollback().catch(() => {});
+    if (err instanceof StockAdjustmentError) return res.status(err.status).json({ message: err.message });
+    next(err);
+  } finally { connection?.release(); }
 });
 
 // Manual stock correction from the Stock page (PDG / ManagerPlus). The body says

@@ -52,3 +52,4 @@ backend/scripts/*.manifest.json
 
 # Brouillons de déploiement et copies de production (peuvent contenir des secrets)
 output/
+/outputs/

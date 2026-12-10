@@ -63,7 +63,7 @@ async function ensureChargeTables() {
     console.error('ensureChargeTables bons_charge inclus_en_caisse_at:', e);
   }
 
-  for (const [name, definition] of Object.entries({ non_paye: 'TINYINT(1) NOT NULL DEFAULT 0', reste: 'DECIMAL(12,2) NOT NULL DEFAULT 0', montant_paye: 'DECIMAL(12,2) NOT NULL DEFAULT 0' })) {
+  for (const [name, definition] of Object.entries({ piece_jointe: 'VARCHAR(255) NULL DEFAULT NULL', non_paye: 'TINYINT(1) NOT NULL DEFAULT 0', reste: 'DECIMAL(12,2) NOT NULL DEFAULT 0', montant_paye: 'DECIMAL(12,2) NOT NULL DEFAULT 0' })) {
     const [columns] = await pool.query('SHOW COLUMNS FROM bons_charge LIKE ?', [name]);
     if (!columns.length) await pool.query(`ALTER TABLE bons_charge ADD COLUMN ${name} ${definition}`);
   }
@@ -184,6 +184,15 @@ async function ensureChargeTables() {
       CONSTRAINT fk_items_avoir_charge_snapshot FOREIGN KEY (product_snapshot_id) REFERENCES product_snapshot(id) ON DELETE SET NULL
     )
   `);
+}
+
+// Pièce jointe d'un bon de charge : seulement un fichier envoyé par /api/upload/charge-document.
+const CHARGE_ATTACHMENT = /^\/uploads\/charges\/charge-[a-f0-9]{32}\.(jpg|jpeg|png|webp|pdf)$/;
+async function saveChargeAttachment(connection, id, body, operationType) {
+  if (operationType !== 'charge' || !body || !Object.prototype.hasOwnProperty.call(body, 'piece_jointe')) return;
+  const value = body.piece_jointe == null || body.piece_jointe === '' ? null : String(body.piece_jointe);
+  if (value && !CHARGE_ATTACHMENT.test(value)) throw Object.assign(new Error('Pièce jointe invalide.'), { statusCode: 400 });
+  await connection.execute('UPDATE bons_charge SET piece_jointe = ? WHERE id = ?', [value, id]);
 }
 
 export const chargeSchemaReady = ensureChargeTables();
@@ -476,6 +485,7 @@ router.post('/', async (req, res) => {
       await syncChargePayments(connection, result.insertId, montantTotal);
     }
     await saveBonGerantNumber(connection, cfg.table, result.insertId, req.body?.numero_gerant, req.user);
+    await saveChargeAttachment(connection, result.insertId, req.body, operationType);
     await connection.commit();
     const [rows] = await buildChargeSelect('WHERE bc.id = ?', [result.insertId], operationType);
     const row = rows[0];
@@ -637,6 +647,7 @@ router.put('/:id', async (req, res) => {
       if (requestedUnpaid || wasUnpaid || Number(paymentCount.count) > 0) await syncChargePayments(connection, id, montantTotal);
     }
     await saveBonGerantNumber(connection, cfg.table, id, req.body?.numero_gerant, req.user);
+    await saveChargeAttachment(connection, id, req.body, operationType);
     await connection.commit();
     const [rows] = await buildChargeSelect('WHERE bc.id = ?', [id], operationType);
     const row = rows[0];

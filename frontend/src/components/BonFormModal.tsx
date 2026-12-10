@@ -1,7 +1,7 @@
 import CommercialBonFields from './CommercialBonFields';
 import CommercialClientForm from './CommercialClientForm';
+import ChargeAttachmentField from './ChargeAttachmentField';
 import { useGetCommercialClientsQuery } from '../store/api/commercialManagementApi';
-import { commercialBonUnitPrice, type CommercialPriceTier } from '../utils/commercialBonPricing';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
@@ -1283,6 +1283,8 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   const isProjectMode = Boolean(projectMode);
   const isEditMode = !isProjectMode && Boolean((initialValues as any)?.id);
   const isPDG = user?.role === 'PDG';
+  // Un compte commercial crée ses bons commerciaux ici, comme les autres rôles (clients et prix commerciaux à lui).
+  const isCommercialUser = user?.role === 'Commercial';
   const isCommercialMode = currentTab === 'Sortie' && (commercialMode || Number(initialValues?.is_commercial) === 1);
   const commercialClients = useGetCommercialClientsQuery(undefined, { skip: !isOpen || !isCommercialMode || !isPDG });
   const [commercialClientModal, setCommercialClientModal] = useState(false);
@@ -1760,7 +1762,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   };
 
   const clients = useMemo(
-    () => includeInitialContact(isCommercialMode ? commercialClients.data || [] : directoryClients, initialClient?.type === 'Client' && !Number(initialClient.is_charge) && (!isCommercialMode || Number((initialClient as any).is_commercial) === 1) ? initialClient : undefined),
+    () => includeInitialContact(isCommercialMode ? (isCommercialUser ? directoryClients.filter((client: any) => Number(client.is_commercial) === 1) : commercialClients.data || []) : directoryClients, initialClient?.type === 'Client' && !Number(initialClient.is_charge) && (!isCommercialMode || Number((initialClient as any).is_commercial) === 1) ? initialClient : undefined),
     [directoryClients, initialClient, isCommercialMode, commercialClients.data]
   );
   const chargeClients = useMemo(
@@ -2784,6 +2786,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
           : [],
         lieu_charge: initialValues.lieu_chargement || initialValues.lieu_charge || '',
         observations: (initialValues as any).observations || '',
+        piece_jointe: (initialValues as any).piece_jointe || null,
         date_bon: formatMySQLToDateTimeInput(initialValues.date_creation || initialValues.date_bon || '') || getCurrentDateTimeInput(),
         items: mergedItems,
         montant_ht: initialValues.montant_ht || 0,
@@ -3505,9 +3508,9 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
 
     const requestType = values.type;
     if (isCommercialMode) {
-      if (!isPDG) { showError('Les bons commerciaux sont réservés au PDG.'); return; }
-      if (!Number(values.commercial_id)) { showError('Choisissez le commercial responsable du bon.'); return; }
-      if (!commercialClients.data?.some(client => Number(client.id) === Number(values.client_id))) { showError('Choisissez un client commercial.'); return; }
+      if (!isPDG && !isCommercialUser) { showError('Les bons commerciaux sont réservés au PDG.'); return; }
+      if (isPDG && !Number(values.commercial_id)) { showError('Choisissez le commercial responsable du bon.'); return; }
+      if (!clients.some((client: any) => Number(client.id) === Number(values.client_id))) { showError('Choisissez un client commercial.'); return; }
     }
     let vehiculeId: number | undefined = undefined;
     if (!['Avoir', 'AvoirCharge', 'AvoirFournisseur', 'AvoirComptant', 'AvoirEcommerce'].includes(requestType) && values.vehicule_id) {
@@ -3620,9 +3623,11 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
     let cleanBonData: any = {
       ...(isCommercialMode ? {
         is_commercial: 1,
-        commercial_id: Number(values.commercial_id),
+        // Enregistré par l'espace commercial : client à lui, prix commercial du catalogue.
+        ...(isCommercialUser ? { commercial_space: true } : {}),
+        commercial_id: isCommercialUser ? Number(user?.id) : Number(values.commercial_id),
         commercial_projet_id: values.commercial_projet_id ? Number(values.commercial_projet_id) : null,
-        commercial_price_tier: values.commercial_price_tier || 'commercial',
+        commercial_price_tier: 'vente',
       } : {}),
   date_creation: formatDateInputToMySQL(values.date_bon) || new Date().toISOString().slice(0,19).replace('T',' '), // assure string
       vehicule_id: vehiculeId,
@@ -3632,6 +3637,8 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
   numero_gerant: String(values.numero_gerant || '').trim(),
       isNotCalculated: requestType === 'Commande' ? null : (values.isNotCalculated ? true : null),
       statut: values.statut || 'Brouillon',
+      // Photo ou PDF joint au bon de charge.
+      ...(requestType === 'Charge' ? { piece_jointe: values.piece_jointe || null } : {}),
   vendre_au_fournisseur: (requestType === 'Sortie' || requestType === 'Avoir') && values.vendre_au_fournisseur ? 1 : undefined,
   client_id: (requestType === 'AvoirComptant' || requestType === 'AvoirEcommerce' || ((requestType === 'Sortie' || requestType === 'Avoir') && values.vendre_au_fournisseur)) ? undefined : (values.client_id ? parseInt(values.client_id) : undefined),
   client_nom: (requestType === 'Comptant' || requestType === 'AvoirComptant' || requestType === 'Devis') ? (values.client_nom || null) : undefined,
@@ -4833,14 +4840,8 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
 
   /* ------------------------------ Appliquer produit ------------------------------ */
   /* ------------------------------ Appliquer produit ------------------------------ */
-const commercialSelectionPrice = (values: any, product: any, variantId: any, unitId: any, fallback: number) => {
-  if (!isCommercialMode) return fallback;
-  const baseProduct = (products as any[]).find(candidate => String(candidate.id) === String(product?.id)) || product;
-  const variant = baseProduct?.variants?.find((candidate: any) => String(candidate.id) === String(variantId));
-  const unit = baseProduct?.units?.find((candidate: any) => String(candidate.id) === String(unitId));
-  const factor = unitId ? Number(unit?.conversion_factor || 1) : 1;
-  return commercialBonUnitPrice(baseProduct, variant, (values.commercial_price_tier || 'commercial') as CommercialPriceTier, factor, fallback);
-};
+// Bons commerciaux au PV / PV2 normaux (prix commercial abandonné) : on garde le prix normal de la ligne.
+const commercialSelectionPrice = (_values: any, _product: any, _variantId: any, _unitId: any, fallback: number) => fallback;
 
 const applyProductToRow = async (rowIndex: number, product: any) => {
   if (!formikRef.current) return;
@@ -4923,7 +4924,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
 };
 
 
-  if (isCommercialMode && !isPDG) return null;
+  if (isCommercialMode && !isPDG && !isCommercialUser) return null;
   if (!isOpen) return null;
 
   /* ---------------------------------- Render --------------------------------- */
@@ -5007,7 +5008,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                 </p>
               )}
               {isEditMode && <BonModificationNote id={Number(initialValues?.id)} type={currentModalType} />}
-              {isCommercialMode && <CommercialBonFields />}
+              {isCommercialMode && !isCommercialUser && <CommercialBonFields />}
               <AutoCheckNonCalculatedForAwatif isOpen={isOpen} clients={clients as any[]} />
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
 
@@ -5233,6 +5234,10 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                 </div>
               )}
 
+              {values.type === 'Charge' && !isProjectMode && (
+                <ChargeAttachmentField value={values.piece_jointe} onChange={value => setFieldValue('piece_jointe', value)} />
+              )}
+
               {/* Client */}
               {!isProjectMode && ((values.type === 'Sortie' && !values.vendre_au_fournisseur) || values.type === 'Charge' || values.type === 'AvoirCharge' || values.type === 'Devis' || (values.type === 'Avoir' && !values.vendre_au_fournisseur)) && (
                 <div>
@@ -5240,6 +5245,8 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                     <label htmlFor="client_id" className="block text-sm font-medium text-gray-700 mb-1">
                       Client {(values.type === 'Sortie' || values.type === 'Avoir' || values.type === 'Charge' || values.type === 'AvoirCharge') ? '*' : '(optionnel)'}
                     </label>
+                    {/* Le commercial crée ses clients dans « Mes clients ». */}
+                    {!isCommercialUser && (
                     <button
                       type="button"
                       className="text-blue-600 underline text-xs"
@@ -5252,6 +5259,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                     >
                       Nouveau client
                     </button>
+                    )}
                   </div>
                   <SearchableSelect
                     loading={isCommercialMode ? commercialClients.isLoading : isContactDirectoryLoading}

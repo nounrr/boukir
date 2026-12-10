@@ -34,6 +34,7 @@ import type { RootState } from '../store';
 import { printContactList } from '../utils/contactListPrint';
 import { isProductNonCalcule } from '../utils/productNonCalcule';
 import { formatChargeDay, getChargeWeek, msUntilNextWeek } from '../utils/chargeWeek';
+import ChargeRowItems, { useChargeBonsByContact } from '../components/ChargeRowItems';
 
 const ITEMS_PER_PAGE_OPTIONS = [20, 50, 100, 0];
 
@@ -2073,6 +2074,7 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
     ...periodQuery,
   });
   const [loadPrintData, { isFetching: isPrintFetching }] = useLazyGetChargesQuery();
+  const rowBons = useChargeBonsByContact(summaryPeriod);
 
   const charges = data?.data ?? [];
   const totalPages = data?.pagination?.totalPages ?? 0;
@@ -2339,7 +2341,8 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
                       <Users className="w-10 h-10 mx-auto mb-2 text-gray-300" /><p>{archived ? 'Aucune charge archivée trouvée' : 'Aucune charge cette semaine'}</p>
                     </td></tr>
                   : charges.map((f: Contact, idx: number) => (
-                      <tr key={f.id} className="hover:bg-violet-50 transition-colors cursor-pointer"
+                      <React.Fragment key={f.id}>
+                      <tr className="hover:bg-violet-50 transition-colors cursor-pointer"
                         onClick={() => handleRowClick(f.id)}>
                         <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
                           <input
@@ -2435,6 +2438,13 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
                           </div>
                         </td>
                       </tr>
+                      <tr className="bg-gray-50/60 !border-t-0">
+                        <td colSpan={2} />
+                        <td colSpan={tableColumns - 2} className="px-4 pb-3 pt-1">
+                          <ChargeRowItems bons={rowBons.byContact.get(Number(f.id))} isLoading={rowBons.isLoading} isError={rowBons.isError} fmt={fmt} />
+                        </td>
+                      </tr>
+                      </React.Fragment>
                     ))
               }
             </tbody>
@@ -2460,6 +2470,9 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
                     {f.adresse && <p className="col-span-2 break-words"><MapPin className="inline h-3.5 w-3.5 mr-1 text-gray-400" />{f.adresse}</p>}
                     {archived && <p>Solde initial : <strong className="text-gray-800">{fmt(f.solde)}</strong></p>}<p>Plafond : <strong className="text-gray-800">{f.plafond != null ? fmt(f.plafond) : '-'}</strong></p>
                     <p>Garantie : <strong className="text-gray-800">{f.montant_garantie != null ? fmt(f.montant_garantie) : '-'}</strong></p>
+                  </div>
+                  <div className="border-t border-gray-100 bg-gray-50/60 px-4 py-3">
+                    <ChargeRowItems bons={rowBons.byContact.get(Number(f.id))} isLoading={rowBons.isLoading} isError={rowBons.isError} fmt={fmt} />
                   </div>
                   <div className="flex flex-wrap gap-2 border-t border-gray-100 p-3">
                     <Link to={`/charges/${f.id}${detailQuery}`} onClick={() => handleRowClick(f.id, false)} className="inline-flex min-h-10 flex-1 min-w-[90px] items-center justify-center rounded-lg bg-violet-600 px-3 py-2 text-sm font-medium text-white">Voir détails</Link>

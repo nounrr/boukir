@@ -8,22 +8,51 @@ import { commercialBonMetadata, requireCommercialBonAccess } from '../utils/comm
 
 const user = { id: 11, role: 'Commercial' };
 
-test('commercial account cannot use general staff APIs even with granted operation flags', () => {
-  assert.ok(Object.values(normalizeOperationPermissions({ ...user, autor_produit_creer: 1 })).every(value => !value));
-  for (const [method, path, allowed] of [
-    ['GET', '/api/stats/dashboard', false], ['GET', '/api/contacts', false],
-    ['GET', '/api/bons', false], ['POST', '/api/sorties', false],
-    ['PUT', '/api/products/1', false], ['DELETE', '/api/brands/1', false],
-    ['GET', '/api/employees/11', false], ['GET', '/api/payments', false],
-    ['GET', '/api/commercial-space/dashboard', true], ['POST', '/api/commercial-space/bons', true],
-    ['GET', '/api/commercial-space-other', false], ['GET', '/api/auth/me', true],
-    ['POST', '/api/auth/change-password', true], ['POST', '/api/auth/register', false],
+test('commercial account has a read-only catalogue and no access to company data', async () => {
+  const operations = normalizeOperationPermissions({ ...user, autor_produit_creer: 1, autor_bon_creer: 1, autor_bon_supprimer: 1, autor_paiement_modifier: 1 });
+  assert.equal(operations.produit_creer, false);
+  assert.equal(operations.stock_corriger, false);
+  assert.equal(operations.bon_creer, true);
+  for (const key of ['bon_modifier', 'bon_supprimer', 'charge_modifier', 'charge_supprimer', 'charge_paiement_supprimer', 'paiement_modifier', 'paiement_supprimer']) {
+    assert.equal(operations[key], false, key);
+    assert.equal(normalizeOperationPermissions({ role: 'Employé', is_commercial_account: true })[key], false, key);
+  }
+  assert.equal(operations.paiement_creer, true);
+  // [méthode, chemin, autorisé, rôle vu par les routes, requête]
+  for (const [method, path, allowed, role] of [
+    ['GET', '/api/products', true, 'Employé'], ['GET', '/api/bons/paged/Sortie', false], ['GET', '/api/bons/paged/Comptant', true, 'Employé'], ['GET', '/api/bons/paged/Commande', false],
+    ['GET', '/api/bons/paged/Avoir', true, 'Employé'], ['GET', '/api/bons/paged/Charge', true, 'Employé'], ['POST', '/api/contacts', false],
+    ['POST', '/api/sorties', false], ['POST', '/api/comptant', true, 'Employé'], ['POST', '/api/devis', false], ['POST', '/api/upload/charge-document', true, 'Employé'], ['POST', '/api/avoirs_client', true, 'Employé'], ['PUT', '/api/products/1', false],
+    ['DELETE', '/api/brands/1', false], ['PATCH', '/API/Products/1/stock/', false],
+    ['POST', '/api/stock-depot/transferts', false], ['PATCH', '/api/inventory/1', false],
+    ['GET', '/api/stats/dashboard-summary', false], ['GET', '/api/bons', false],
+    ['GET', '/api/employees', false], ['GET', '/api/contacts/solde-cumule-card', false],
+    ['GET', '/api/employees/11', true, 'Employé'], ['GET', '/api/employees/12', false],
+    ['GET', '/api/commercial-space/dashboard', true, 'Commercial'], ['POST', '/api/commercial-space/bons', true, 'Commercial'],
+    ['GET', '/api/auth/me', true, 'Commercial'], ['POST', '/api/auth/change-password', true, 'Commercial'],
   ]) {
     let passed = false, status;
-    enforceCommercialAccess({ user, method, path }, { status(code) { status = code; return this; }, json() {} }, () => { passed = true; });
+    const req = { user, method, path, query: {}, body: {} };
+    await enforceCommercialAccess(req, { status(code) { status = code; return this; }, json() {} }, () => { passed = true; });
     assert.equal(passed, allowed, `${method} ${path}`);
-    if (!allowed) assert.equal(status, 403);
+    if (allowed) assert.equal(req.user.role, role, path);
+    else assert.equal(status, 403);
   }
+});
+
+test('commercial account only receives its own rows and owns what it creates', async () => {
+  let sent;
+  const res = { statusCode: 200, status() { return this; }, json(body) { sent = body; } };
+  await enforceCommercialAccess({ user, method: 'GET', path: '/api/sorties', query: {} }, res, () => {});
+  res.json([{ id: 1, created_by: 11, is_commercial: 1 }, { id: 2, created_by: 4, commercial_id: 11, is_commercial: 1 }, { id: 3, created_by: 11 }, { id: 4 }]);
+  assert.deepEqual(sent.map(row => row.id), [1, 2]);
+  const directory = { ...res, json(body) { sent = body; } };
+  await enforceCommercialAccess({ user, method: 'GET', path: '/api/contacts/bon-directory', query: {} }, directory, () => {});
+  directory.json([{ id: 1, is_commercial: 1, created_by: 11 }, { id: 2, is_commercial: 1, created_by: 1, commercial_id: 11 }, { id: 3, created_by: 11 }, { id: 4, is_commercial: 1, commercial_id: 9 }, { id: 5, is_charge: 1 }]);
+  assert.deepEqual(sent.map(row => row.id), [1, 2, 5]);
+  const created = { user, method: 'POST', path: '/api/avoirs_client', query: {}, body: { created_by: 1 } };
+  await enforceCommercialAccess(created, res, () => {});
+  assert.equal(created.body.created_by, 11);
 });
 
 test('commercial sale input forces owner, creator, status, catalogue price and totals', async () => {
@@ -41,7 +70,7 @@ test('commercial sale input forces owner, creator, status, catalogue price and t
     items: [{ product_id: 1, variant_id: 2, unit_id: 3, quantite: 2, prix_unitaire: 1, total: 1, product_snapshot_id: 999, remise_pourcentage: 100 }] };
   const result = await commercialBonInput(db, user, input);
   assert.equal(result.commercial_id, 11); assert.equal(result.created_by, 11);
-  assert.equal(result.statut, 'Brouillon'); assert.equal(result.montant_total, 300);
+  assert.equal(result.statut, 'En attente'); assert.equal(result.montant_total, 300);
   assert.equal(result.items[0].prix_unitaire, 150); assert.equal(result.items[0].total, 300);
   assert.equal(result.items[0].remise_pourcentage, 0); assert.equal(result.items[0].product_snapshot_id, undefined);
   assert.equal(result.fournisseur_id, undefined);
@@ -114,7 +143,7 @@ test('new commercial bon delegates only sanitized data to the existing sale hand
     delegated++;
     assert.equal(req.method, 'POST'); assert.equal(req.url, '/');
     assert.equal(req.body.commercial_id, 11); assert.equal(req.body.created_by, 11);
-    assert.equal(req.body.statut, 'Brouillon'); assert.equal(req.body.montant_total, 50);
+    assert.equal(req.body.statut, 'En attente'); assert.equal(req.body.montant_total, 50);
     assert.equal(req.body.items[0].prix_unitaire, 25); assert.equal(req.body.items[0].quantite, 2);
     res.status(201).json({ id: 7, numero: 'BCL07' });
   };

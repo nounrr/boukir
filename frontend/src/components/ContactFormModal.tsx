@@ -87,7 +87,7 @@ const ContactForm: React.FC<Omit<ContactFormModalProps, 'isOpen'>> = ({
   const { data: contactGroups = [] } = useGetContactGroupsQuery();
   const [createContactGroup] = useCreateContactGroupMutation();
   const currentUser = useSelector((state: RootState) => state.auth.user);
-  const isEmployee = currentUser?.role === 'Employé';
+  const isEmployee = currentUser?.role === 'Employé' || currentUser?.role === 'Commercial';
   const [balanceEditConfirmed, setBalanceEditConfirmed] = useState(false);
   const balanceInputRef = useRef<HTMLInputElement>(null);
   const requiresBalanceConfirmation = confirmBalanceEdit && Boolean(initialValues?.id);

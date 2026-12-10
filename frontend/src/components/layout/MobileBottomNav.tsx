@@ -19,6 +19,7 @@ import { useDeliveryAccessQuery } from '../../store/api/deliveryRunsApi';
 import { canManageEmployees, CATEGORY_EXCEL_ROLES } from '../../utils/permissions';
 import { canAccessEmployeePage } from '../../utils/employeePagePermissions';
 import { canAccessCharges } from '../../utils/chargePermissions';
+import { isCommercialPage } from '../../utils/commercialPages';
 import { useGetMyMaalemReviewPermissionsQuery } from '../../store/api/maalemReviewPermissionsApi';
 import { useGetMyFondCaissePermissionsQuery } from '../../store/api/fondCaisseApi';
 import { useGetMyStatsDetailsPermissionsQuery } from '../../store/api/statsApi';
@@ -144,6 +145,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
         { name: 'Clients commerciaux', to: '/clients-commerciaux', show: user?.role === 'PDG' },
         { name: 'Gestion commerciale', to: '/gestion-commerciale', show: user?.role === 'PDG' },
         { name: 'Autorisations', to: '/employees/permissions', show: user?.role === 'PDG' },
+        { name: 'Mes clients', to: '/mes-clients', show: user?.role === 'Commercial' },
         { name: 'Client', to: '/clients', show: !['Employé', 'Commercial'].includes(user?.role || '') },
         { name: 'Clients e-commerce', to: '/clients-ecommerce', show: user?.role === 'PDG' },
         { name: 'Fournisseur', to: '/fournisseurs', show: !['Employé', 'Commercial'].includes(user?.role || '') },
@@ -165,6 +167,8 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
     // Profil retiré du menu (accès via header). Outils supprimé selon demande.
   ];
 
+  // Un compte commercial n'a que ses pages.
+  if (user?.role === 'Commercial') groups.forEach(g => g.items.forEach(i => { i.show = i.show && isCommercialPage(i.to); }));
   const visibleGroups = groups.filter(g => g.items.some(i => i.show));
 
   const handleGroupPress = (g: typeof groups[number]) => {

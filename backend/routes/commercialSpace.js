@@ -25,14 +25,14 @@ export async function commercialCatalog(db, { search = '', page = 1, ids } = {})
   if (search) { conditions.push('p.designation LIKE ?'); values.push(`%${String(search).slice(0, 180)}%`); }
   const [rows] = await db.query(`SELECT p.id, p.designation, p.categorie_id, p.brand_id, p.has_variants, p.is_obligatoire_variant,
     COALESCE((SELECT SUM(ps.quantite) FROM product_snapshot ps WHERE ps.product_id = p.id AND ${stockSnapshotEligibilitySql('ps')}), p.quantite, 0) AS quantite,
-    COALESCE(p.prix_commercial, p.prix_vente, 0) AS prix_unitaire
+    COALESCE(p.prix_vente, 0) AS prix_unitaire
     FROM products p WHERE ${conditions.join(' AND ')} ORDER BY p.designation, p.id LIMIT ? OFFSET ?`, [...values, ids ? ids.length : 51, ids ? 0 : (page - 1) * 50]);
   const products = ids ? rows : rows.slice(0, 50);
   if (products.length) {
     const productIds = products.map(p => p.id);
     const [variants] = await db.query(`SELECT pv.id, pv.product_id, pv.variant_name,
-      COALESCE((SELECT SUM(ps.quantite) FROM product_snapshot ps WHERE ps.product_id = pv.product_id AND ps.variant_id = pv.id AND ${stockSnapshotEligibilitySql('ps')}), pv.quantite, 0) AS quantite,
-      COALESCE(pv.prix_commercial, p.prix_commercial, pv.prix_vente, p.prix_vente, 0) AS prix_unitaire
+      COALESCE((SELECT SUM(ps.quantite) FROM product_snapshot ps WHERE ps.product_id = pv.product_id AND ps.variant_id = pv.id AND ${stockSnapshotEligibilitySql('ps')}), 0) AS quantite,
+      COALESCE(pv.prix_vente, p.prix_vente, 0) AS prix_unitaire
       FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.product_id IN (?) AND COALESCE(pv.is_deleted, 0) = 0 ORDER BY pv.id`, [productIds]);
     const [units] = await db.query('SELECT id, product_id, unit_name, conversion_factor, is_default, facteur_isNormal FROM product_units WHERE product_id IN (?) ORDER BY id', [productIds]);
     for (const product of products) {
@@ -77,8 +77,8 @@ export async function commercialBonInput(db, user, body = {}) {
   if (address != null && (typeof address !== 'string' || address.length > 500)) throw invalid('Adresse de livraison invalide.');
   const total = Number(items.reduce((sum, item) => sum + item.total, 0).toFixed(6));
   if (total <= 0 || total >= 1e12) throw invalid('Montant total invalide.');
-  return { client_id: clientId, commercial_id: Number(user.id), is_commercial: 1, commercial_projet_id: projectId, commercial_price_tier: 'commercial', adresse_livraison: address?.trim() || null,
-    date_creation: new Date().toISOString(), statut: 'Brouillon', created_by: Number(user.id), montant_total: total, items };
+  return { client_id: clientId, commercial_id: Number(user.id), is_commercial: 1, commercial_projet_id: projectId, commercial_price_tier: 'vente', adresse_livraison: address?.trim() || null,
+    date_creation: new Date().toISOString(), statut: 'En attente' /* statut accepté par bons_sortie */, created_by: Number(user.id), montant_total: total, items };
 }
 
 export function createCommercialSpaceRouter(db = pool, saleRouter = sortiesRouter) {

@@ -34,18 +34,20 @@ export const isPdgOnlyPriceKey = key => {
   const name = normalizedKey(key);
   return name.includes('prixcommercial') || name.includes('commercialprice') || name.includes('prixgros') || name.includes('wholesaleprice') || name.includes('wholesalepercentage');
 };
-export function stripPdgOnlyPrices(value) {
-  if (Array.isArray(value)) return value.map(stripPdgOnlyPrices);
+// keep : clés gardées malgré tout (le compte commercial voit son prix commercial).
+export function stripPdgOnlyPrices(value, keep = new Set()) {
+  if (Array.isArray(value)) return value.map(item => stripPdgOnlyPrices(item, keep));
   if (value == null || typeof value !== 'object' || value instanceof Date || Buffer.isBuffer(value)) return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !isPdgOnlyPriceKey(key)).map(([key, nested]) => [key, stripPdgOnlyPrices(nested)]));
+  return Object.fromEntries(Object.entries(value).filter(([key]) => keep.has(key) || !isPdgOnlyPriceKey(key)).map(([key, nested]) => [key, stripPdgOnlyPrices(nested, keep)]));
 }
+const COMMERCIAL_VISIBLE_PRICES = new Set(['prix_commercial']);
 
 export function hideInternalPricesInApiResponses(req, res, next) {
   if (!req.path.startsWith('/api/')) return next();
   const sendJson = res.json.bind(res);
   res.json = payload => {
     const isPdg = req.user?.role === 'PDG' && req.user?.type_compte == null;
-    let visible = isPdg ? payload : stripPdgOnlyPrices(payload);
+    let visible = isPdg ? payload : stripPdgOnlyPrices(payload, req.user?.is_commercial_account ? COMMERCIAL_VISIBLE_PRICES : undefined);
     if (req.user?.role && !canViewInternalPrices(req.user)) visible = stripInternalPrices(visible);
     return sendJson(visible);
   };

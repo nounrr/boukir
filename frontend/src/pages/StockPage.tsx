@@ -14,7 +14,8 @@ import { selectProducts } from '../store/slices/productsSlice';
 import { selectCategories } from '../store/slices/categoriesSlice';
 import { useGetCategoriesQuery } from '../store/api/categoriesApi';
 import { useGetBrandsQuery } from '../store/api/brandsApi';
-import { useGetProductsPaginatedQuery, useDeleteProductMutation, useBulkAttachProductsMutation, useConvertProductsToVariantsMutation, useCloneProductPhotosMutation, useUploadProductMainAndGalleryImageMutation, useTranslateProductsMutation, useGenerateSpecsMutation, useToggleEcomStockMutation, useChangeProductBaseUnitMutation, useSetProductVerificationMutation } from '../store/api/productsApi';
+import { useGetProductsPaginatedQuery, useDeleteProductMutation, useBulkAttachProductsMutation, useConvertProductsToVariantsMutation, useCloneProductPhotosMutation, useUploadProductMainAndGalleryImageMutation, useTranslateProductsMutation, useGenerateSpecsMutation, useToggleEcomStockMutation,
+  useSetProductCommercialHiddenMutation, useChangeProductBaseUnitMutation, useSetProductVerificationMutation } from '../store/api/productsApi';
 import { showError, showSuccess, showConfirmation } from '../utils/notifications';
 import ProductFormModal from '../components/ProductFormModal';
 import CategoryProductOrderModal from '../components/CategoryProductOrderModal';
@@ -72,11 +73,15 @@ const StockPage: React.FC = () => {
   const currentUserRole = useSelector((state: any) => state.auth?.user?.role);
   // Same roles as the server's /products/:id/stock-adjustment.
   const canAdjustStock = currentUserRole === 'PDG' || currentUserRole === 'ManagerPlus';
+  // Compte commercial : même page, sans modification ni suppression.
+  const isReadOnly = currentUserRole === 'Commercial';
   const [stockEditTarget, setStockEditTarget] = useState<StockEditTarget | null>(null);
   // Row (product.id of the table row) whose quantity is being typed in place.
   const [inlineStockRowId, setInlineStockRowId] = useState<string | null>(null);
   const showInternalPrices = useCanViewInternalPrices();
   const showCommercialPrices = operationUser?.role === 'PDG';
+  // Prix base (achat + 8 %) et Prix gros commercial (achat + 18 %) : PDG et commercial.
+  const showCommercialTariffs = operationUser?.role === 'PDG' || operationUser?.role === 'Commercial';
   const [searchInput, setSearchInput] = useState('');
   const [searchInput2, setSearchInput2] = useState('');
   const [priceInput, setPriceInput] = useState('');
@@ -252,6 +257,7 @@ const StockPage: React.FC = () => {
   const [translateProducts] = useTranslateProductsMutation();
   const [generateSpecs] = useGenerateSpecsMutation();
   const [toggleEcomStock] = useToggleEcomStockMutation();
+  const [setCommercialHidden] = useSetProductCommercialHiddenMutation();
   const normalizedAttachmentTargetSearch = normalizeSearchText(attachmentTargetSearch);
   const filteredAttachmentCategories = useMemo(() => {
     if (!normalizedAttachmentTargetSearch) return organizedCategories;
@@ -1006,6 +1012,7 @@ const StockPage: React.FC = () => {
         </div>
         <div className="action-toolbar flex flex-wrap gap-2 xl:max-w-[60rem] xl:justify-end">
           {/* Generate Specs Button */}
+          {!isReadOnly && (<>
           <button
             onClick={async () => {
               if (selectedIds.size === 0) return;
@@ -1093,8 +1100,10 @@ const StockPage: React.FC = () => {
           >
             {isGeneratingSpecs ? 'Génération...' : 'Fiche Tech. Auto'}
           </button>
+          </>)}
 
           {/* Traduire button */}
+          {!isReadOnly && (<>
           <button
             onClick={async () => {
               if (selectedIds.size === 0) return;
@@ -1376,6 +1385,7 @@ const StockPage: React.FC = () => {
             <Settings size={20} />
             Nouvelle Catégorie
           </button>
+          </>)}
           <button
             onClick={handleExportExcel}
             title="Télécharger le fichier Excel du stock"
@@ -1394,6 +1404,7 @@ const StockPage: React.FC = () => {
             <Download size={20} />
             {isGeneratingStockPdf ? 'PDF...' : 'Télécharger PDF'}
           </button>
+          {!isReadOnly && (<>
           <button
             onClick={() => {
               if (!canPerformOperation(operationUser, 'produit_creer')) { showError('Création des produits non autorisée.'); return; }
@@ -1405,6 +1416,7 @@ const StockPage: React.FC = () => {
             <Plus size={20} />
             {activeTab === 'Services' ? 'Nouveau Service' : activeTab === 'Produits non stockables' ? 'Nouveau Produit Non Stockable' : 'Nouveau Produit'}
           </button>
+          </>)}
         </div>
       </div>
 
@@ -1496,9 +1508,11 @@ const StockPage: React.FC = () => {
           <option value="quantite_desc">Quantite: plus grand</option>
           <option value="quantite_asc">Quantite: plus petit</option>
         </select>
+        {!isReadOnly && (<>
         <button type="button" disabled={!filterCategory || activeTab !== 'Produits'} onClick={() => setOrderingCategory(Number(filterCategory))} title={filterCategory ? 'Glisser les produits pour définir leur ordre sur le site' : 'Sélectionnez une catégorie pour classer ses produits'} className="rounded-md border border-blue-300 bg-blue-50 px-4 py-2 font-medium text-blue-700 disabled:opacity-40">
           Classer les produits de cette catégorie
         </button>
+        </>)}
         <label className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium transition-colors focus-within:ring-2 focus-within:ring-blue-500 focus-within:ring-offset-1 ${
           missingImageOnly
             ? 'border-blue-300 bg-blue-50 text-blue-800'
@@ -1679,8 +1693,9 @@ const StockPage: React.FC = () => {
                 {showInternalPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix d'achat</th>)}
                 {showInternalPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Coût de revient</th>)}
                 {showCommercialPrices && (<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix gros</th>)}
-                {showCommercialPrices && <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-indigo-700">Prix commercial</th>}
-                {showCommercialPrices && <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-indigo-700">Prix commercial 2</th>}
+                {showCommercialTariffs && <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-indigo-700" title="Prix d'achat + 8 %">Prix base</th>}
+                {showCommercialTariffs && <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-indigo-700" title="Prix base + 10 % du prix d'achat">Prix gros com.</th>}
+                {showCommercialPrices && <th className="px-6 py-3 text-center text-xs font-medium uppercase tracking-wider text-indigo-700" title="Cocher pour cacher ce produit du stock des commerciaux">Caché commercial</th>}
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix vente 2</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider" title="PV2 − 3 % · automatique">Prix vente 3</th>
@@ -1934,6 +1949,7 @@ const StockPage: React.FC = () => {
                       <input
                         type="checkbox"
                         checked={!!product.stock_partage_ecom}
+                        disabled={isReadOnly}
                         onChange={async (e) => {
                           const enabled = e.target.checked;
                           try {
@@ -2030,6 +2046,7 @@ const StockPage: React.FC = () => {
                               ))}
                             </select>
                           )}
+                          {!isReadOnly && (<>
                           {!product.isVariantRow && (
                             <button
                               type="button"
@@ -2041,6 +2058,7 @@ const StockPage: React.FC = () => {
                               <Settings size={14} />
                             </button>
                           )}
+                          </>)}
                         </div>
                       );
                     })()}
@@ -2080,9 +2098,22 @@ const StockPage: React.FC = () => {
                       );
                     })()}
                   </td>)}
-                  {showCommercialPrices && (['prix_commercial', 'prix_commercial_2'] as const).map(field => <td key={field} className="whitespace-nowrap px-6 py-4 text-sm font-medium text-indigo-900">
+                  {showCommercialTariffs && (['tarif_base_commercial', 'tarif_gros_commercial'] as const).map(field => <td key={field} className="whitespace-nowrap px-6 py-4 text-sm font-medium text-indigo-900">
                     {product[field] == null ? '—' : `${formatNum(Number(product[field]) * getSelectedUnitFactor(product))} DH`}
                   </td>)}
+                  {showCommercialPrices && <td className="px-6 py-4 text-center">
+                    {!product.isVariantRow && <input
+                      type="checkbox"
+                      checked={Number(product.cache_commercial) === 1}
+                      onChange={async event => {
+                        const hidden = event.target.checked;
+                        try { await setCommercialHidden({ id: Number(product.id), hidden }).unwrap(); showSuccess(hidden ? 'Produit caché aux commerciaux' : 'Produit visible pour les commerciaux'); refetchProducts?.(); }
+                        catch { showError('Mise à jour impossible'); }
+                      }}
+                      className="h-4 w-4 cursor-pointer rounded text-indigo-600"
+                      aria-label={`Cacher ${product.designation} aux commerciaux`}
+                    />}
+                  </td>}
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                     {(() => {
                       const dp = getUnitDisplayPrices(product);
@@ -2134,6 +2165,7 @@ const StockPage: React.FC = () => {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                     <div className="flex gap-2">
+                      {!isReadOnly && (<>
                       {!product.isVariantRow && (
                         <button
                           type="button"
@@ -2146,6 +2178,7 @@ const StockPage: React.FC = () => {
                           <BadgeCheck size={18} fill={product.is_verified ? 'currentColor' : 'none'} className={product.is_verified ? 'text-emerald-600 stroke-white' : ''} />
                         </button>
                       )}
+                      </>)}
                       <button
                         onClick={() => printProductTicket({
                           name: String(product.isVariantRow ? (product.parent_designation || product.designation || '') : product.designation || ''),
@@ -2159,6 +2192,7 @@ const StockPage: React.FC = () => {
                       >
                         <Download size={16} />
                       </button>
+                      {!isReadOnly && (<>
                       <button
                         disabled={!canPerformOperation(operationUser, 'produit_modifier')}
                         onClick={() => handleEdit(product)}
@@ -2177,6 +2211,7 @@ const StockPage: React.FC = () => {
                           <Trash2 size={16} />
                         </button>
                       )}
+                      </>)}
                     </div>
                   </td>
                 </tr>

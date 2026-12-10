@@ -26,7 +26,7 @@ router.use('/ecommerce-clients', ecommerceClientsRouter);
 router.use(async (req, res, next) => {
   try {
     await ensureCommercialSalesSchema();
-    if (req.user?.role !== 'PDG' || req.user?.type_compte != null) {
+    if (!req.user?.is_commercial_account && (req.user?.role !== 'PDG' || req.user?.type_compte != null)) {
       if (req.query.clientSubTab === 'commercial') return res.status(403).json({ message: 'Les clients commerciaux sont réservés au PDG.' });
       const id = Number(decodeURIComponent(req.path.split('/')[1] || ''));
       if (Number.isSafeInteger(id) && id > 0) {
@@ -62,7 +62,11 @@ const isProd = process.env.NODE_ENV === 'production';
 const applyContactsFilters = ({ user, type, search, clientSubTab, groupId, dateFrom, dateTo, excludeCharge, onlyCharge }) => {
   let whereSql = ' WHERE c.deleted_at IS NULL AND c.archived_at IS NULL';
   const params = [];
-  if (user?.role !== 'PDG' || user?.type_compte != null) whereSql += ' AND COALESCE(c.is_commercial, 0) = 0';
+  // Un compte commercial ne voit que ses clients commerciaux (créés par lui ou rattachés par le PDG).
+  if (user?.is_commercial_account) {
+    whereSql += ' AND COALESCE(c.is_commercial, 0) = 1 AND (c.created_by = ? OR c.commercial_id = ?)';
+    params.push(Number(user.id), Number(user.id));
+  } else if (user?.role !== 'PDG' || user?.type_compte != null) whereSql += ' AND COALESCE(c.is_commercial, 0) = 0';
   if (clientSubTab === 'commercial') whereSql += " AND c.type = 'Client' AND COALESCE(c.is_commercial, 0) = 1";
 
   if (type && (type === 'Client' || type === 'Fournisseur')) {
@@ -624,7 +628,7 @@ router.get('/', async (req, res) => {
 });
 
 const BON_CONTACT_FIELDS = `c.id, c.type, c.nom_complet, c.nom, c.societe, c.telephone,
-  c.email, c.adresse, c.ice, c.solde, c.bloque, c.is_charge, c.created_at, c.updated_at`;
+  c.email, c.adresse, c.ice, c.solde, c.bloque, c.is_charge, c.is_commercial, c.commercial_id, c.created_by, c.created_at, c.updated_at`;
 
 router.get('/bon-directory', async (_req, res, next) => {
   try {
@@ -643,7 +647,7 @@ router.get('/bon-directory', async (_req, res, next) => {
 router.get('/payment-directory', async (_req, res, next) => {
   try {
     const [rows] = await pool.query(`
-      SELECT id, type, nom_complet, nom, societe, telephone, is_remise_pour_maalem, solde
+      SELECT id, type, nom_complet, nom, societe, telephone, is_remise_pour_maalem, solde, is_charge, is_commercial, commercial_id, created_by
       FROM contacts
       WHERE deleted_at IS NULL AND archived_at IS NULL
         AND (type = 'Fournisseur' OR (type = 'Client' AND COALESCE(is_charge, 0) = 0))

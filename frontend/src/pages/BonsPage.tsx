@@ -188,6 +188,13 @@ const getBonTabFromParam = (value: string | null): BonTabKey | null => (
   value && Object.prototype.hasOwnProperty.call(BON_TAB_LABELS, value) ? value as BonTabKey : null
 );
 
+const COMMERCIAL_TABS: { key: BonTabKey; label: string }[] = [
+  { key: 'Commercial', label: 'Bon commercial' },
+  { key: 'Comptant', label: 'Bon comptant commercial' },
+  { key: 'Avoir', label: 'Avoir commercial' },
+  { key: 'Charge', label: 'Charge commercial' },
+];
+
 const normalizeBonTab = (tab: BonTabKey): Exclude<BonTabKey, 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur'> => (
   tab === 'Commercial' ? 'Sortie' : tab === 'ChargeNonPaye' ? 'Charge' : tab === 'ComptantNonPaye' ? 'Comptant' : tab === 'VendreFournisseur' ? 'Sortie' : tab === 'AvoirVendreFournisseur' ? 'Avoir' : tab
 );
@@ -338,8 +345,9 @@ const BonsPage = () => {
   const currentUser = useSelector((state: RootState) => state.auth.user);
   const { data: uiSettings } = useGetUiSettingsQuery();
   const isPdg = currentUser?.role === 'PDG';
+  const isCommercialUser = currentUser?.role === 'Commercial';
   const showInternalPrices = useCanViewInternalPrices();
-  const isEmployee = currentUser?.role === 'Employé';
+  const isEmployee = currentUser?.role === 'Employé' || currentUser?.role === 'Commercial';
   const isChefChauffeur = currentUser?.role === 'ChefChauffeur';
   const canMarkLivre = Boolean(currentUser);
   const canSeeEcommerce = (uiSettings?.toggles?.showEcommerceBons ?? true) && (isPdg || isChefChauffeur || currentUser?.ecommerce_bons_access === true);
@@ -413,7 +421,10 @@ const BonsPage = () => {
     }
   }, [canSeeEcommerce, isChefChauffeur, currentTab]);
 
-  useEffect(() => { if (currentTab === 'Commercial' && !isPdg) setCurrentTab('Sortie'); }, [currentTab, isPdg]);
+  useEffect(() => {
+    if (isCommercialUser) { if (!COMMERCIAL_TABS.some(tab => tab.key === currentTab)) setCurrentTab('Commercial'); }
+    else if (currentTab === 'Commercial' && !isPdg) setCurrentTab('Sortie');
+  }, [currentTab, isPdg, isCommercialUser]);
 
   // Helper to build the per-type storage key for auto-send checkbox
   const getAutoSendKey = (type: string) => `autoSendWhatsAppOnValidation_${type}`;
@@ -507,7 +518,7 @@ const BonsPage = () => {
     dateTo: advancedFilters.dateTo || undefined,
     amountMin: advancedFilters.amountMin || undefined,
     amountMax: advancedFilters.amountMax || undefined,
-  }, { skip: currentTab === 'Commercial' && !isPdg });
+  }, { skip: (currentTab === 'Commercial' && !isPdg && !isCommercialUser) || (isCommercialUser && !COMMERCIAL_TABS.some(tab => tab.key === currentTab)) });
   const requiresCurrentBons = effectiveCurrentTab === 'Sortie' || isComptantTab || effectiveCurrentTab === 'Vehicule';
   const bonsResponse = requiresCurrentBons ? currentData : lastBonsResponse;
   const bonsLoading = isLoading || (requiresCurrentBons && isFetching && !currentData);
@@ -2254,6 +2265,8 @@ const BonsPage = () => {
 
   // Tabs configuration
   const tabs = useMemo(() => {
+    // Compte commercial : uniquement ses bons commerciaux, ses avoirs et ses charges.
+    if (isCommercialUser) return COMMERCIAL_TABS;
     const base = [
       { key: 'Commande', label: 'Bon de Commande' },
       { key: 'Sortie', label: 'Bon de Sortie' },
@@ -2285,7 +2298,7 @@ const BonsPage = () => {
     }
 
     return base;
-  }, [canSeeEcommerce, isChefChauffeur, isPdg]);
+  }, [canSeeEcommerce, isChefChauffeur, isPdg, isCommercialUser]);
 
   const toMySQLDateTime = (d: Date = new Date()) => d.toISOString().slice(0, 19).replace('T', ' ');
 
@@ -2967,7 +2980,7 @@ const BonsPage = () => {
                 className="ap-btn ap-btn-primary ap-btn-lg"
               >
                 <Plus size={20} />
-                Nouveau {effectiveCurrentTabLabel}
+                Nouveau {isCommercialUser ? (COMMERCIAL_TABS.find(tab => tab.key === currentTab)?.label ?? effectiveCurrentTabLabel) : effectiveCurrentTabLabel}
               </button>
             )}
           </div>

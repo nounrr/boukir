@@ -2499,7 +2499,7 @@ const paymentValidationSchema = Yup.object({
                         <Clock size={18} />
                       </button>
                     )}
-                    {user?.role === 'Employé' ? (
+                    {user?.role === 'Employé' || user?.role === 'Commercial' ? (
                       <button disabled={pendingStatusIds.has(payment.id)} onClick={() => changePaymentStatus(payment.id, 'Annulé')} className={`p-1 rounded ${payment.statut === 'Annulé' ? 'text-red-700' : 'text-gray-400'}`} title="Annuler">
                         <XCircle size={18} />
                       </button>

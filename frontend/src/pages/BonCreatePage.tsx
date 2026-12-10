@@ -73,7 +73,7 @@ const BonCreatePage = () => {
     [currentTab, goBackToList, isEditMode]
   );
 
-  if ((type === 'Commercial' || Number(initialValues?.is_commercial) === 1) && user?.role !== 'PDG') return <p role="alert" className="p-6 text-red-700">Les bons commerciaux sont réservés au PDG.</p>;
+  if ((type === 'Commercial' || Number(initialValues?.is_commercial) === 1) && user?.role !== 'PDG' && user?.role !== 'Commercial') return <p role="alert" className="p-6 text-red-700">Les bons commerciaux sont réservés au PDG.</p>;
 
   if (isEditMode && !initialValues) {
     return (

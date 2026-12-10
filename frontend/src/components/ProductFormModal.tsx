@@ -24,6 +24,10 @@ import { toBackendUrl } from '../utils/url';
 import { CategoryTreeSelect } from './CategoryTreeSelect';
 import { getVariantColor } from '../utils/variant-color';
 
+// Prix commercial 1 et 2 abandonnés : les bons commerciaux sont au PV / PV2 normaux, et la page Stock
+// affiche Prix base (achat + 8 %) et Prix gros commercial (achat + 18 %), calculés automatiquement.
+const SHOW_COMMERCIAL_PRICE_INPUTS = false;
+
 
 const HISTORY_COST_WHOLESALE_FIELDS = new Set(['cout_revient', 'cout_revient_pourcentage', 'prix_gros', 'prix_gros_pourcentage']);
 const VARIANT_SUGGESTIONS: Record<string, string[]> = {
@@ -2464,7 +2468,7 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
                 </div>
               </div>)}
 
-              {currentUserRole === 'PDG' && (['prix_commercial', 'prix_commercial_2'] as const).map((field, index) => (
+              {SHOW_COMMERCIAL_PRICE_INPUTS && currentUserRole === 'PDG' && (['prix_commercial', 'prix_commercial_2'] as const).map((field, index) => (
                 <div key={field} className="space-y-2">
                   <label htmlFor={field} className="block text-xs font-semibold uppercase tracking-wide text-indigo-800">{index === 0 ? 'Prix commercial' : 'Prix commercial 2'}</label>
                   <input id={field} name={field} type="number" min="0" step="0.000001" value={(formik.values as any)[field] ?? ''} onChange={e => formik.setFieldValue(field, e.target.value)} onBlur={formik.handleBlur} placeholder="Non défini" className="w-full rounded-xl border-2 border-indigo-100 bg-white px-3 py-2 text-right text-lg font-semibold text-gray-900 focus:border-indigo-500 focus:outline-none" />
@@ -3675,7 +3679,7 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
                           </VariantSection>
                           )}
 
-                          {currentUserRole === 'PDG' && <div className="grid grid-cols-1 gap-3 rounded-lg border border-indigo-100 bg-indigo-50/30 p-3 sm:grid-cols-2">
+                          {SHOW_COMMERCIAL_PRICE_INPUTS && currentUserRole === 'PDG' && <div className="grid grid-cols-1 gap-3 rounded-lg border border-indigo-100 bg-indigo-50/30 p-3 sm:grid-cols-2">
                             {(['prix_commercial', 'prix_commercial_2'] as const).map((field, priceIndex) => <label key={field} className="block text-xs font-medium text-indigo-900">
                               {priceIndex === 0 ? 'Prix commercial' : 'Prix commercial 2'}
                               <input type="number" min="0" step="0.000001" value={(variant as any)[field] ?? ''} onChange={e => formik.setFieldValue(`variants.${index}.${field}`, e.target.value)} placeholder="Hériter du produit" className="mt-1 w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm text-gray-900" />
