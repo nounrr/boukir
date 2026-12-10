@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import pool from '../db/pool.js';
 import { getJwtSecret } from '../middleware/auth.js';
 import { getAllowedCorsOrigins, isCorsOriginAllowed } from '../utils/corsOrigins.js';
+import { loadEcommerceOrderNotificationsAccess } from '../utils/ecommerceBonPermissions.js';
 
 let io = null;
 
@@ -67,7 +68,8 @@ export function initializeSocketServer(httpServer) {
             id: employees[0].id,
             nom_complet: employees[0].nom_complet,
             role: employees[0].role,
-            ecommerce_notifications: Boolean(decoded.role && decoded.cin && decoded.type_compte == null) && ['PDG', 'ChefChauffeur'].includes(employees[0].role),
+            ecommerce_notifications: Boolean(decoded.role && decoded.cin && decoded.type_compte == null)
+              && await loadEcommerceOrderNotificationsAccess(employees[0], connection),
             type: 'employee'
           };
           next();

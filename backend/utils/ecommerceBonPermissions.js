@@ -1,5 +1,6 @@
 import pool from '../db/pool.js';
 import { normalizePermissionFlag } from './clientCollaborationPermissions.js';
+import { canReceiveEcommerceOrderNotifications } from '../../shared/ecommerceOrderNotificationAccess.js';
 
 /**
  * Accès aux onglets « Bon Ecommerce » et « Avoir Ecommerce » de la page Bons.
@@ -25,6 +26,14 @@ export async function loadEcommerceBonsAccess(user, db = pool) {
     [user.id]
   );
   return rows[0] ? canAccessEcommerceBons(rows[0]) : false;
+}
+
+// ManagerPlus needs the explicit view permission here, just like Manager;
+// its separate full-management role must not grant notification access.
+export async function loadEcommerceOrderNotificationsAccess(user, db = pool) {
+  if (canReceiveEcommerceOrderNotifications(user, false)) return true;
+  if (!canReceiveEcommerceOrderNotifications(user, true)) return false;
+  return canReceiveEcommerceOrderNotifications(user, await loadEcommerceBonsAccess(user, db));
 }
 
 /**
