@@ -419,8 +419,8 @@ router.put('/:id', verifyToken, async (req, res) => {
 
     // Stock: annuler l'effet des anciens items (si pas Annulé), puis appliquer les nouveaux (si pas Annulé)
     // AvoirFournisseur => effet = -quantite au stock
-    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock);
-    const newStockItems = await toCurrentStockItems(connection, items);
+    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock, { bonTable: 'avoirs_fournisseur', bonId: id });
+    const newStockItems = await toCurrentStockItems(connection, items, { bonTable: 'avoirs_fournisseur', bonId: id });
     const previousMoves = oldStatut !== 'Annulé';
     const nextMoves = st !== 'Annulé';
     const deltas = buildStockDeltaMaps([], 1);
@@ -517,7 +517,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM avoir_fournisseur_items WHERE avoir_fournisseur_id = ?',
         [id]
       );
-      const itemsStock = await toCurrentStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows, { bonTable: 'avoirs_fournisseur', bonId: id });
       const deltas = buildStockDeltaMaps(itemsStock, enteringCancelled ? +1 : -1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Snapshot: cancel avoir_fournisseur = restore snapshot (+), uncancel = deduct (-)
@@ -599,7 +599,7 @@ router.delete('/:id', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM avoir_fournisseur_items WHERE avoir_fournisseur_id = ?',
         [id]
       );
-      const itemsStock = await toCurrentStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows, { bonTable: 'avoirs_fournisseur', bonId: id });
       // Reverse: avoir creation removed stock, so delete must add it back
       const deltas = buildStockDeltaMaps(itemsStock, +1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);

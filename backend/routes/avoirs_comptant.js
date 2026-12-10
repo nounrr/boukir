@@ -380,8 +380,8 @@ router.put('/:id', async (req, res) => {
     }
 
     // Stock: AvoirComptant => effet = +quantite au stock
-    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock);
-    const newStockItems = await toCurrentStockItems(connection, items);
+    const oldStockItems = await toCurrentStockItems(connection, oldItemsStock, { bonTable: 'avoirs_comptant', bonId: id });
+    const newStockItems = await toCurrentStockItems(connection, items, { bonTable: 'avoirs_comptant', bonId: id });
     const previousMoves = oldStatut !== 'Annulé';
     const nextMoves = (statut ?? null) !== 'Annulé';
     const deltas = buildStockDeltaMaps([], 1);
@@ -466,7 +466,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM avoir_comptant_items WHERE avoir_comptant_id = ?',
         [id]
       );
-      const itemsStock = await toCurrentStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows, { bonTable: 'avoirs_comptant', bonId: id });
       const deltas = buildStockDeltaMaps(itemsStock, enteringCancelled ? -1 : +1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
       // Snapshot: cancel avoir = deduct snapshot, uncancel = restore snapshot
@@ -537,7 +537,7 @@ router.delete('/:id', async (req, res) => {
         'SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM avoir_comptant_items WHERE avoir_comptant_id = ?',
         [id]
       );
-      const itemsStock = await toCurrentStockItems(connection, itemRows);
+      const itemsStock = await toCurrentStockItems(connection, itemRows, { bonTable: 'avoirs_comptant', bonId: id });
       // Delete should reverse: remove stock
       const deltas = buildStockDeltaMaps(itemsStock, -1);
       await applyStockDeltas(connection, deltas, null);

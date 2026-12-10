@@ -164,7 +164,20 @@ export async function toBaseStockItems(connection, items = []) {
 // Physical counts supersede older lots, including legacy lines without a lot.
 // Resolve them on every write (edit, cancellation, deletion and return), so the
 // catalogue and the visible lots receive the same stock movement.
-export async function toCurrentStockItems(connection, items = []) {
+export async function toCurrentStockItems(connection, items = [], { bonTable, bonId } = {}) {
+  // A physical count supersedes the stock effect of historical documents.
+  // New products without that count's baseline retain their own movements.
+  if (bonTable && Number(bonId) > 0 && items.length) {
+    const tables = new Set(['bons_sortie', 'bons_comptant', 'avoirs_client', 'avoirs_comptant', 'avoirs_fournisseur', 'bons_charge', 'avoirs_charge']);
+    if (!tables.has(bonTable)) throw new Error('Invalid stock document table');
+    const ids = [...new Set(items.map(item => Number(item.product_id)).filter(id => id > 0))];
+    const [absorbed] = ids.length ? await connection.query(`SELECT DISTINCT b.product_id, b.variant_id
+      FROM inventory_count_stock_baselines b JOIN inventory_count_stock_runs r ON r.id=b.run_id
+      JOIN ${bonTable} document ON document.id=?
+      WHERE b.product_id IN (?) AND document.created_at <= r.applied_at`, [bonId, ids]) : [[]];
+    const keys = new Set(absorbed.map(row => `${Number(row.product_id)}:${Number(row.variant_id || 0)}`));
+    items = items.filter(item => !keys.has(`${Number(item.product_id)}:${Number(item.variant_id || 0)}`));
+  }
   const converted = await toBaseStockItems(connection, items);
   const ids = [...new Set(converted.map(item => Number(item.product_id)).filter(id => id > 0))];
   if (!ids.length) return converted;
