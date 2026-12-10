@@ -2,8 +2,9 @@ import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
 import { validateBonItems } from '../utils/bonItems.js';
-import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
+import { allocateDuplicateSaleItems, preserveDuplicateOpeningStock } from '../utils/duplicateSaleStock.js';
 import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, decrementSnapshotQuantities, toBaseStockItems } from '../utils/stock.js';
+import { buildCommandeStockDeltaMaps } from '../utils/commandeStock.js';
 import { ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
 import express from 'express';
 import pool from '../db/pool.js';
@@ -537,8 +538,8 @@ router.post('/:id/transform', async (req, res) => {
       // Marquer le devis comme Accepté (si tu veux)
       await connection.execute('UPDATE devis SET statut = "Accepté" WHERE id = ?', [id]);
 
-      // The new bon is "En attente": its goods enter the stock only when it is validated.
-      await connection.execute('UPDATE bons_commande SET stock_applique = 0 WHERE id = ?', [bcId]);
+      await preserveDuplicateOpeningStock(connection, items);
+      await applyStockDeltas(connection,await buildCommandeStockDeltaMaps(connection,items,+1),req.user?.id ?? created_by);
       await ensureDirectValidatedCommandeSnapshots(connection,bcId,{validated:false});
       await copyBonFreeLines(connection,'Devis',id,'Commande',bcId);
       await connection.commit();

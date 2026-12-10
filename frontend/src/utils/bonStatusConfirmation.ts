@@ -25,32 +25,35 @@ export function statusChangeConfirmation(bon: any, type: string, statut: string,
   const from = String(bon?.statut || '');
   if (from === statut) return null;
 
+  // Server rule: a bon de commande counts in stock from its creation
+  // (pending included); only cancelling takes it out, reactivating puts it back.
+  // Validation confirms its prices and average costs, not the quantities.
   if (type === 'Commande') {
-    if (statut === 'Validé') {
-      return {
-        tone: 'warning',
-        title: `Valider le bon de commande ${numero} ?`,
-        text: 'Les articles de ce bon entrent dans le stock maintenant. Un bon en attente ne compte pas dans le stock.',
-        details: itemLines(bon),
-        confirmText: 'Valider et ajouter au stock',
-      };
-    }
-    if (from === 'Validé') {
-      return {
-        tone: 'danger',
-        title: statut === 'Annulé' ? `Annuler le bon de commande ${numero} ?` : `Remettre ${numero} en attente ?`,
-        text: 'Les articles de ce bon sortent du stock jusqu’à une nouvelle validation. Si une partie a déjà été vendue, le stock de ces articles peut devenir négatif.',
-        details: itemLines(bon),
-        confirmText: statut === 'Annulé' ? 'Annuler et retirer du stock' : 'Mettre en attente et retirer du stock',
-      };
-    }
     if (statut === 'Annulé') {
       return {
         tone: 'danger',
         title: `Annuler le bon de commande ${numero} ?`,
-        text: 'Ce bon n’est pas validé : il n’est pas dans le stock, le stock ne change pas.',
-        details: [],
-        confirmText: 'Annuler le bon',
+        text: 'Les articles de ce bon sortent du stock. Si une partie a déjà été vendue, le stock de ces articles peut devenir négatif.',
+        details: itemLines(bon),
+        confirmText: 'Annuler et retirer du stock',
+      };
+    }
+    if (from === 'Annulé') {
+      return {
+        tone: 'warning',
+        title: `Réactiver le bon de commande ${numero} ?`,
+        text: 'Les articles de ce bon reviennent dans le stock.',
+        details: itemLines(bon),
+        confirmText: statut === 'Validé' ? 'Valider et remettre en stock' : 'Remettre en attente et en stock',
+      };
+    }
+    if (statut === 'Validé') {
+      return {
+        tone: 'info',
+        title: `Valider le bon de commande ${numero} ?`,
+        text: 'Les quantités sont déjà dans le stock depuis la création du bon. La validation applique ses prix d’achat et le coût moyen.',
+        details: itemLines(bon),
+        confirmText: 'Valider',
       };
     }
     return null;

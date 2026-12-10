@@ -1,4 +1,4 @@
-import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from './stock.js';
+import { buildStockDeltaMaps, mergeStockDeltaMaps } from './stock.js';
 
 // Commande quantities are entered in the selected unit; stock is stored in base units.
 export async function buildCommandeStockDeltaMaps(connection, items = [], multiplier = 1, { bonId } = {}) {
@@ -46,57 +46,5 @@ export async function updateRemainingCommandeSnapshots(connection, snapshots, pr
     seen.add(key);
     const delta=snapshot.variant_id ? deltas.variantDeltas.get(Number(snapshot.variant_id)) : deltas.productDeltas.get(Number(snapshot.product_id));
     if(delta)await connection.query('UPDATE product_snapshot SET quantite=quantite+? WHERE id=?',[delta,snapshot.id]);
-  }
-}
-
-// A purchase (bon de commande) puts its goods in stock only once it is validated:
-// "En attente" / "Brouillon" bons are orders, not goods on the shelf, and
-// "Annulé" never counts. stock_applique records whether this bon's quantities
-// are currently in the catalogue stock, so every status change moves the stock
-// exactly once. NULL = bon created before this rule, when every non-cancelled
-// bon was added to stock at creation.
-export const COMMANDE_STOCK_STATUS = 'Validé';
-
-export function commandeCountsInStock(statut) {
-  return statut === COMMANDE_STOCK_STATUS;
-}
-
-export function commandeStockApplied(bon) {
-  const flag = bon?.stock_applique;
-  if (flag === null || flag === undefined) return bon?.statut !== 'Annulé';
-  return Number(flag) === 1;
-}
-
-// DDL commits implicitly: call it outside any transaction (module load).
-export async function ensureCommandeStockAppliedColumn(db) {
-  const [cols] = await db.query("SHOW COLUMNS FROM bons_commande LIKE 'stock_applique'");
-  if (Array.isArray(cols) && cols.length > 0) return;
-  try {
-    await db.query('ALTER TABLE bons_commande ADD COLUMN stock_applique TINYINT(1) NULL DEFAULT NULL AFTER statut');
-  } catch (error) {
-    if (error?.code !== 'ER_DUP_FIELDNAME') throw error; // added meanwhile by another caller
-  }
-}
-
-// Bons created before this rule while pending ("En attente", "Brouillon") had
-// their goods added to the catalogue stock at creation. Lists them with the
-// quantities still counted, so the deploy can take them out (dry run first).
-export async function findLegacyPendingCommandes(db) {
-  const [bons] = await db.query(`SELECT id, statut, date_creation FROM bons_commande
-    WHERE stock_applique IS NULL AND statut NOT IN ('Validé', 'Annulé') ORDER BY id`);
-  if (!bons.length) return [];
-  const [items] = await db.query(`SELECT bon_commande_id, product_id, variant_id, unit_id, quantite
-    FROM commande_items WHERE bon_commande_id IN (?) ORDER BY id`, [bons.map((bon) => bon.id)]);
-  return bons.map((bon) => ({ ...bon, items: items.filter((item) => Number(item.bon_commande_id) === Number(bon.id)) }));
-}
-
-// Inside the caller's transaction: takes each bon's goods out of the catalogue
-// stock and marks it as not in stock, so validating it later adds them once.
-export async function releaseLegacyPendingCommandes(connection, bons, employeeId = null) {
-  for (const bon of bons) {
-    const [[current]] = await connection.query('SELECT statut, stock_applique FROM bons_commande WHERE id = ? FOR UPDATE', [bon.id]);
-    if (!current || current.stock_applique !== null || ['Validé', 'Annulé'].includes(current.statut)) continue;
-    await applyStockDeltas(connection, await buildCommandeStockDeltaMaps(connection, bon.items, -1), employeeId);
-    await connection.query('UPDATE bons_commande SET stock_applique = 0 WHERE id = ?', [bon.id]);
   }
 }

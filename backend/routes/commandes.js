@@ -6,7 +6,7 @@ import { forbidRoles, verifyToken } from '../middleware/auth.js';
 import { canManageBon, canValidate } from '../utils/permissions.js';
 import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
 import { preserveDuplicateOpeningStock } from '../utils/duplicateSaleStock.js';
-import { buildCommandeStockDeltaMaps, updateRemainingCommandeSnapshots, commandeCountsInStock, commandeStockApplied, ensureCommandeStockAppliedColumn } from '../utils/commandeStock.js';
+import { buildCommandeStockDeltaMaps, updateRemainingCommandeSnapshots } from '../utils/commandeStock.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import { syncPurchasePriceReviews, ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
 import { getPurchaseIncrease } from '../utils/purchasePriceIncrease.js';
@@ -30,7 +30,6 @@ async function ensureInclusEnCaisseColumn() {
   }
 }
 ensureInclusEnCaisseColumn();
-ensureCommandeStockAppliedColumn(pool).catch((e) => console.error('ensureCommandeStockAppliedColumn:', e?.sqlMessage || e?.message || e));
 
 const clampPercentage = (value) => {
   const n = Number(value);
@@ -314,15 +313,14 @@ router.post('/', verifyToken, async (req, res) => {
       `, [itemValues]);
     }
 
-    // Stock: a bon de commande adds its goods only once validated (see commandeStock.js).
-    // An "En attente" bon keeps its lots inactive until validation.
-    const addsStock = commandeCountsInStock(st);
-    if (addsStock) {
+    // Stock (nouvelle règle): Commande => ajoute au stock dès la création (même "En attente")
+    // Sauf si créé directement en "Annulé".
+    if (st !== 'Annulé') {
+      // Keep any opening catalogue stock when this is the entity's first lot.
       await preserveDuplicateOpeningStock(connection, normalizedItems);
       const deltas = await buildCommandeStockDeltaMaps(connection, normalizedItems, +1);
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
-    await connection.execute('UPDATE bons_commande SET stock_applique = ? WHERE id = ?', [addsStock ? 1 : 0, commandeId]);
 
     // Purchase increases are reviewed separately; creating a bon never raises catalogue prices.
     if (st !== 'Annulé') await ensureDirectValidatedCommandeSnapshots(connection, commandeId, { validated: st === 'Validé' });
@@ -366,7 +364,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     const isChefChauffeur = userRole === 'ChefChauffeur';
 
     // Charger ancien statut pour savoir si transition (also needed for ChefChauffeur rules)
-    const [oldRows] = await connection.execute(`SELECT statut, stock_applique FROM bons_commande WHERE id = ? FOR UPDATE`, [id]);
+    const [oldRows] = await connection.execute(`SELECT statut FROM bons_commande WHERE id = ? FOR UPDATE`, [id]);
     if (!Array.isArray(oldRows) || oldRows.length === 0) {
       await connection.rollback();
       return res.status(404).json({ message: 'Commande non trouvée' });
@@ -418,23 +416,20 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(200).json({ success: true, message: 'Aucun changement de statut', data: { id, statut } });
     }
 
-    // Stock: the goods enter the stock when the bon becomes "Validé" and leave it
-    // when it stops being validated (En attente, Annulé). Done before the status
-    // changes so an opening balance is kept while this bon's lots are still inactive.
-    const wasInStock = commandeStockApplied(oldRows[0]);
-    const goesInStock = commandeCountsInStock(statut);
-    if (wasInStock !== goesInStock) {
+    // Mettre à jour le statut
+    await connection.execute(`UPDATE bons_commande SET statut = ?, updated_at = NOW() WHERE id = ?`, [statut, id]);
+
+    // Stock: si on passe en Annulé => on retire du stock; si on sort de Annulé => on remet.
+    const enteringCancelled = oldStatut !== 'Annulé' && statut === 'Annulé';
+    const leavingCancelled = oldStatut === 'Annulé' && statut !== 'Annulé';
+    if (enteringCancelled || leavingCancelled) {
       const [itemsStock] = await connection.execute(
         'SELECT product_id, variant_id, unit_id, quantite FROM commande_items WHERE bon_commande_id = ?',
         [id]
       );
-      if (goesInStock) await preserveDuplicateOpeningStock(connection, itemsStock);
-      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, goesInStock ? +1 : -1, { bonId: id });
+      const deltas = await buildCommandeStockDeltaMaps(connection, itemsStock, enteringCancelled ? -1 : +1, { bonId: id });
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
-
-    // Mettre à jour le statut
-    await connection.execute(`UPDATE bons_commande SET statut = ?, stock_applique = ?, updated_at = NOW() WHERE id = ?`, [statut, goesInStock ? 1 : 0, id]);
 
     const enteringValidation = oldStatut !== 'Validé' && statut === 'Validé';
     const leavingValidation = oldStatut === 'Validé' && statut !== 'Validé';
@@ -710,9 +705,8 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       );
 
       // Internal bons already move stock at creation, including unavailable
-      // lines. Validation must not consume them again (nor replay sales that
-      // have been absorbed by a physical count). Only unallocated ecommerce
-      // reservations need fulfilment here.
+      // lines. Validation must not consume them again or replay counted sales.
+      // Only unallocated ecommerce reservations need fulfilment here.
       const indispoTables = [
         {
           name: 'ecommerce_order_items',
@@ -834,7 +828,7 @@ router.put('/:id', verifyToken, async (req, res) => {
 
     // Verrouiller la commande et récupérer l'ancien statut (pour stock) + champs nécessaires
     const [oldBonRows] = await connection.execute(
-      'SELECT date_creation, fournisseur_id, phone, vehicule_id, lieu_chargement, adresse_livraison, montant_total, statut, stock_applique, isNotCalculated, inclus_en_caisse FROM bons_commande WHERE id = ? FOR UPDATE',
+      'SELECT date_creation, fournisseur_id, phone, vehicule_id, lieu_chargement, adresse_livraison, montant_total, statut, isNotCalculated, inclus_en_caisse FROM bons_commande WHERE id = ? FOR UPDATE',
       [id]
     );
     if (!Array.isArray(oldBonRows) || oldBonRows.length === 0) {
@@ -1007,20 +1001,16 @@ router.put('/:id', verifyToken, async (req, res) => {
       ]);
     }
 
-    // Stock: remove the old lines if they were in stock, add the new ones if the
-    // bon is (still) validated. A pending bon changes nothing in stock.
-    const wasInStock = commandeStockApplied(oldBon);
-    const goesInStock = commandeCountsInStock(st);
-    if (goesInStock && !wasInStock) await preserveDuplicateOpeningStock(connection, items);
+    // Stock: on annule l'effet des anciens items (si pas Annulé), puis on applique les nouveaux (si pas Annulé)
+    // Commande => effet = +quantite au stock
     const deltas = buildStockDeltaMaps([], 1);
-    if (wasInStock) {
+    if (oldStatut !== 'Annulé') {
       mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, oldItemsStock, -1, { bonId: id }));
     }
-    if (goesInStock) {
+    if (st !== 'Annulé') {
       mergeStockDeltaMaps(deltas, await buildCommandeStockDeltaMaps(connection, items, +1, { bonId: id }));
     }
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
-    await connection.execute('UPDATE bons_commande SET stock_applique = ? WHERE id = ?', [goesInStock ? 1 : 0, id]);
 
     // Sync existing product_snapshot rows of this bon_commande (if the table exists).
     // Requirement: when prix_achat changes in the bon, update the corresponding snapshot prix_achat,
@@ -1204,7 +1194,7 @@ router.delete('/:id', verifyToken, async (req, res) => {
     }
 
     const [bonRows] = await connection.execute(
-      'SELECT statut, stock_applique FROM bons_commande WHERE id = ? FOR UPDATE',
+      'SELECT statut FROM bons_commande WHERE id = ? FOR UPDATE',
       [id]
     );
     if (!Array.isArray(bonRows) || bonRows.length === 0) {
@@ -1212,7 +1202,8 @@ router.delete('/:id', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Commande non trouvée' });
     }
 
-    if (commandeStockApplied(bonRows[0])) {
+    const statut = bonRows[0].statut;
+    if (statut !== 'Annulé') {
       const [itemsStock] = await connection.execute(
         'SELECT product_id, variant_id, unit_id, quantite FROM commande_items WHERE bon_commande_id = ?',
         [id]
