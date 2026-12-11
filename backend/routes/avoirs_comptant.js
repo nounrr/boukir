@@ -1,3 +1,4 @@
+import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { allocateDuplicateReturnItems } from '../utils/duplicateSaleStock.js';
 import { validateBonItems } from '../utils/bonItems.js';
 import {saveBonFreeLines} from '../utils/bonFreeLines.js';
@@ -13,6 +14,7 @@ import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 // Numero format assumption: AVCC + zero-padded ID (e.g., AVCC01). Adjust if different pattern desired.
 
 const router = express.Router();
+router.use(async (_req, _res, next) => { try { await ensureCommercialProfitSchema(pool); next(); } catch (error) { next(error); } });
 
 // S'assure que les colonnes inclus_en_caisse / inclus_en_caisse_at existent sur avoirs_comptant.
 // Défaut 1 : les avoirs comptant ont toujours été comptés dans le fond de caisse.
@@ -257,6 +259,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
     await saveBonGerantNumber(connection, 'avoirs_comptant', avoirId, req.body?.numero_gerant, req.user);
+    await saveCommercialProfitPrices(connection, 'AvoirComptant', avoirId);
     await saveBonFreeLines(connection,'AvoirComptant',avoirId,req);
     await connection.commit();
     res.status(201).json({ message: 'Avoir comptant créé avec succès', id: avoirId, numero: finalNumero });
@@ -363,6 +366,7 @@ router.put('/:id', async (req, res) => {
     `, [date_creation, client_nom, phone, lieu_chargement ?? null, adresse_livraison ?? null, montant_total, statut ?? null, isNotCalculated, id]);
     items = await attachLatestStockLots(connection, items, oldItemsStock);
 
+    const profitPricesBefore = await loadCommercialProfitPrices(connection, 'AvoirComptant', id);
     await connection.execute('DELETE FROM avoir_comptant_items WHERE avoir_comptant_id = ?', [id]);
 
     for (const it of items) {
@@ -391,6 +395,7 @@ router.put('/:id', async (req, res) => {
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'avoirs_comptant', id, req.body?.numero_gerant, req.user);
+    await saveCommercialProfitPrices(connection, 'AvoirComptant', id, profitPricesBefore);
     await saveBonFreeLines(connection,'AvoirComptant',id,req);
     await connection.commit();
     res.json({ message: 'Avoir comptant mis à jour avec succès' });

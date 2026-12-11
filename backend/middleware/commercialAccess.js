@@ -89,6 +89,7 @@ export async function enforceCommercialAccess(req, res, next) {
   if (!under(path, '/api') && !under(path, '/uploads')) return next();
   // L'espace commercial et la session gardent le rôle réel (il filtre déjà par propriétaire).
   if (under(path, '/api/commercial-space')) return next();
+  if (under(path, '/api/commercial-profits') && isRead(req.method)) return next();
   if (['/api/auth/me', '/api/auth/check-access', '/api/auth/change-password'].includes(path)) return next();
 
   const userId = Number(req.user.id);

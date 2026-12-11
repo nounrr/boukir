@@ -22,6 +22,7 @@ import { AccessWarningPopup } from './components/AccessWarningPopup';
 // avant l'affichage de n'importe quelle page (xlsx/jspdf/recharts inclus).
 const CommercialClientsPage = React.lazy(() => import('./pages/CommercialClientsPage'));
 const CommercialSpacePage = React.lazy(() => import('./pages/CommercialSpacePage'));
+const CommercialProfitsPage = React.lazy(() => import('./pages/CommercialProfitsPage'));
 const CommercialManagementPage = React.lazy(() => import('./pages/CommercialManagementPage'));
 const CommercialClientsSelfPage = React.lazy(() => import('./pages/CommercialClientsSelfPage'));
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
@@ -343,6 +344,7 @@ const AppContent: React.FC = () => {
 
         <Route path="/clients-commerciaux" element={<ProtectedRoute requiredRoles={['PDG']}><LayoutWithAccessCheck><CommercialClientsPage /></LayoutWithAccessCheck></ProtectedRoute>} />
         <Route path="/mes-clients" element={<ProtectedRoute requiredRoles={['Commercial']}><LayoutWithAccessCheck><CommercialClientsSelfPage /></LayoutWithAccessCheck></ProtectedRoute>} />
+        <Route path="/profits-commerciaux" element={<ProtectedRoute requiredRoles={['PDG', 'Commercial']}><LayoutWithAccessCheck><CommercialProfitsPage /></LayoutWithAccessCheck></ProtectedRoute>} />
         <Route path="/gestion-commerciale" element={<ProtectedRoute requiredRoles={['PDG']}><LayoutWithAccessCheck><CommercialManagementPage /></LayoutWithAccessCheck></ProtectedRoute>} />
         <Route path="/employees/page-permissions" element={<Navigate to="/employees/permissions" replace />} />
         <Route

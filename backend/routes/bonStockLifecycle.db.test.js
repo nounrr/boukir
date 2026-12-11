@@ -4,6 +4,7 @@ import express from 'express';
 import { readFile } from 'node:fs/promises';
 import { stockSnapshotEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import pool from '../db/pool.js';
+import { getCommercialProfitReport } from '../utils/commercialProfit.js';
 
 // Cancelling, re-validating, deleting or turning a bon into an avoir must move
 // the catalogue quantity and the displayed stock (sum of lots) by exactly the
@@ -250,6 +251,28 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
     await call('Depot','PATCH',{},'transferts/'+vt.id+'/annuler');assert.equal(await variantStock(),8,'variant depot cancellation');
     const [[parentRow]]=await connection.query('SELECT quantite FROM products WHERE id=?',[parent.id]);assert.equal(Number(parentRow.quantite),0);
 
+    // Real routes freeze commission references and preserve them on edits/returns.
+    await connection.query("INSERT INTO employees (id,cin,password,role,nom_complet) VALUES (91,'CP91','unused','Commercial','Commercial fixture')");
+    await connection.query("INSERT INTO contacts (id,nom_complet,type,is_commercial,commercial_id,solde) VALUES (501,'Client commercial fixture','Client',1,91,0)");
+    const commercialProduct = await seed(30,[30]);
+    const commercialSale = await call('Sortie','POST',payload([line(commercialProduct.id,2)],{client_id:501,is_commercial:1,commercial_id:91}));
+    let profits = await getCommercialProfitReport(connection,{commercialId:91});
+    assert.equal(profits.lines.length,1);assert.equal(profits.lines[0].commission,1.84);assert.equal(profits.lines[0].minimum_price,5.4);assert.equal(profits.lines[0].frozen_reference,true);
+    await connection.query('UPDATE products SET prix_achat=100 WHERE id=?',[commercialProduct.id]);
+    await call('Sortie','PUT',payload([line(commercialProduct.id,2,{prix_unitaire:4,total:8})],{client_id:501,is_commercial:1,commercial_id:91}),commercialSale.id);
+    profits = await getCommercialProfitReport(connection,{commercialId:91});
+    assert.equal(profits.summary.negative_count,1);assert.equal(profits.lines[0].minimum_price,5.4);assert.equal(profits.lines[0].commission,-0.56);
+    close(await stock(commercialProduct.id),28,'commission-only price edit preserves stock');
+    await call('Sortie','POST',{created_by:1},commercialSale.id+'/mark-avoir');
+    profits = await getCommercialProfitReport(connection,{commercialId:91});
+    assert.equal(profits.summary.commission,0,'full return reverses the actual captured commission');
+    assert.equal(profits.lines.find(row=>row.type==='Avoir').minimum_price,5.4,'PDG-created return preserves the commercial reference');
+    close(await stock(commercialProduct.id),30,'return still restores physical stock exactly once');
+    const commercialCash = await call('Comptant','POST',payload([line(commercialProduct.id,1,{prix_unitaire:120,total:120})],{created_by:91,client_id:501}));
+    profits = await getCommercialProfitReport(connection,{commercialId:91});
+    assert.equal(profits.lines.find(row=>row.type==='Comptant').minimum_price,108);assert.equal(profits.lines.find(row=>row.type==='Comptant').commission,2.4);
+    await call('Comptant','POST',{created_by:1},commercialCash.id+'/mark-avoir');
+    profits = await getCommercialProfitReport(connection,{commercialId:91});assert.equal(profits.summary.commission,0,'cash return keeps the commercial owner and cancels its commission');
     console.log('STOCK_LIFECYCLE_PASSED');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));

@@ -1,3 +1,4 @@
+import commercialProfitsRouter from './routes/commercialProfits.js';
 import { ensureCommercialSalesSchema } from './utils/commercialSales.js';
 import commercialSpaceRouter from './routes/commercialSpace.js';
 import { enforceCommercialAccess } from './middleware/commercialAccess.js';
@@ -482,6 +483,7 @@ app.use('/api/maalem-missions', maalemMissionsRouter);
 app.use('/api/admin/maalem-earnings', adminMaalemEarningsRouter);
 app.use('/api/admin/service-interventions', adminServiceInterventionsRouter);
 app.use('/api/maalems', publicMaalemsRouter);
+app.use('/api/commercial-profits', commercialProfitsRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/ecommerce/products', optionalAuth, ecommerceProductsRouter); // E-commerce public products (with optional auth)
 app.use('/api/ecommerce/search', optionalAuth, ecommerceSearchRouter); // E-commerce public search (with optional auth)

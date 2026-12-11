@@ -1,3 +1,4 @@
+import CommercialProfitAlertBell from '../CommercialProfitAlertBell';
 import EcommerceOrderNotificationBell from '../EcommerceOrderNotificationBell';
 import React from 'react';
 import { useAppDispatch, useAuth } from '../../hooks/redux';
@@ -75,6 +76,7 @@ const Header: React.FC<HeaderProps> = ({ onToggleSidebar, sidebarOpen, manualAcc
           <ThemeToggle />
           <ServiceRequestNotificationBell />
           <EcommerceOrderNotificationBell />
+          <CommercialProfitAlertBell />
           {/* Version mobile compacte */}
           <div className="sm:hidden flex items-center space-x-1">
             <CashRegisterBell />

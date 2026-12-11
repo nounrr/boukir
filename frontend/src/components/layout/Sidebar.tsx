@@ -132,6 +132,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
       title: 'Général',
       items: [
         { name: 'Tableau de bord', href: '/dashboard', icon: Home, show: !isChefChauffeur },
+        { name: 'Profits commerciaux', href: '/profits-commerciaux', icon: BadgeDollarSign, show: ['PDG', 'Commercial'].includes(user?.role || '') },
         { name: 'Notes & tâches PDG', href: '/pdg-board', icon: ListTodo, show: user?.role === 'PDG' },
         { name: 'Projets', href: '/projets', icon: FolderKanban, show: projetAccess?.allowed === true },
         { name: 'Factures', href: '/factures', icon: FileText, show: factureAccess?.allowed === true },

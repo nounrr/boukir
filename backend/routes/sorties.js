@@ -1,3 +1,4 @@
+import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { commercialFlag, commercialBonMetadata, saveCommercialBonMetadata, ensureCommercialSalesSchema, requireCommercialBonAccess } from '../utils/commercialSales.js';
 import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
@@ -22,6 +23,7 @@ import {
 } from '../utils/bonExceptionAuthorization.js';
 
 const router = express.Router();
+router.use(async (_req, _res, next) => { try { await ensureCommercialProfitSchema(pool); next(); } catch (error) { next(error); } });
 router.use(async (req, res, next) => {
   try {
     await ensureCommercialSalesSchema();
@@ -472,6 +474,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
 
   await saveCommercialBonMetadata(connection, sortieId, commercialMetadata);
   await saveBonGerantNumber(connection, 'bons_sortie', sortieId, req.body?.numero_gerant, req.user);
+    await saveCommercialProfitPrices(connection, 'Sortie', sortieId);
     await saveBonFreeLines(connection,'Sortie',sortieId,req);
     await connection.commit();
   const numero = `${commercialMetadata.is_commercial ? 'BCL' : 'SOR'}${String(sortieId).padStart(2, '0')}`;
@@ -673,6 +676,7 @@ router.put('/:id', async (req, res) => {
       bonId: Number(id),
     });
 
+    const profitPricesBefore = await loadCommercialProfitPrices(connection, 'Sortie', id);
     await connection.execute('DELETE FROM sortie_items WHERE bon_sortie_id = ?', [id]);
     if (Array.isArray(livraisons)) {
       await connection.execute('DELETE FROM livraisons WHERE bon_type = \"Sortie\" AND bon_id = ?', [id]);
@@ -766,6 +770,7 @@ router.put('/:id', async (req, res) => {
 
     await saveCommercialBonMetadata(connection, id, commercialMetadata);
     await saveBonGerantNumber(connection, 'bons_sortie', id, req.body?.numero_gerant, req.user);
+    await saveCommercialProfitPrices(connection, 'Sortie', id, profitPricesBefore);
     await saveBonFreeLines(connection,'Sortie',id,req);
     await connection.commit();
     res.json({ message: 'Bon de sortie mis à jour avec succès' });
@@ -1084,6 +1089,7 @@ router.post('/:id/mark-avoir', async (req, res) => {
       [id]
     );
 
+    await saveCommercialProfitPrices(connection, 'Avoir', avoirId, items, await commercialProfitOwner(connection, 'Sortie', id));
     await copyBonFreeLines(connection,'Sortie',id,'Avoir',avoirId);
     await connection.commit();
   return res.json({ success: true, avoir_id: avoirId, numero: finalNumero });

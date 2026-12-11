@@ -143,6 +143,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
         { name: 'Employés archivés', to: '/employees/archive', show: canAccessEmployeePage(user, 'archives') },
         { name: 'Salaires', to: '/salaires', show: canAccessEmployeePage(user, 'salary_details') },
         { name: 'Clients commerciaux', to: '/clients-commerciaux', show: user?.role === 'PDG' },
+        { name: 'Profits commerciaux', to: '/profits-commerciaux', show: ['PDG', 'Commercial'].includes(user?.role || '') },
         { name: 'Gestion commerciale', to: '/gestion-commerciale', show: user?.role === 'PDG' },
         { name: 'Autorisations', to: '/employees/permissions', show: user?.role === 'PDG' },
         { name: 'Mes clients', to: '/mes-clients', show: user?.role === 'Commercial' },

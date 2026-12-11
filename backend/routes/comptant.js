@@ -1,3 +1,4 @@
+import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { ensureComptantPaymentCompletionSchema, trackComptantPaymentCompletion } from '../utils/comptantPaymentCompletion.js';
@@ -32,6 +33,7 @@ import {
 } from '../utils/bonExceptionAuthorization.js';
 
 const router = express.Router();
+router.use(async (_req, _res, next) => { try { await ensureCommercialProfitSchema(pool); next(); } catch (error) { next(error); } });
 
 const averageSnapshotCoutRevientExpr = (itemAlias) => `COALESCE((
   SELECT SUM(COALESCE(ci_avg.cout_revient, 0) * ci_avg.quantite) / NULLIF(SUM(ci_avg.quantite), 0)
@@ -1092,6 +1094,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
   await saveBonGerantNumber(connection, 'bons_comptant', comptantId, req.body?.numero_gerant, req.user);
+    await saveCommercialProfitPrices(connection, 'Comptant', comptantId);
     await saveBonFreeLines(connection,'Comptant',comptantId,req);
     await connection.commit();
   const numero = `COM${String(comptantId).padStart(2, '0')}`;
@@ -1382,6 +1385,7 @@ router.put('/:id', async (req, res) => {
       await connection.execute('UPDATE bons_comptant SET reste = 0, non_paye = 0 WHERE id = ?', [id]);
     }
 
+    const profitPricesBefore = await loadCommercialProfitPrices(connection, 'Comptant', id);
     await connection.execute('DELETE FROM comptant_items WHERE bon_comptant_id = ?', [id]);
     if (Array.isArray(livraisons)) {
       await connection.execute('DELETE FROM livraisons WHERE bon_type = \"Comptant\" AND bon_id = ?', [id]);
@@ -1480,6 +1484,7 @@ router.put('/:id', async (req, res) => {
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'bons_comptant', id, req.body?.numero_gerant, req.user);
+    await saveCommercialProfitPrices(connection, 'Comptant', id, profitPricesBefore);
     await saveBonFreeLines(connection,'Comptant',id,req);
     await connection.commit();
     res.json({ message: 'Bon comptant mis à jour avec succès' });
@@ -1788,6 +1793,7 @@ router.post('/:id/mark-avoir', async (req, res) => {
     await connection.execute('UPDATE bons_comptant SET statut = "Avoir", updated_at = NOW() WHERE id = ?', [id]);
     await connection.execute('DELETE FROM payments WHERE payment_group_id = ?', [comptantRemisePaymentGroupId(id)]);
 
+    await saveCommercialProfitPrices(connection, 'Avoir', avoirId, items, await commercialProfitOwner(connection, 'Comptant', id));
     await copyBonFreeLines(connection,'Comptant',id,'Avoir',avoirId);
     await connection.commit();
   return res.json({ success: true, avoir_id: avoirId, numero: finalNumero });

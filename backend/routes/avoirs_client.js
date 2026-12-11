@@ -1,3 +1,4 @@
+import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { allocateDuplicateReturnItems } from '../utils/duplicateSaleStock.js';
 import { validateBonItems } from '../utils/bonItems.js';
 import {saveBonFreeLines} from '../utils/bonFreeLines.js';
@@ -11,6 +12,7 @@ import { applyStockDeltas, reconcileBonStockSnapshots, attachLatestStockLots, bu
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 
 const router = express.Router();
+router.use(async (_req, _res, next) => { try { await ensureCommercialProfitSchema(pool); next(); } catch (error) { next(error); } });
 
 // S'assure que les colonnes inclus_en_caisse / inclus_en_caisse_at existent sur avoirs_client
 async function ensureInclusEnCaisseColumn() {
@@ -278,6 +280,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
 
     await saveBonGerantNumber(connection, 'avoirs_client', avoirId, req.body?.numero_gerant, req.user);
+    await saveCommercialProfitPrices(connection, 'Avoir', avoirId);
     await saveBonFreeLines(connection,'Avoir',avoirId,req);
     await connection.commit();
     res.status(201).json({ message: 'Avoir client créé avec succès', id: avoirId, numero: finalNumero });
@@ -408,6 +411,7 @@ router.put('/:id', async (req, res) => {
     items = await attachLatestStockLots(connection, items, oldItemsStock);
 
     // ✅ bonne colonne FK pour purge des items
+    const profitPricesBefore = await loadCommercialProfitPrices(connection, 'Avoir', id);
     await connection.execute('DELETE FROM avoir_client_items WHERE avoir_client_id = ?', [id]);
 
     for (const it of items) {
@@ -448,6 +452,7 @@ router.put('/:id', async (req, res) => {
     await applyStockDeltas(connection, deltas, req.user?.id ?? null);
 
     await saveBonGerantNumber(connection, 'avoirs_client', id, req.body?.numero_gerant, req.user);
+    await saveCommercialProfitPrices(connection, 'Avoir', id, profitPricesBefore);
     await saveBonFreeLines(connection,'Avoir',id,req);
     await connection.commit();
     res.json({ message: 'Avoir client mis à jour avec succès' });
