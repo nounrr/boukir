@@ -17,7 +17,7 @@ test('commercial commissions keep historical bases and units, reverse returns, a
     const specs=[['Sortie','bons_sortie','sortie_items','bon_sortie_id'],['Comptant','bons_comptant','comptant_items','bon_comptant_id'],['Avoir','avoirs_client','avoir_client_items','avoir_client_id'],['AvoirComptant','avoirs_comptant','avoir_comptant_items','avoir_comptant_id']];
     for (const [, header, items, fk] of specs) {
       await c.query(`CREATE TABLE ${header} (id INT PRIMARY KEY,created_by INT,date_creation DATETIME,statut VARCHAR(30)${header==='bons_sortie'?',is_commercial INT,commercial_id INT':''})`);
-      await c.query(`CREATE TABLE ${items} (id INT AUTO_INCREMENT PRIMARY KEY,${fk} INT,product_id INT,variant_id INT,unit_id INT,quantite DECIMAL(24,12),prix_unitaire DECIMAL(24,12),total DECIMAL(24,12))`);
+      await c.query(`CREATE TABLE ${items} (id INT AUTO_INCREMENT PRIMARY KEY,${fk} INT,product_id INT,variant_id INT,unit_id INT,quantite DECIMAL(24,12),prix_unitaire DECIMAL(24,12),total DECIMAL(24,12),remise_pourcentage DECIMAL(12,6) DEFAULT 0,remise_montant DECIMAL(12,6) DEFAULT 0)`);
     }
     await ensureCommercialProfitSchema(c);
     await c.query("INSERT INTO employees VALUES (1,'PDG','Direction'),(11,'Commercial','Commercial A'),(12,'Commercial','Commercial B')");
@@ -77,6 +77,12 @@ test('commercial commissions keep historical bases and units, reverse returns, a
     report=await getCommercialProfitReport(c);assert.equal(report.lines.find(l=>l.numero==='BCL05').frozen_reference,false);
     await add('Sortie',6,3,1,10);report=await getCommercialProfitReport(c);assert.equal(report.summary.missing_base_count,1);
     const alerts=await getCommercialProfitReport(c,{alertsOnly:true,limit:1});assert.equal(alerts.lines.length,1);assert.ok(alerts.lines[0].below_minimum);assert.equal(alerts.total,2);
+    await add('Sortie',7,2,1,86.425,{variant:9,total:86.43});
+    await c.query('INSERT INTO sortie_items (bon_sortie_id,product_id,variant_id,quantite,prix_unitaire,total) VALUES (7,2,9,1,86.425,86.43)');
+    await saveCommercialProfitPrices(c,'Sortie',7);
+    report=await getCommercialProfitReport(c);
+    const split=report.lines.filter(line=>line.numero==='BCL07');assert.equal(split.length,1,'FIFO allocations are one economic product line');
+    assert.equal(split[0].quantity,2);assert.equal(split[0].source_line_count,2);assert.equal(split[0].commission,0.01,'round once per product, not twice per lot');
     console.log('COMMERCIAL_PROFIT_DB_PASSED');
   } finally {
     await c.rollback().catch(()=>{});await c.query('USE `'+source+'`');if(created)await c.query('DROP DATABASE `'+fixture+'`');c.release();await pool.end();

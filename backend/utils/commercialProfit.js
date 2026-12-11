@@ -91,7 +91,7 @@ export async function getCommercialProfitReport(db, { commercialId = null, from 
       // original is cancelled/deleted, neither side contributes a commission.
       clauses.push(`(b.bon_origine_id IS NULL OR (b.bon_origine_type='sortie' AND EXISTS (SELECT 1 FROM bons_sortie origin WHERE origin.id=b.bon_origine_id AND LOWER(COALESCE(origin.statut,'')) NOT LIKE 'annul%')) OR (b.bon_origine_type='comptant' AND EXISTS (SELECT 1 FROM bons_comptant origin WHERE origin.id=b.bon_origine_id AND LOWER(COALESCE(origin.statut,'')) NOT LIKE 'annul%')))`);
     }
-    const [rows] = await db.query(`SELECT i.id, i.product_id, i.variant_id, i.unit_id, i.quantite quantity, i.prix_unitaire, i.total net_total,
+    const [rows] = await db.query(`SELECT i.id, i.product_id, i.variant_id, i.unit_id, i.quantite quantity, i.prix_unitaire, i.total net_total, i.remise_pourcentage, i.remise_montant,
       i.commercial_base_price, i.commercial_unit_factor, b.id bon_id, b.date_creation, b.statut,
       ${owner} commercial_id, commercial.nom_complet commercial_name,
       p.designation, v.variant_name, COALESCE(u.unit_name,p.base_unit) unit_name,
@@ -100,14 +100,29 @@ export async function getCommercialProfitReport(db, { commercialId = null, from 
       LEFT JOIN employees creator ON creator.id=b.created_by ${originJoins} LEFT JOIN employees commercial ON commercial.id=(${owner})
       LEFT JOIN products p ON p.id=i.product_id LEFT JOIN product_variants v ON v.id=i.variant_id AND v.product_id=i.product_id
       LEFT JOIN product_units u ON u.id=i.unit_id AND u.product_id=i.product_id WHERE ${clauses.join(' AND ')}`, params);
+    // FIFO may store one product across multiple stock lots. Calculate and
+    // round its commercial share once per sale price/reference, not per lot.
+    const economicLines = new Map();
     for (const row of rows) {
+      const key = JSON.stringify([row.bon_id, row.product_id, row.variant_id || 0, row.unit_id || 0,
+        row.commercial_base_price, row.commercial_unit_factor, Number(row.prix_unitaire), Number(row.remise_pourcentage || 0), Number(row.remise_montant || 0)]);
+      const previous = economicLines.get(key);
+      if (!previous) economicLines.set(key, { ...row, quantity: Number(row.quantity), net_total: Number(row.net_total), source_line_count: 1 });
+      else {
+        previous.quantity = Number((previous.quantity + Number(row.quantity)).toFixed(12));
+        previous.net_total = Number((previous.net_total + Number(row.net_total)).toFixed(12));
+        previous.source_line_count++;
+      }
+    }
+    for (const row of economicLines.values()) {
+      if (Math.abs(row.quantity) < 1e-12 && Math.abs(row.net_total) < 1e-8) continue;
       const frozen = row.commercial_base_price != null;
       const base = frozen ? Number(row.commercial_base_price) : commercialBasePrice(row.purchase_price);
       const factor = row.commercial_unit_factor == null ? (Number(row.unit_product_id) === Number(row.product_id) ? unitCostFactor(row) : 1) : Number(row.commercial_unit_factor);
       const { profit: commission, ...priceDetails } = calculateCommercialProfit({ quantity: row.quantity, netTotal: row.net_total, basePrice: base, unitFactor: factor, direction: doc.direction });
       // Return only sale prices, the commercial floor and the employee's share;
       // no purchase-price or internal-margin fields leave this utility.
-      lines.push({ id: `${type}:${row.id}`, item_id: row.id, type, bon_id: row.bon_id, numero: `${doc.prefix}${String(row.bon_id).padStart(2, '0')}`,
+      lines.push({ id: `${type}:${row.id}`, item_id: row.id, source_line_count: row.source_line_count, type, bon_id: row.bon_id, numero: `${doc.prefix}${String(row.bon_id).padStart(2, '0')}`,
         product_id: row.product_id, variant_id: row.variant_id, designation: row.designation, variant_name: row.variant_name,
         unit_name: row.unit_name, quantity: Number(row.quantity), net_total: Number(row.net_total), date_creation: row.date_creation, statut: row.statut,
         commercial_id: Number(row.commercial_id), commercial_name: row.commercial_name, base_price: base, frozen_reference: frozen,
