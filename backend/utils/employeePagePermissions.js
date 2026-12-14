@@ -25,8 +25,7 @@ export function normalizeEmployeePagePermissions(user) {
 
 /**
  * Toutes les autorisations Employés cochées = gestion complète (CRUD) : créer,
- * modifier (rôle, mot de passe, autorisations de bons), supprimer et restaurer,
- * gérer les versements de salaire, les documents et leurs types.
+ * modifier (rôle, mot de passe, autorisations de bons), supprimer et restaurer.
  * Les comptes PDG et l'attribution du rôle PDG restent réservés au PDG.
  */
 export function hasFullEmployeeAccess(user) {

@@ -9,7 +9,7 @@ import {
 } from '../store/api/employeesApi.server';
 import type { EmployeeSalaireEntry } from '../types';
 import { useAuth } from '../hooks/redux';
-import { canReadEmployeeData, hasFullEmployeeAccess } from '../utils/employeePagePermissions';
+import { canReadEmployeeData } from '../utils/employeePagePermissions';
 import { ArrowLeft, Plus, Calendar, DollarSign, Edit2, Trash2, Save, X } from 'lucide-react';
 import { showError, showSuccess, showConfirmation } from '../utils/notifications';
 
@@ -18,7 +18,7 @@ const EmployeeSalariesPage: React.FC = () => {
   const employeId = Number(params.id);
   const { user } = useAuth();
   const isDenied = !canReadEmployeeData(user, 'salaries', employeId);
-  const isReadOnly = !hasFullEmployeeAccess(user);
+  const isReadOnly = user?.role !== 'PDG';
   const canSeeSalaire = canReadEmployeeData(user, 'salary_details', employeId);
 
   const [month, setMonth] = useState(() => {
@@ -109,7 +109,7 @@ const EmployeeSalariesPage: React.FC = () => {
       `Êtes-vous sûr de vouloir supprimer cette entrée de ${Number(entry.montant).toLocaleString('fr-FR', { style: 'currency', currency: 'MAD' })} ?`
     );
 
-    if (confirmed.isConfirmed) {
+    if (confirmed) {
       try {
         await deleteEntry({
           id: employeId,

@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { Link, useParams, Navigate } from 'react-router-dom';
-import { useGetEmployeeDocsQuery, useCreateEmployeeDocMutation, useUpdateEmployeeDocMutation, useDeleteEmployeeDocMutation, useGetDocumentTypesQuery, useCreateDocumentTypeMutation } from '../store/api/employeeDocsApi';
-import { ArrowLeft, FileText, Plus, Upload, Trash2, Edit2, File, FolderOpen, FileType } from 'lucide-react';
+import { useGetEmployeeDocsQuery, useCreateEmployeeDocMutation, useDeleteEmployeeDocMutation, useGetDocumentTypesQuery, useCreateDocumentTypeMutation } from '../store/api/employeeDocsApi';
+import { ArrowLeft, FileText, Plus, Upload, Trash2, File, FolderOpen, FileType } from 'lucide-react';
 import { showError, showSuccess, showConfirmation } from '../utils/notifications';
 import { useAuth } from '../hooks/redux';
-import { canReadEmployeeData, hasFullEmployeeAccess } from '../utils/employeePagePermissions';
+import { canReadEmployeeData } from '../utils/employeePagePermissions';
 
 const EmployeeDocumentsPage: React.FC = () => {
   const { user } = useAuth();
@@ -12,13 +12,13 @@ const EmployeeDocumentsPage: React.FC = () => {
   const employeId = Number(params.id);
   const isDenied = !canReadEmployeeData(user, 'documents', employeId);
   
-  const isReadOnly = !hasFullEmployeeAccess(user);
+  // Vérifier si l'utilisateur est un employé et s'il essaie d'accéder aux docs d'un autre employé
+  // Les employés ont accès en lecture seule
+  const isReadOnly = user?.role !== 'PDG';
   
   const { data: docs = [], isLoading } = useGetEmployeeDocsQuery(employeId, { skip: !employeId || isDenied });
   const { data: types = [] } = useGetDocumentTypesQuery(undefined, { skip: isDenied });
   const [createDoc] = useCreateEmployeeDocMutation();
-  const [updateDoc] = useUpdateEmployeeDocMutation();
-  const [editingDocId, setEditingDocId] = useState<number | null>(null);
   const [deleteDoc] = useDeleteEmployeeDocMutation();
   const [typeDocId, setTypeDocId] = useState<number | ''>('');
   const [creatingType, setCreatingType] = useState(false);
@@ -109,23 +109,17 @@ const EmployeeDocumentsPage: React.FC = () => {
     }
 
     try {
-      const body = {
+      await createDoc({
         employe_id: employeId,
         path: uploadedFile.path,
         type_doc_id: typeof typeDocId === 'number' ? typeDocId : null
-      };
-      if (editingDocId !== null) {
-        await updateDoc({ ...body, id: editingDocId }).unwrap();
-      } else {
-        await createDoc(body).unwrap();
-      }
-      showSuccess(editingDocId !== null ? 'Document modifié avec succès' : 'Document ajouté avec succès');
-      setEditingDocId(null);
+      }).unwrap();
+      showSuccess('Document ajouté avec succès');
       setUploadedFile(null);
       setTypeDocId('');
     } catch (error) {
       console.error('Error creating document:', error);
-      showError('Impossible d’enregistrer le document');
+      showError('Erreur lors de l\'ajout du document');
     }
   };
 
@@ -201,9 +195,8 @@ const EmployeeDocumentsPage: React.FC = () => {
               <Upload size={20} className="text-blue-600" />
             </div>
             <div>
-              <h3 className="text-lg font-semibold text-gray-900">{editingDocId !== null ? 'Modifier le document' : 'Ajouter un document'}</h3>
-              <p className="text-sm text-gray-600">Choisissez le type et le fichier du document</p>
-              {editingDocId !== null && <button type="button" className="text-sm text-blue-600 underline" onClick={() => { setEditingDocId(null); setUploadedFile(null); setTypeDocId(''); }}>Annuler la modification</button>}
+              <h3 className="text-lg font-semibold text-gray-900">Ajouter un document</h3>
+              <p className="text-sm text-gray-600">Téléchargez un nouveau document pour cet employé</p>
             </div>
           </div>
           
@@ -223,7 +216,7 @@ const EmployeeDocumentsPage: React.FC = () => {
                   className="w-full border border-gray-300 rounded-lg px-4 py-2 file:mr-4 file:py-1 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 disabled:opacity-50"
                 />
                 <p className="text-xs text-gray-500 mt-1">
-                  Formats acceptés : PDF, JPG, PNG, WEBP (10 Mo maximum)
+                  Formats acceptés : PDF, JPG, PNG (taille illimitée)
                 </p>
                 {isUploading && (
                   <p className="text-sm text-blue-600 mt-2 flex items-center gap-2">
@@ -324,7 +317,7 @@ const EmployeeDocumentsPage: React.FC = () => {
                       className="w-full px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-lg font-medium transition-colors"
                     >
                       <Plus size={16} className="inline mr-2" />
-                      {editingDocId !== null ? 'Enregistrer les modifications' : 'Ajouter le document'}
+                      Ajouter le document
                     </button>
                   </div>
                 </div>
@@ -412,15 +405,6 @@ const EmployeeDocumentsPage: React.FC = () => {
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center justify-end">
-                          {!isReadOnly && <button
-                            onClick={() => {
-                              setEditingDocId(doc.id);
-                              setTypeDocId(doc.type_doc_id ?? '');
-                              setUploadedFile({ name: doc.path.split('/').pop() || 'Document', path: doc.path });
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100"
-                          ><Edit2 size={14} /> Modifier</button>}
                           {!isReadOnly && (
                           <button
                             onClick={() => handleDeleteDoc(doc.id)}

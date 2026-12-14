@@ -183,7 +183,7 @@ const PendingSalaryCell: React.FC<{ employeeId: number; selectedMonth: string }>
             <span className="font-medium text-gray-900">
               {Number(entry.montant).toLocaleString('fr-FR', { style: 'currency', currency: 'MAD' })}
             </span>
-            {hasFullEmployeeAccess(user) && (
+            {user?.role === 'PDG' && (
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => handleUpdateStatus(entry.id, 'Validé')}
@@ -228,7 +228,8 @@ const EmployeeAccordionContent: React.FC<{ employee: Employee; selectedMonth: st
   const { data: docs = [] } = useGetEmployeeDocsQuery(employee.id);
   const { data: types = [] } = useGetDocumentTypesQuery();
   
-  const canSeeSalaire = canAccessEmployeePage(user, 'salary_details');
+  // Manager+ ne peut pas voir le salaire prévu
+  const canSeeSalaire = user?.role === 'PDG';
   
   const currentMonthTotal = React.useMemo(() => {
     // Utiliser les vraies données du salaryMap
@@ -268,7 +269,7 @@ const EmployeeAccordionContent: React.FC<{ employee: Employee; selectedMonth: st
               {currentMonthTotal.toLocaleString('fr-FR', { style: 'currency', currency: 'MAD' })}
             </div>
           </div>
-          {/* Salaire prévu selon les autorisations */}
+          {/* Masquer le salaire prévu pour Manager+ - visible uniquement pour PDG */}
           {canSeeSalaire && (
             <div className="bg-blue-50 rounded-lg p-3">
               <div className="text-xs text-blue-600 font-medium">Salaire prévu</div>
@@ -433,7 +434,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
   const canEditEmployees = canAccessEmployeePage(user, 'edit');
   // Toutes les autorisations Employés = CRUD complet (hors comptes PDG).
   const canFullyManageEmployees = hasFullEmployeeAccess(user);
-  const canAddSalary = canViewSalaries && (canFullyManageEmployees || user?.role === 'ManagerPlus');
+  const canAddSalary = canViewSalaries && (user?.role === 'PDG' || user?.role === 'ManagerPlus');
   const navigate = useNavigate();
   const [isPasswordVerified, setIsPasswordVerified] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
@@ -820,7 +821,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
               {canViewSalaryDetails && (
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Salaire</th>
               )}
-              {hasFullEmployeeAccess(user) && (
+              {user?.role === 'PDG' && (
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Autorisations bons</th>
               )}
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Montants en attente</th>
@@ -834,7 +835,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                 <tr className={`hover:bg-gray-50 ${isOverSalary(employee) ? 'bg-red-50' : ''}`}>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
                     <div className="flex items-center gap-2">
-                      {hasFullEmployeeAccess(user) && (
+                      {user?.role === 'PDG' && (
                         <button
                           onClick={() => setExpandedEmployee(
                             expandedEmployee === employee.id ? null : employee.id
@@ -881,7 +882,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                       {employee.salaire != null ? employee.salaire.toLocaleString('fr-FR', { style: 'currency', currency: 'MAD' }) : '-'}
                     </td>
                   )}
-                  {hasFullEmployeeAccess(user) && (
+                  {user?.role === 'PDG' && (
                     <td className="px-6 py-4 whitespace-nowrap text-xs">
                       <div className="flex flex-col gap-1">
                         <span className="rounded bg-amber-100 px-2 py-1 text-amber-800">
@@ -951,10 +952,10 @@ const EmployeePage: React.FC = () => { // NOSONAR
                   </td>
                 </tr>
 
-                {/* Statistiques et aperçu pour la gestion complète des employés */}
-                {canFullyManageEmployees && expandedEmployee === employee.id && (
+                {/* Accordéon avec statistiques et aperçu des documents - PDG seulement */}
+                {user?.role === 'PDG' && expandedEmployee === employee.id && (
                   <tr>
-                    <td colSpan={8 + Number(canViewSalaryDetails) + Number(canFullyManageEmployees)} className="px-6 py-4 bg-gray-50 border-t">
+                    <td colSpan={8 + Number(canViewSalaryDetails) + Number(user?.role === 'PDG')} className="px-6 py-4 bg-gray-50 border-t">
                       <EmployeeAccordionContent employee={employee} selectedMonth={selectedMonth} salaryMap={salaryMap} />
                     </td>
                   </tr>
@@ -1283,16 +1284,16 @@ const EmployeePage: React.FC = () => { // NOSONAR
                   Statut automatique :
                 </div>
                 <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                  canFullyManageEmployees
+                  user?.role === 'PDG' 
                     ? 'bg-green-100 text-green-800' 
                     : 'bg-yellow-100 text-yellow-800'
                 }`}>
-                  {canFullyManageEmployees ? 'Validé' : 'En attente'}
+                  {user?.role === 'PDG' ? 'Validé' : 'En attente'}
                 </span>
               </div>
               <div className="text-xs text-blue-600">
-                {canFullyManageEmployees
-                  ? 'Vos montants sont automatiquement validés avec la gestion complète des employés'
+                {user?.role === 'PDG' 
+                  ? 'En tant que PDG, vos montants sont automatiquement validés' 
                   : 'En tant que ManagerPlus, vos montants nécessitent validation du PDG'
                 }
               </div>
@@ -1300,7 +1301,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
             
             {/* Informations sur le salaire actuel */}
             <div className="bg-gray-50 rounded-lg p-3 mb-4">
-              <div className={`grid ${canFullyManageEmployees ? 'grid-cols-2' : 'grid-cols-1'} gap-4 text-sm`}>
+              <div className={`grid ${user?.role === 'PDG' ? 'grid-cols-2' : 'grid-cols-1'} gap-4 text-sm`}>
                 <div>
                   <div className="text-gray-600">Total actuel</div>
                   <div className="font-semibold text-gray-900">
@@ -1308,7 +1309,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                   </div>
                 </div>
                 {/* Masquer le salaire prévu pour Manager+ */}
-                {hasFullEmployeeAccess(user) && (
+                {user?.role === 'PDG' && (
                   <div>
                     <div className="text-gray-600">Salaire prévu</div>
                     <div className="font-semibold text-gray-900">
@@ -1320,7 +1321,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                   </div>
                 )}
               </div>
-              {canFullyManageEmployees && salaryModalEmployee.salaire && (salaryMap.get(salaryModalEmployee.id) || 0) >= salaryModalEmployee.salaire && (
+              {user?.role === 'PDG' && salaryModalEmployee.salaire && (salaryMap.get(salaryModalEmployee.id) || 0) >= salaryModalEmployee.salaire && (
                 <div className="mt-2 text-xs text-red-600 bg-red-50 rounded px-2 py-1">
                   ⚠️ Le salaire prévu est déjà atteint ou dépassé
                 </div>
@@ -1335,7 +1336,7 @@ const EmployeePage: React.FC = () => { // NOSONAR
                 }
                 
                 // Déterminer le statut automatiquement selon le rôle
-                const autoStatut = canFullyManageEmployees ? 'Validé' : 'En attente';
+                const autoStatut = user?.role === 'PDG' ? 'Validé' : 'En attente';
                 
                 // Vérification de dépassement de salaire
                 const currentTotal = salaryMap.get(salaryModalEmployee.id) || 0;
