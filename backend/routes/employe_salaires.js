@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import pool from '../db/pool.js';
-import { verifyToken, requireRole, requireRoles } from '../middleware/auth.js';
-import { requireEmployeePagePermission } from '../utils/employeePagePermissions.js';
+import { verifyToken } from '../middleware/auth.js';
+import { hasFullEmployeeAccess, requireFullEmployeeAccess, requireEmployeePagePermission } from '../utils/employeePagePermissions.js';
 import { getAbsenceDeductionsByMonth, getEmployeeDeduction } from '../utils/absences.js';
 
 const router = Router();
@@ -109,15 +109,17 @@ router.get('/employees/:id/salaires', requireEmployeePagePermission('salaries', 
 });
 
 // Create salary entry for an employee
-router.post('/employees/:id/salaires', requireRoles('PDG', 'ManagerPlus'), requireEmployeePagePermission('salaries'), async (req, res, next) => {
+router.post('/employees/:id/salaires', (req, res, next) => {
+  if (hasFullEmployeeAccess(req.user) || req.user?.role === 'ManagerPlus') return next();
+  return res.status(403).json({ message: 'Gestion des salaires non autorisée.' });
+}, requireEmployeePagePermission('salaries'), async (req, res, next) => {
   try {
     const employe_id = Number(req.params.id);
     const { montant, note, statut } = req.body;
     if (montant === undefined || isNaN(Number(montant))) {
       return res.status(400).json({ message: 'Montant invalide' });
     }
-    // Default status to "En attente" if not provided
-    const finalStatut = statut || 'En attente';
+    const finalStatut = statut || (hasFullEmployeeAccess(req.user) ? 'Validé' : 'En attente');
     const now = new Date();
     const [result] = await pool.query(
       'INSERT INTO employe_salaire (employe_id, montant, note, statut, created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ',
@@ -148,7 +150,7 @@ router.get('/salaires/summary', requireEmployeePagePermission('salaries'), async
 });
 
 // Update salary entry
-router.put('/employees/:id/salaires/:salaireId', requireRole('PDG'), async (req, res, next) => {
+router.put('/employees/:id/salaires/:salaireId', requireFullEmployeeAccess, async (req, res, next) => {
   try {
     const employe_id = Number(req.params.id);
     const salaireId = Number(req.params.salaireId);
@@ -204,7 +206,7 @@ router.put('/employees/:id/salaires/:salaireId', requireRole('PDG'), async (req,
 });
 
 // Delete salary entry
-router.delete('/employees/:id/salaires/:salaireId', requireRole('PDG'), async (req, res, next) => {
+router.delete('/employees/:id/salaires/:salaireId', requireFullEmployeeAccess, async (req, res, next) => {
   try {
     const employe_id = Number(req.params.id);
     const salaireId = Number(req.params.salaireId);

@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { randomBytes } from 'crypto';
 import { fileURLToPath } from 'url';
-import { requireRole } from '../middleware/auth.js';
+import { requireFullEmployeeAccess } from '../utils/employeePagePermissions.js';
 import { assertUploadedFileKind } from '../utils/uploadValidation.js';
 
 const router = express.Router();
@@ -63,7 +63,7 @@ router.post('/charge-document', upload.single('file'), async (req, res, next) =>
   } catch (err) { return next(err); }
 });
 
-router.post('/employee-doc', requireRole('PDG'), upload.single('file'), async (req, res, next) => {
+router.post('/employee-doc', requireFullEmployeeAccess, upload.single('file'), async (req, res, next) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: 'Aucun fichier recu' });
     await assertUploadedFileKind(req.file, ['jpeg', 'png', 'webp', 'pdf']);
