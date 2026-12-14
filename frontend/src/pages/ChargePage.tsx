@@ -1,6 +1,7 @@
 import DocumentModificationAuthor from '../components/DocumentModificationAuthor';
 import FixedChargesSection from '../components/FixedChargesSection';
 import ChargeSummaryCards from '../components/ChargeSummaryCards';
+import ChargePeriodOverview from '../components/ChargePeriodOverview';
 import ContactDocumentActions from '../components/ContactDocumentActions';
 import { useListScrollRestoration } from '../hooks/useListScrollRestoration';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
@@ -33,8 +34,7 @@ import { useSelector } from 'react-redux';
 import type { RootState } from '../store';
 import { printContactList } from '../utils/contactListPrint';
 import { isProductNonCalcule } from '../utils/productNonCalcule';
-import { formatChargeDay, getChargeWeek, msUntilNextWeek } from '../utils/chargeWeek';
-import ChargeRowItems, { useChargeBonsByContact } from '../components/ChargeRowItems';
+import { CHARGE_COUNTING_START, formatChargeDay, getChargeWeek, msUntilNextWeek, toLocalDay } from '../utils/chargeWeek';
 
 const ITEMS_PER_PAGE_OPTIONS = [20, 50, 100, 0];
 
@@ -2028,7 +2028,7 @@ const useChargeWeek = () => {
 };
 
 /**
- * Page Charges : seulement les mouvements de la semaine en cours (depuis lundi).
+ * Page Charges : mouvements depuis le comptage du 8 décembre 2026 par défaut.
  * Avec `archived`, page « Charges archivées » : tout jusqu'au dimanche dernier inclus.
  * Filtre d'affichage uniquement : chiffre d'affaires, statistiques et tableau de bord
  * continuent de compter toutes les charges.
@@ -2036,12 +2036,15 @@ const useChargeWeek = () => {
 const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false }) => {
   const navigate = useNavigate();
   const week = useChargeWeek();
-  const periodQuery = archived ? { periodTo: week.archiveEnd } : { periodFrom: week.weekStart };
-  const summaryPeriod = archived ? { to: week.archiveEnd } : { from: week.weekStart };
-  const detailQuery = archived ? `?au=${week.archiveEnd}` : `?du=${week.weekStart}`;
+  // Ne pas persister ces dates : une actualisation rétablit le comptage et le jour courant.
+  const [selectedPeriod, setSelectedPeriod] = useState(() => ({ from: CHARGE_COUNTING_START, to: toLocalDay(new Date()) }));
+  const [draftPeriod, setDraftPeriod] = useState(selectedPeriod);
+  const periodQuery = archived ? { periodTo: week.archiveEnd } : { periodFrom: selectedPeriod.from, periodTo: selectedPeriod.to };
+  const summaryPeriod = archived ? { to: week.archiveEnd } : selectedPeriod;
+  const detailQuery = archived ? `?au=${week.archiveEnd}` : `?du=${selectedPeriod.from}&au=${selectedPeriod.to}`;
   const periodText = archived
     ? `Jusqu’au dimanche ${formatChargeDay(week.archiveEnd)} inclus`
-    : `Semaine du lundi ${formatChargeDay(week.weekStart)} au dimanche ${formatChargeDay(week.weekEnd)}`;
+    : `Du ${formatChargeDay(selectedPeriod.from)} au ${formatChargeDay(selectedPeriod.to)} inclus`;
   const listKeys = chargesListKeys(archived);
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
@@ -2074,7 +2077,6 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
     ...periodQuery,
   });
   const [loadPrintData, { isFetching: isPrintFetching }] = useLazyGetChargesQuery();
-  const rowBons = useChargeBonsByContact(summaryPeriod);
 
   const charges = data?.data ?? [];
   const totalPages = data?.pagination?.totalPages ?? 0;
@@ -2175,7 +2177,7 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
       const rowsToPrint = selectedListRows.length > 0 ? selectedListRows : allRows?.data ?? charges;
       if (printWindow.closed) return;
       printContactList({
-        title: archived ? 'Charges archivées' : 'Charges de la semaine',
+        title: archived ? 'Charges archivées' : 'Charges sur la période',
         rows: rowsToPrint,
         totalRows: rowsToPrint.length,
         totalCumule: rowsToPrint.reduce((sum, contact) => sum + Number(contact.total_cumule || 0), 0),
@@ -2229,7 +2231,7 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
         {archived
-          ? <Link to="/charges" className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-violet-300 bg-white px-4 py-2 font-medium text-violet-700 hover:bg-violet-50 sm:flex-none"><ArrowLeft className="h-4 w-4" />Charges de la semaine</Link>
+          ? <Link to="/charges" className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-violet-300 bg-white px-4 py-2 font-medium text-violet-700 hover:bg-violet-50 sm:flex-none"><ArrowLeft className="h-4 w-4" />Charges</Link>
           : <Link to="/charges/archives" className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-violet-300 bg-white px-4 py-2 font-medium text-violet-700 hover:bg-violet-50 sm:flex-none"><Archive className="h-4 w-4" />Charges archivées</Link>}
         <button type="button" onClick={() => setIsGroupCreateOpen(true)} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-violet-300 bg-white px-4 py-2 font-medium text-violet-700 hover:bg-violet-50 sm:flex-none"><Plus className="h-4 w-4" />Créer un groupe</button>
         <button type="button" onClick={() => setManagedGroupId(0)} className="inline-flex min-h-10 flex-1 items-center justify-center rounded-lg border border-violet-300 bg-white px-4 py-2 font-medium text-violet-700 hover:bg-violet-50 sm:flex-none">Gérer les membres</button>
@@ -2244,6 +2246,24 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
         </div>
       </div>
 
+      {!archived && <form aria-label="Filtrer la période des charges" className="rounded-xl border border-violet-200 bg-white p-4" onSubmit={event => {
+        event.preventDefault();
+        if (!draftPeriod.from || !draftPeriod.to || draftPeriod.from > draftPeriod.to) { showError('Choisissez une période valide : la date de fin doit suivre la date de début.'); return; }
+        setSelectedPeriod({ ...draftPeriod }); setCurrentPage(1); setSelectedListIds(new Set());
+      }}>
+        <h2 className="text-sm font-semibold text-gray-900">Période des charges et des charges fixes</h2>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="text-sm text-gray-700">Du<input type="date" required value={draftPeriod.from} max={draftPeriod.to || undefined} onChange={event => setDraftPeriod(previous => ({ ...previous, from: event.target.value }))} className="mt-1 block min-h-10 rounded-lg border border-gray-300 px-3 py-2" /></label>
+          <label className="text-sm text-gray-700">Au<input type="date" required value={draftPeriod.to} min={draftPeriod.from || undefined} onChange={event => setDraftPeriod(previous => ({ ...previous, to: event.target.value }))} className="mt-1 block min-h-10 rounded-lg border border-gray-300 px-3 py-2" /></label>
+          <button type="submit" className="min-h-10 rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700">Appliquer</button>
+          <button type="button" onClick={() => {
+            const defaults = { from: CHARGE_COUNTING_START, to: toLocalDay(new Date()) };
+            setSelectedPeriod(defaults); setDraftPeriod(defaults); setCurrentPage(1); setSelectedListIds(new Set());
+          }} className="min-h-10 rounded-lg border border-violet-300 px-4 py-2 text-sm font-medium text-violet-700 hover:bg-violet-50">Depuis le comptage du 08/12/2026</button>
+        </div>
+        <p className="mt-2 text-xs text-gray-500">Par défaut : du 8 décembre 2026 à aujourd’hui. Cette période est rétablie à chaque actualisation de la page.</p>
+      </form>}
+
       {!archived && <FixedChargesSection />}
 
       <ChargeSummaryCards
@@ -2252,8 +2272,10 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
         normalError={isError}
         filtered={Boolean(debouncedSearch)}
         period={summaryPeriod}
-        periodLabel={archived ? 'archivées' : 'de la semaine'}
+        periodLabel={archived ? 'archivées' : 'sur la période'}
       />
+
+      {!archived && <ChargePeriodOverview search={debouncedSearch} />}
 
       <div className="bg-white rounded-xl border border-gray-200 p-4 flex flex-wrap gap-3 items-center justify-between">
         <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -2322,7 +2344,7 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
                   Garantie
                 </th>
                 <th className="text-right px-4 py-3 font-semibold text-gray-600 bg-yellow-50 border-l border-yellow-200 cursor-pointer select-none hover:text-violet-600" onClick={() => handleSort('total_cumule')}>
-                  {archived ? 'Total archivé' : 'Total de la semaine'} <SortIcon col="total_cumule" />
+                  {archived ? 'Total archivé' : 'Total de la période'} <SortIcon col="total_cumule" />
                 </th>
                 <th className="text-right px-4 py-3 font-semibold text-gray-600 w-28">Actions</th>
               </tr>
@@ -2338,7 +2360,7 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
                   ))
                 : charges.length === 0
                   ? <tr><td colSpan={tableColumns} className="px-4 py-14 text-center text-gray-400">
-                      <Users className="w-10 h-10 mx-auto mb-2 text-gray-300" /><p>{archived ? 'Aucune charge archivée trouvée' : 'Aucune charge cette semaine'}</p>
+                      <Users className="w-10 h-10 mx-auto mb-2 text-gray-300" /><p>{archived ? 'Aucune charge archivée trouvée' : 'Aucune charge sur cette période'}</p>
                     </td></tr>
                   : charges.map((f: Contact, idx: number) => (
                       <React.Fragment key={f.id}>
@@ -2438,12 +2460,7 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
                           </div>
                         </td>
                       </tr>
-                      <tr className="bg-gray-50/60 !border-t-0">
-                        <td colSpan={2} />
-                        <td colSpan={tableColumns - 2} className="px-4 pb-3 pt-1">
-                          <ChargeRowItems bons={rowBons.byContact.get(Number(f.id))} isLoading={rowBons.isLoading} isError={rowBons.isError} fmt={fmt} />
-                        </td>
-                      </tr>
+
                       </React.Fragment>
                     ))
               }
@@ -2455,14 +2472,14 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
             <input type="checkbox" checked={charges.length > 0 && charges.every((f: Contact) => selectedListIds.has(Number(f.id)))} onChange={toggleAllListSelection} className="h-4 w-4 accent-violet-600" />Sélectionner les charges affichées pour l’impression
           </label>
           {isLoading || isFetching ? Array.from({ length: 4 }).map((_, index) => <div key={index} className="h-40 animate-pulse rounded-xl bg-gray-100" />)
-            : charges.length === 0 ? <div className="py-10 text-center text-sm text-gray-500">{archived ? 'Aucune charge archivée trouvée' : 'Aucune charge cette semaine'}</div>
+            : charges.length === 0 ? <div className="py-10 text-center text-sm text-gray-500">{archived ? 'Aucune charge archivée trouvée' : 'Aucune charge sur cette période'}</div>
               : charges.map((f: Contact) => (
                 <article key={f.id} className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
                   <div className="flex items-start gap-3 p-4">
                     <input aria-label={`Sélectionner ${f.nom_complet || f.societe || f.id} pour l’impression`} type="checkbox" checked={selectedListIds.has(Number(f.id))} onChange={() => toggleListRowSelection(Number(f.id))} className="mt-1 h-4 w-4 shrink-0 accent-violet-600" />
                     <div className="min-w-0 flex-1"><h2 className="font-semibold text-gray-900 break-words">{f.nom_complet || f.societe || `Charge #${f.id}`}</h2><p className="mt-0.5 text-xs font-mono text-gray-500">ID {f.id}{f.reference && ` · Réf. ${f.reference}`}</p>{(f as any).group_name && <p className="mt-1 text-xs font-semibold text-violet-700">Groupe : {(f as any).group_name}</p>}</div>
                   </div>
-                  <div className="border-y border-yellow-100 bg-yellow-50/70 px-4 py-3 flex items-end justify-between gap-3"><span className="text-xs font-medium text-gray-600">{archived ? 'Total archivé' : 'Total de la semaine'}</span><strong className={`text-lg tabular-nums ${(f as any).total_cumule > 0 ? 'text-red-600' : (f as any).total_cumule < 0 ? 'text-green-600' : 'text-gray-700'}`}>{fmt(Number((f as any).total_cumule ?? 0))}</strong></div>
+                  <div className="border-y border-yellow-100 bg-yellow-50/70 px-4 py-3 flex items-end justify-between gap-3"><span className="text-xs font-medium text-gray-600">{archived ? 'Total archivé' : 'Total de la période'}</span><strong className={`text-lg tabular-nums ${(f as any).total_cumule > 0 ? 'text-red-600' : (f as any).total_cumule < 0 ? 'text-green-600' : 'text-gray-700'}`}>{fmt(Number((f as any).total_cumule ?? 0))}</strong></div>
                   <div className="grid grid-cols-2 gap-x-3 gap-y-2 px-4 py-3 text-xs text-gray-600">
                     {f.societe && <p className="col-span-2 break-words"><Building2 className="inline h-3.5 w-3.5 mr-1 text-gray-400" />{f.societe}</p>}
                     {f.telephone && <p className="break-all"><Phone className="inline h-3.5 w-3.5 mr-1 text-gray-400" />{f.telephone}</p>}
@@ -2471,9 +2488,7 @@ const ChargesListPage: React.FC<{ archived?: boolean }> = ({ archived = false })
                     {archived && <p>Solde initial : <strong className="text-gray-800">{fmt(f.solde)}</strong></p>}<p>Plafond : <strong className="text-gray-800">{f.plafond != null ? fmt(f.plafond) : '-'}</strong></p>
                     <p>Garantie : <strong className="text-gray-800">{f.montant_garantie != null ? fmt(f.montant_garantie) : '-'}</strong></p>
                   </div>
-                  <div className="border-t border-gray-100 bg-gray-50/60 px-4 py-3">
-                    <ChargeRowItems bons={rowBons.byContact.get(Number(f.id))} isLoading={rowBons.isLoading} isError={rowBons.isError} fmt={fmt} />
-                  </div>
+
                   <div className="flex flex-wrap gap-2 border-t border-gray-100 p-3">
                     <Link to={`/charges/${f.id}${detailQuery}`} onClick={() => handleRowClick(f.id, false)} className="inline-flex min-h-10 flex-1 min-w-[90px] items-center justify-center rounded-lg bg-violet-600 px-3 py-2 text-sm font-medium text-white">Voir détails</Link>
                     <button type="button" onClick={() => handleEdit(f)} className="rounded-lg border border-violet-200 px-3 py-2 text-sm font-medium text-violet-700"><Edit className="inline h-4 w-4 mr-1" />Modifier</button>

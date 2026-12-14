@@ -8,9 +8,9 @@ import { api } from '../store/api/apiSlice';
 import {
   useCreateSpaceBonMutation, useCreateSpaceClientMutation, useGetSpaceBonQuery, useGetSpaceBonsQuery,
   useGetSpaceBrandsQuery, useGetSpaceCatalogQuery, useGetSpaceCategoriesQuery, useGetSpaceClientsQuery,
-  useGetSpaceDashboardQuery, useGetSpaceProjectsQuery, useUpdateSpaceClientMutation,
+  useGetSpaceDashboardQuery, useGetSpaceProjectsQuery, useUpdateSpaceClientMutation, useUpdateSpaceBonMutation,
 } from '../store/api/commercialSpaceApi';
-import type { SpaceClient, SpaceClientInput, SpaceProduct } from '../store/api/commercialSpaceApi';
+import type { SpaceClient, SpaceClientInput, SpaceProduct, SpaceBonDetail } from '../store/api/commercialSpaceApi';
 import { EmptyState, ErrorBanner, Modal, Spinner, errorMessage, formatDay, formatMoney, formatQty, inputClass, labelClass, secondaryButton } from '../components/projets/shared';
 
 const actionClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:cursor-not-allowed disabled:opacity-50';
@@ -99,27 +99,33 @@ function linePrice(line: BonLine) {
   return Number(variant?.prix_unitaire ?? line.product.prix_unitaire) * factor;
 }
 
-function NewBonForm({ onClose, onSaved }: { onClose: () => void; onSaved: (numero: string) => void }) {
+function NewBonForm({ initial, onClose, onSaved }: { initial?: SpaceBonDetail; onClose: () => void; onSaved: (numero: string) => void }) {
   const clients = useGetSpaceClientsQuery();
   const projects = useGetSpaceProjectsQuery();
-  const [create, creation] = useCreateSpaceBonMutation();
+  const [create, creating] = useCreateSpaceBonMutation();
+  const [update, updating] = useUpdateSpaceBonMutation();
+  const creation = initial ? updating : creating;
   const [search, setSearch] = useState('');
   const delayedSearch = useSearchDelay(search);
   const catalog = useGetSpaceCatalogQuery({ search: delayedSearch, page: 1 });
-  const [clientId, setClientId] = useState('');
-  const [projectId, setProjectId] = useState('');
-  const [address, setAddress] = useState('');
-  const [lines, setLines] = useState<BonLine[]>([]);
-  const [nextKey, setNextKey] = useState(0);
+  const [clientId, setClientId] = useState(initial ? String(initial.client_id) : '');
+  const [projectId, setProjectId] = useState(initial?.commercial_projet_id ? String(initial.commercial_projet_id) : '');
+  const [address, setAddress] = useState(initial?.adresse_livraison || '');
+  const [lines, setLines] = useState<BonLine[]>(() => initial?.items.map((item, key) => ({ key, product: initial.products.find(product => Number(product.id) === Number(item.product_id)) || { id: item.product_id, designation: item.designation, prix_unitaire: item.prix_unitaire, quantite: 0, categorie_id: null, brand_id: null, has_variants: 0, is_obligatoire_variant: 0, variants: [], units: [] }, variantId: item.variant_id, unitId: item.unit_id, quantity: Number(item.quantite) })) || []);
+  const [nextKey, setNextKey] = useState(initial?.items.length || 0);
   const [error, setError] = useState('');
   const total = lines.reduce((sum, line) => sum + linePrice(line) * line.quantity, 0);
   const changeLine = (key: number, changes: Partial<BonLine>) => setLines(previous => previous.map(line => line.key === key ? { ...line, ...changes } : line));
-  return <Modal title="Nouveau bon commercial" wide busy={creation.isLoading} onClose={onClose} footer={<><span className="mr-auto self-center text-sm text-slate-500">Total indicatif : <strong className="text-slate-950">{formatMoney(total)}</strong></span><button type="button" onClick={onClose} disabled={creation.isLoading} className={secondaryButton}>Annuler</button><button type="submit" form="space-bon-form" disabled={creation.isLoading || !clientId || !lines.length || clients.isError} className={actionClass}>{creation.isLoading ? 'Création…' : 'Créer le brouillon'}</button></>}>
+  return <Modal title={initial ? `Modifier ${initial.numero}` : 'Nouveau bon commercial'} wide busy={creation.isLoading} onClose={onClose} footer={<><span className="mr-auto self-center text-sm text-slate-500">Total indicatif : <strong className="text-slate-950">{formatMoney(total)}</strong></span><button type="button" onClick={onClose} disabled={creation.isLoading} className={secondaryButton}>Annuler</button><button type="submit" form="space-bon-form" disabled={creation.isLoading || !clientId || !lines.length || clients.isError} className={actionClass}>{creation.isLoading ? 'Enregistrement…' : initial ? 'Enregistrer les modifications' : 'Créer le brouillon'}</button></>}>
     <form id="space-bon-form" className="space-y-5" onSubmit={async event => {
       event.preventDefault(); if (creation.isLoading) return; setError('');
       if (lines.some(line => !(line.quantity > 0) || !Number.isFinite(line.quantity))) { setError('Saisissez une quantité positive pour chaque ligne.'); return; }
       if (lines.some(line => Number(line.product.is_obligatoire_variant) === 1 && Number(line.product.has_variants) === 1 && !line.variantId)) { setError('Sélectionnez les variantes obligatoires.'); return; }
-      try { const saved = await create({ client_id: Number(clientId), commercial_projet_id: projectId ? Number(projectId) : null, adresse_livraison: address.trim(), items: lines.map(line => ({ product_id: line.product.id, variant_id: line.variantId, unit_id: line.unitId, quantite: line.quantity })) }).unwrap(); onSaved(saved.numero); } catch (cause) { setError(errorMessage(cause)); }
+      const changes = { client_id: Number(clientId), commercial_projet_id: projectId ? Number(projectId) : null, adresse_livraison: address.trim(), items: lines.map(line => ({ product_id: line.product.id, variant_id: line.variantId, unit_id: line.unitId, quantite: line.quantity })) };
+      try {
+        if (initial) { await update({ id: initial.id, changes }).unwrap(); onSaved(initial.numero); }
+        else { const saved = await create(changes).unwrap(); onSaved(saved.numero); }
+      } catch (cause) { setError(errorMessage(cause)); }
     }}><ErrorBanner message={error} />
       <div className="grid gap-4 sm:grid-cols-2"><label><span className={labelClass}>Mon client</span><select required value={clientId} onChange={event => setClientId(event.target.value)} disabled={clients.isLoading} className={inputClass}><option value="">{clients.isLoading ? 'Chargement…' : 'Choisir un client'}</option>{clients.data?.map(client => <option key={client.id} value={client.id}>{client.nom_complet}</option>)}</select></label><label><span className={labelClass}>Projet (facultatif)</span><select value={projectId} onChange={event => setProjectId(event.target.value)} className={inputClass}><option value="">Sans projet</option>{projects.data?.map(project => <option key={project.id} value={project.id}>{project.nom}</option>)}</select></label></div>
       {clients.isError && <Retry error={clients.error} retry={clients.refetch} />}{!clients.isLoading && !clients.isError && !clients.data?.length && <p className="text-sm text-amber-800">Ajoutez d’abord un client dans « Mes clients ».</p>}
@@ -133,9 +139,17 @@ function NewBonForm({ onClose, onSaved }: { onClose: () => void; onSaved: (numer
         {!!line.product.units.length && <label><span className={labelClass}>Unité</span><select value={line.unitId || ''} onChange={event => changeLine(line.key, { unitId: Number(event.target.value) || null })} className={inputClass}><option value="">Unité de base</option>{line.product.units.map(unit => <option key={unit.id} value={unit.id}>{unit.unit_name}</option>)}</select></label>}
         <label><span className={labelClass}>Quantité</span><input type="number" required min="0.001" step="any" value={line.quantity || ''} onChange={event => changeLine(line.key, { quantity: Number(event.target.value) })} className={inputClass} /></label><div><span className={labelClass}>Montant</span><p className="py-2 text-sm font-semibold tabular-nums text-slate-900">{formatMoney(linePrice(line) * line.quantity)}</p><p className="text-xs text-slate-500">{formatMoney(linePrice(line))} / unité</p></div>
       </div></div>)}{!lines.length && <p className="py-3 text-center text-sm text-slate-500">Choisissez les produits de votre bon ci-dessus.</p>}</div>
-      <p className="text-xs text-slate-500">Le bon sera enregistré en brouillon. Le tarif et le total sont confirmés lors de l’enregistrement.</p>
+      <p className="text-xs text-slate-500">Le tarif et le total sont confirmés lors de l’enregistrement. Après validation, le bon ne pourra plus être modifié.</p>
     </form>
   </Modal>;
+}
+
+function EditBonForm({ id, onClose, onSaved }: { id: number; onClose: () => void; onSaved: (numero: string) => void }) {
+  const query = useGetSpaceBonQuery(id, { refetchOnMountOrArgChange: true });
+  if (query.isFetching) return <Modal title="Modifier le bon" onClose={onClose}><Spinner /></Modal>;
+  if (query.isError || !query.data) return <Modal title="Modifier le bon" onClose={onClose}><Retry error={query.error} retry={query.refetch} /></Modal>;
+  if (!query.data.can_edit) return <Modal title={query.data.numero} onClose={onClose}><p role="alert">Ce bon est validé ou clôturé et ne peut plus être modifié.</p></Modal>;
+  return <NewBonForm key={id} initial={query.data} onClose={onClose} onSaved={onSaved} />;
 }
 
 function BonDetail({ id, onClose }: { id: number; onClose: () => void }) {
@@ -148,12 +162,14 @@ function BonsPanel() {
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
   const [detailId, setDetailId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [success, setSuccess] = useState('');
   const bons = (query.data || []).filter(bon => `${bon.numero} ${bon.client_nom}`.toLocaleLowerCase('fr').includes(search.toLocaleLowerCase('fr')));
-  return <><PageHeading title="Mes bons commerciaux" hint="Consultez vos bons et préparez un nouveau brouillon."><button type="button" className={actionClass} onClick={() => { setSuccess(''); setCreating(true); }}><Plus className="h-4 w-4" /> Nouveau bon</button></PageHeading>
+  return <><PageHeading title="Mes bons commerciaux" hint="Modifiez vos bons avant validation. Les bons validés sont en lecture seule."><button type="button" className={actionClass} onClick={() => { setSuccess(''); setCreating(true); }}><Plus className="h-4 w-4" /> Nouveau bon</button></PageHeading>
     {success && <p role="status" className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"><Check className="h-4 w-4" /> {success}</p>}
     <div className="mb-4 max-w-lg"><SearchField value={search} onChange={setSearch} label="Rechercher un bon ou un client…" /></div>
-    {query.isLoading ? <Spinner /> : query.isError ? <Retry error={query.error} retry={query.refetch} /> : !bons.length ? <EmptyState icon={FileText} title={search ? 'Aucun bon trouvé' : 'Aucun bon commercial'} hint={search ? 'Essayez une autre recherche.' : 'Préparez votre premier bon pour un client de votre portefeuille.'} /> : <div className={`${panelClass} overflow-x-auto`}><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="p-4">Bon / client</th><th className="p-4">Date</th><th className="p-4">Statut</th><th className="p-4 text-right">Montant</th><th className="p-4"><span className="sr-only">Consulter</span></th></tr></thead><tbody>{bons.map(bon => <tr key={bon.id} className="border-t border-slate-100 hover:bg-slate-50"><td className="p-4"><button type="button" className="font-semibold text-indigo-800 hover:underline" onClick={() => setDetailId(bon.id)}>{bon.numero}</button><p className="mt-1 text-xs text-slate-500">{bon.client_nom}</p></td><td className="whitespace-nowrap p-4 text-slate-600">{formatDay(bon.date_creation)}</td><td className="whitespace-nowrap p-4"><span className="rounded bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">{bon.statut}</span></td><td className="whitespace-nowrap p-4 text-right font-semibold tabular-nums text-slate-900">{formatMoney(bon.montant_total)}</td><td className="p-4"><button type="button" aria-label={`Consulter ${bon.numero}`} onClick={() => setDetailId(bon.id)} className="rounded-md p-2 text-indigo-700 hover:bg-indigo-50"><ChevronRight className="h-4 w-4" /></button></td></tr>)}</tbody></table></div>}
+    {query.isLoading ? <Spinner /> : query.isError ? <Retry error={query.error} retry={query.refetch} /> : !bons.length ? <EmptyState icon={FileText} title={search ? 'Aucun bon trouvé' : 'Aucun bon commercial'} hint={search ? 'Essayez une autre recherche.' : 'Préparez votre premier bon pour un client de votre portefeuille.'} /> : <div className={`${panelClass} overflow-x-auto`}><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="p-4">Bon / client</th><th className="p-4">Date</th><th className="p-4">Statut</th><th className="p-4 text-right">Montant</th><th className="p-4"><span className="sr-only">Consulter</span></th></tr></thead><tbody>{bons.map(bon => <tr key={bon.id} className="border-t border-slate-100 hover:bg-slate-50"><td className="p-4"><button type="button" className="font-semibold text-indigo-800 hover:underline" onClick={() => setDetailId(bon.id)}>{bon.numero}</button><p className="mt-1 text-xs text-slate-500">{bon.client_nom}</p></td><td className="whitespace-nowrap p-4 text-slate-600">{formatDay(bon.date_creation)}</td><td className="whitespace-nowrap p-4"><span className="rounded bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">{bon.statut}</span></td><td className="whitespace-nowrap p-4 text-right font-semibold tabular-nums text-slate-900">{formatMoney(bon.montant_total)}</td><td className="p-4">{bon.can_edit && <button type="button" aria-label={`Modifier ${bon.numero}`} onClick={() => setEditingId(bon.id)} className="rounded-md p-2 text-indigo-700 hover:bg-indigo-50"><Pencil className="h-4 w-4" /></button>}<button type="button" aria-label={`Consulter ${bon.numero}`} onClick={() => setDetailId(bon.id)} className="rounded-md p-2 text-indigo-700 hover:bg-indigo-50"><ChevronRight className="h-4 w-4" /></button></td></tr>)}</tbody></table></div>}
+    {editingId !== null && <EditBonForm id={editingId} onClose={() => setEditingId(null)} onSaved={numero => { setEditingId(null); setSuccess(`Le bon ${numero} a été modifié.`); }} />}
     {creating && <NewBonForm onClose={() => setCreating(false)} onSaved={numero => { setCreating(false); setSuccess(`Le bon ${numero} a été créé en brouillon.`); }} />}{detailId !== null && <BonDetail id={detailId} onClose={() => setDetailId(null)} />}
   </>;
 }

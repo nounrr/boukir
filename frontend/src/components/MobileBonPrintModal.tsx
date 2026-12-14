@@ -1,3 +1,4 @@
+import { getBonTypeLabel } from '../../../shared/bonCommercialLabel.js';
 import React, { useEffect, useState, useRef } from 'react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -79,7 +80,7 @@ const BonPrintModal: React.FC<BonPrintModalProps> = ({
   });
 
   const displayNumero = projectContext?.reference ?? getBonNumeroDisplay(bon);
-  const documentTitle = projectContext?.title ?? bon?.type;
+  const documentTitle = projectContext?.title ?? getBonTypeLabel(bon);
   if (!isOpen) return null;
 
   // Fonction pour générer le PDF

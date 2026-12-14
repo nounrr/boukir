@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { commercialBonMetadata, saveCommercialBonMetadata, requireCommercialBonAccess, commercialClientInput } from './commercialSales.js';
+import { commercialBonMetadata, saveCommercialBonMetadata, requireCommercialBonAccess, commercialClientInput, canEditCommercialBon, assertCommercialBonEditable } from './commercialSales.js';
 
 const pdg = { id: 1, role: 'PDG' };
 const body = { is_commercial: 1, commercial_id: 11, commercial_projet_id: 55, commercial_price_tier: 'commercial2' };
@@ -48,4 +48,23 @@ test('commercial client input is a bounded real client with optional owner and v
   assert.deepEqual(commercialClientInput({ nom_complet: ' Client A ', telephone: ' 0600000000 ', commercial_id: '11' }), { nom_complet: 'Client A', telephone: '0600000000', email: null, adresse: null, commercial_id: 11 });
   assert.equal(commercialClientInput({ nom_complet: 'Client A', commercial_id: null }).commercial_id, null);
   for (const input of [{ nom_complet: '' }, { nom_complet: 'A', email: 'invalid' }, { nom_complet: 'A', commercial_id: -1 }, { nom_complet: 'A', telephone: '1'.repeat(51) }]) assert.throws(() => commercialClientInput(input), { status: 400 });
+});
+
+
+test('commercial bon editing is restricted to its owner before validation', () => {
+  const user = { id: 11, role: 'Commercial' };
+  const bon = { is_commercial: 1, commercial_id: 11, statut: 'En attente' };
+  for (const statut of ['Brouillon', 'En attente']) {
+    assert.equal(canEditCommercialBon({ ...bon, statut }), true);
+    assert.doesNotThrow(() => assertCommercialBonEditable({ ...bon, statut }, user));
+  }
+  for (const statut of ['Validé', 'Annulé', 'Livré', 'Avoir', '', null]) {
+    assert.equal(canEditCommercialBon({ ...bon, statut }), false);
+    assert.throws(() => assertCommercialBonEditable({ ...bon, statut }, user), { status: 403 });
+  }
+  for (const changes of [{ commercial_id: 12 }, { is_commercial: 0 }]) {
+    assert.throws(() => assertCommercialBonEditable({ ...bon, ...changes }, user), { status: 404 });
+  }
+  assert.throws(() => assertCommercialBonEditable(bon, { ...user, type_compte: 'client' }), { status: 404 });
+  assert.doesNotThrow(() => assertCommercialBonEditable({ ...bon, statut: 'Validé' }, { id: 1, role: 'PDG' }));
 });

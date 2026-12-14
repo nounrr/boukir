@@ -1,3 +1,6 @@
+import { assertCommercialCancellation } from '../utils/commercialCancellation.js';
+import { commercialBonInput } from '../utils/commercialBonInput.js';
+import { assertCommercialBonEditable } from '../utils/commercialSales.js';
 import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { commercialFlag, commercialBonMetadata, saveCommercialBonMetadata, ensureCommercialSalesSchema, requireCommercialBonAccess } from '../utils/commercialSales.js';
 import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
@@ -506,6 +509,26 @@ router.put('/:id', async (req, res) => {
     const userRole = req.user?.role;
     const isChefChauffeur = userRole === 'ChefChauffeur';
 
+    const [exists] = await connection.execute('SELECT date_creation, client_id, fournisseur_id, vendre_au_fournisseur, vehicule_id, phone, lieu_chargement, adresse_livraison, montant_total, statut, isNotCalculated, remise_is_client, remise_id, is_commercial, commercial_id, commercial_projet_id, commercial_price_tier FROM bons_sortie WHERE id = ? FOR UPDATE', [id]);
+    if (!Array.isArray(exists) || exists.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Bon de sortie non trouvé' });
+    }
+    const oldBon = exists[0];
+    const oldStatut = oldBon.statut;
+
+    assertCommercialBonEditable(oldBon, req.user);
+    if (userRole === 'Commercial') {
+      if ([false, 0, '0'].includes(req.user.autor_bon_modifier)) throw Object.assign(new Error('La modification de bons est désactivée pour ce compte.'), { status: 403 });
+      const [[freeLines]] = await connection.query("SELECT bon_id FROM bon_free_lines WHERE bon_type = 'Sortie' AND bon_id = ?", [id]);
+      if (freeLines) throw Object.assign(new Error('Ce bon contient des lignes libres ; sa modification nécessite un responsable.'), { status: 409 });
+      const input = await commercialBonInput(connection, req.user, req.body);
+      req.body = { ...input, date_creation: oldBon.date_creation, statut: oldStatut,
+        vehicule_id: oldBon.vehicule_id, phone: oldBon.phone, lieu_chargement: oldBon.lieu_chargement,
+        isNotCalculated: oldBon.isNotCalculated, remise_is_client: oldBon.remise_is_client, remise_id: oldBon.remise_id };
+      req.freeBon = undefined;
+    }
+
     let {
       date_creation,
       client_id,
@@ -526,13 +549,7 @@ router.put('/:id', async (req, res) => {
     const remise_id = req.body?.remise_id;
     const remise_client_nom = req.body?.remise_client_nom;
 
-    const [exists] = await connection.execute('SELECT date_creation, client_id, fournisseur_id, vendre_au_fournisseur, vehicule_id, phone, lieu_chargement, adresse_livraison, montant_total, statut, isNotCalculated, remise_is_client, remise_id, is_commercial, commercial_id, commercial_projet_id, commercial_price_tier FROM bons_sortie WHERE id = ? FOR UPDATE', [id]);
-    if (!Array.isArray(exists) || exists.length === 0) {
-      await connection.rollback();
-      return res.status(404).json({ message: 'Bon de sortie non trouvé' });
-    }
-    const oldBon = exists[0];
-    const oldStatut = oldBon.statut;
+
 
     if (isChefChauffeur && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
       await connection.rollback();
@@ -817,7 +834,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     }
 
     const [oldRows] = await connection.execute(
-      'SELECT statut, client_id, montant_total FROM bons_sortie WHERE id = ? FOR UPDATE',
+      'SELECT statut, client_id, montant_total, is_commercial, commercial_id, created_by FROM bons_sortie WHERE id = ? FOR UPDATE',
       [id]
     );
     if (!Array.isArray(oldRows) || oldRows.length === 0) {
@@ -825,6 +842,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Bon de sortie non trouvé' });
     }
     const oldStatut = oldRows[0].statut;
+    assertCommercialCancellation(req.user, oldRows[0], statut, 'Sortie');
 
     if (isChefChauffeur) {
       const allowed = new Set(['En attente', 'Annulé']);

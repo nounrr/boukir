@@ -1,3 +1,4 @@
+import { getBonTypeLabel, getCommercialBonLabel } from '../../../shared/bonCommercialLabel.js';
 import { canPerformOperation } from '../utils/operationPermissions';
 import ChargePaymentsModal from '../components/ChargePaymentsModal';
 import EcommerceBonEditModal from '../components/EcommerceBonEditModal';
@@ -81,6 +82,7 @@ const STATUS_FILTER_OPTIONS = [
   import { logout } from '../store/slices/authSlice';
   import { useAppDispatch, useAuth } from '../hooks/redux';
   import { canModifyBons } from '../utils/permissions';
+import { canEditOwnCommercialBon } from '../utils/commercialBonPermissions';
   import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
   
   
@@ -861,7 +863,7 @@ const BonsPage = () => {
       if (confirmation && !(await confirmAction(confirmation))) return;
 
       const update = await confirmBonExceptionAuthorization(confirmed => updateBonStatus({
-        id: bon.id, statut, type: bon.type || effectiveCurrentTab, use_exception_authorization: confirmed,
+        id: bon.id, statut, type: bon.type || effectiveCurrentTab, commercial_space: isCommercialUser, use_exception_authorization: confirmed,
       }).unwrap());
       if (!update.saved) return;
       showSuccess(`Statut mis à jour: ${statut}`);
@@ -1975,7 +1977,7 @@ const BonsPage = () => {
       const bonItems = parseItems(bon.items);
       const defaultLines = [
         `Bonjour ${getContactName(bon) || ''}`,
-        `Type: ${bon.type || effectiveCurrentTab}`,
+        `Type: ${getBonTypeLabel(bon, bon.type || effectiveCurrentTab)}`,
         `Numéro: ${getDisplayNumero(bon)}`,
         `Montant: ${formatNumber2(computeMontantTotal(bon))} DH`,
         (bon.created_at || bon.date_creation) ? `Date: ${formatDateTimeWithHour(bon.created_at || bon.date_creation)}` : '',
@@ -2661,7 +2663,7 @@ const BonsPage = () => {
   };
 
   const openEditPage = (bon: any) => {
-    if (!canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(String(bon.type || effectiveCurrentTab)) ? 'charge_modifier' : 'bon_modifier')) { showError('Modification non autorisée.'); return; }
+    if (!canEditOwnCommercialBon(currentUser, bon) && !canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(String(bon.type || effectiveCurrentTab)) ? 'charge_modifier' : 'bon_modifier')) { showError('Modification non autorisée.'); return; }
     navigate(`/bons/edit/${currentTab}/${bon.id}`, {
       state: {
         initialValues: bon,
@@ -3473,6 +3475,7 @@ const BonsPage = () => {
                       </>}
                       <td className="px-4 py-2 text-sm">
                         <div>{getDisplayNumero(bon)}</div>
+                        {getCommercialBonLabel(bon) && <span className="mt-1 inline-block rounded bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-800">{getCommercialBonLabel(bon)}</span>}
                         {effectiveCurrentTab === 'Charge' && (Number((bon as any).non_paye) === 1 || Number((bon as any).montant_paye) > 0) && (
                           <button type="button" onClick={() => setChargeForPayments(bon)} className="mt-1 block rounded bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100">
                             Paiements · Reste : {formatNumber4(Number((bon as any).reste || 0))} DH
@@ -4079,7 +4082,7 @@ const BonsPage = () => {
                             
                             const isEcom = effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce';
                             if (isEcom && !['pending', 'confirmed', 'processing'].includes(getEcommerceStatusValue(bon))) return null;
-                            const canOpenEditModal = isEcom ? canManageEcommerce : (canModifyBons(currentUser) || isEmployee26CommandeOverride || isChefChauffeur);
+                            const canOpenEditModal = isEcom ? canManageEcommerce : (canEditOwnCommercialBon(currentUser, bon) || canModifyBons(currentUser) || isEmployee26CommandeOverride || isChefChauffeur);
                             return canOpenEditModal ? (
                               <button
                                 onClick={() => {
@@ -4226,6 +4229,11 @@ const BonsPage = () => {
 
                                   {/* Status-change actions - Secondary actions only (En attente/Annuler) */}
                                   {(() => {
+                                    if (isCommercialUser) {
+                                      const own = effectiveCurrentTab === 'Sortie' ? Number(bon.is_commercial) === 1 && Number(bon.commercial_id) === Number(currentUser.id) : Number(bon.created_by) === Number(currentUser.id);
+                                      if (!own || !['Brouillon', 'En attente'].includes(bon.statut)) return null;
+                                      return <button onClick={() => { handleChangeStatus(bon, 'Annulé'); setOpenMenuBonId(null); }} className="p-2 text-red-600 hover:bg-red-50" title="Annuler mon bon"><XCircle size={ACTION_ICON_SIZE} /></button>;
+                                    }
                                     // Full privileged actions for:
                                     //  - PDG and ManagerPlus on all relevant tabs
                                     //  - Manager on Commande & AvoirFournisseur (align backend)
@@ -4795,7 +4803,7 @@ const BonsPage = () => {
                     </div>
                     <div>
                       <p className="text-sm font-semibold text-gray-600">Type:</p>
-                      <p className="text-lg">{selectedBon.type}</p>
+                      <p className="text-lg">{getBonTypeLabel(selectedBon)}</p>
                     </div>
                     <div>
                       <p className="text-sm font-semibold text-gray-600">Date de création:</p>
@@ -5265,7 +5273,7 @@ const BonsPage = () => {
                         )}
                         <button
                           onClick={() => {
-                            showSuccess('Bon annulé');
+                            void handleChangeStatus(selectedBon, 'Annulé');
                             setIsViewModalOpen(false);
                           }}
                           className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md"

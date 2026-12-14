@@ -1,3 +1,4 @@
+import { assertCommercialCancellation } from '../utils/commercialCancellation.js';
 import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { allocateDuplicateReturnItems } from '../utils/duplicateSaleStock.js';
 import { validateBonItems } from '../utils/bonItems.js';
@@ -491,7 +492,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     const isChefChauffeur = userRole === 'ChefChauffeur';
 
     const [oldRows] = await connection.execute(
-      'SELECT statut FROM avoirs_client WHERE id = ? FOR UPDATE',
+      'SELECT statut, created_by FROM avoirs_client WHERE id = ? FOR UPDATE',
       [id]
     );
     if (!Array.isArray(oldRows) || oldRows.length === 0) {
@@ -499,6 +500,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Avoir client non trouvé' });
     }
     const oldStatut = oldRows[0].statut;
+    assertCommercialCancellation(req.user, oldRows[0], statut, 'Avoir');
 
     if (isChefChauffeur) {
       const allowed = new Set(['En attente', 'Annulé']);
@@ -570,7 +572,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
   } catch (error) {
     await connection.rollback();
     console.error('PATCH /avoirs_client/:id/statut error:', error);
-    res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message });
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Erreur du serveur', error: error.statusCode ? undefined : (error?.sqlMessage || error?.message) });
   } finally {
     connection.release();
   }

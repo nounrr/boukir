@@ -3,8 +3,8 @@ import { api } from './apiSlice';
 export interface SpaceDashboard { clients: number; bons: number; chiffreAffaires: number; projets: number }
 export interface SpaceClientInput { nom_complet: string; telephone?: string | null; email?: string | null; adresse?: string | null }
 export interface SpaceClient extends SpaceClientInput { id: number; solde: number; commercial_id: number }
-export interface SpaceBon { id: number; numero: string; date_creation: string; client_nom: string; montant_total: number; statut: string }
-export interface SpaceBonDetail extends SpaceBon { items: { id: number; designation: string; quantite: number; prix_unitaire: number; total: number }[] }
+export interface SpaceBon { id: number; numero: string; date_creation: string; client_nom: string; montant_total: number; statut: string; can_edit: boolean }
+export interface SpaceBonDetail extends SpaceBon { client_id: number; commercial_projet_id: number | null; adresse_livraison: string | null; products: SpaceProduct[]; items: { id: number; product_id: number; variant_id: number | null; unit_id: number | null; designation: string; quantite: number; prix_unitaire: number; total: number }[] }
 export interface SpaceVariant { id: number; variant_name: string; quantite: number; prix_unitaire: number }
 export interface SpaceUnit { id: number; unit_name: string; conversion_factor: number; is_default: number; facteur_isNormal: number }
 export interface SpaceProduct {
@@ -29,6 +29,7 @@ export const commercialSpaceApi = api.injectEndpoints({
     getSpaceBons: builder.query<SpaceBon[], void>({ query: () => '/commercial-space/bons', providesTags: ['Bon'] }),
     getSpaceBon: builder.query<SpaceBonDetail, number>({ query: id => `/commercial-space/bons/${id}`, providesTags: ['Bon'] }),
     createSpaceBon: builder.mutation<{ id: number; numero: string }, SpaceBonInput>({ query: body => ({ url: '/commercial-space/bons', method: 'POST', body }), invalidatesTags: ['Bon', 'Dashboard', 'Product', 'Contact'] }),
+    updateSpaceBon: builder.mutation<{ message: string }, { id: number; changes: SpaceBonInput }>({ query: ({ id, changes }) => ({ url: `/commercial-space/bons/${id}`, method: 'PUT', body: changes }), invalidatesTags: ['Bon', 'Dashboard', 'Product', 'Contact'] }),
     getSpaceCatalog: builder.query<SpaceCatalog, { search?: string; page?: number }>({ query: params => ({ url: '/commercial-space/catalog', params }), providesTags: ['Product'] }),
     getSpaceCategories: builder.query<SpaceCategory[], void>({ query: () => '/commercial-space/categories', providesTags: ['Category'] }),
     getSpaceBrands: builder.query<SpaceBrand[], void>({ query: () => '/commercial-space/brands', providesTags: ['Brand'] }),
@@ -38,6 +39,6 @@ export const commercialSpaceApi = api.injectEndpoints({
 
 export const {
   useGetSpaceDashboardQuery, useGetSpaceClientsQuery, useCreateSpaceClientMutation, useUpdateSpaceClientMutation,
-  useGetSpaceBonsQuery, useGetSpaceBonQuery, useCreateSpaceBonMutation, useGetSpaceCatalogQuery,
+  useGetSpaceBonsQuery, useGetSpaceBonQuery, useCreateSpaceBonMutation, useUpdateSpaceBonMutation, useGetSpaceCatalogQuery,
   useGetSpaceCategoriesQuery, useGetSpaceBrandsQuery, useGetSpaceProjectsQuery,
 } = commercialSpaceApi;

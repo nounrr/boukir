@@ -2404,9 +2404,9 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
     const factor = Number(unit?.conversion_factor) > 0
       ? Number(unit.conversion_factor)
       : Number(item.conversion_factor) > 0 ? Number(item.conversion_factor) : 1;
-    const basePv1 = Number(item.catalog_prix_vente_1)
+    const basePv1 = parseFloat(normalizeDecimal(String(item.catalog_prix_vente_1 ?? '')))
       || (priceSource ? getCatalogPrixVente(priceSource, variantId, snapshotProducts as any[]) : 0);
-    const basePv2 = Number(item.catalog_prix_vente_2)
+    const basePv2 = parseFloat(normalizeDecimal(String(item.catalog_prix_vente_2 ?? '')))
       || (priceSource ? getCatalogPrixVente2(priceSource, variantId, snapshotProducts as any[]) : 0);
     const unitPv = Number(unit?.prix_vente);
     const pv1 = !variant && Number.isFinite(unitPv) && unitPv > 0
@@ -2727,6 +2727,10 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
           prix_achat,
           cout_revient,
           prix_unitaire,
+          ...(isProjectMode ? {
+            catalog_prix_vente_1: it.catalog_prix_vente_1 ?? it.prix_vente ?? '',
+            catalog_prix_vente_2: it.catalog_prix_vente_2 ?? it.prix_vente_2 ?? '',
+          } : {}),
           kg,
           unite_special: it.unite_special ? 1 : 0,
           nbr_barre: it.nbr_barre ?? '',
@@ -5978,12 +5982,12 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                               inputMode="decimal"
                                               className="w-full px-2 py-1 border border-gray-300 rounded-md text-sm"
                                               {...(field === 'prix_unitaire' ? historyFieldAttributes(values.items[index], 'prix_unitaire') : {})}
-                                              value={String(values.items[index]?.[field] ?? '')}
+                                              value={field === 'prix_unitaire' ? (unitPriceRaw[index] ?? String(values.items[index]?.[field] ?? '')) : String(values.items[index]?.[field] ?? '')}
                                               onChange={(e) => {
                                                 const raw = e.target.value;
                                                 if (!isDecimalLike(raw)) return;
                                                 const nextValue = parseFloat(normalizeDecimal(raw)) || 0;
-                                                setFieldValue(`items.${index}.${field}`, nextValue);
+                                                setFieldValue(`items.${index}.${field}`, field === 'prix_unitaire' ? nextValue : raw);
                                                 if (field === 'prix_unitaire') {
                                                   const q = parseFloat(normalizeDecimal(qtyRaw[index] ?? String(values.items[index].quantite ?? ''))) || 0;
                                                   setFieldValue(`items.${index}.total`, q * nextValue);
@@ -7429,6 +7433,16 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                     const variant = variantId && product?.variants?.length
                                       ? (product.variants as any[]).find((v: any) => String(v.id) === String(variantId)) || null
                                       : null;
+                                    if (isCommercialMode) {
+                                      // Catalogue base prices only: no purchase lot or unit multiplier.
+                                      const basePrice = (field: string) => {
+                                        const value = [(variant as any)?.[field], (product as any)?.[field]].find(
+                                          value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+                                        );
+                                        return value === undefined ? '—' : `${formatSeriesPrice(value)} DH`;
+                                      };
+                                      return <div>PV1 : {basePrice('prix_vente')} | PV2 : {basePrice('prix_vente_2')} | Gros : {basePrice('prix_gros')}</div>;
+                                    }
                                     const activeSnapshotsForRow = (snapshotProducts as any[] || []).filter((snap: any) => {
                                       if (!snap?.snapshot_id) return false;
                                       if (String(snap.id) !== String(item.product_id)) return false;
@@ -7508,7 +7522,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                       </div>
                                     );
                                   })()}
-                                  <div className="text-[9px] text-orange-600">
+                                  {!isCommercialMode && <div className="text-[9px] text-orange-600">
                                     {(() => {
                                       const item = values.items[index];
                                       const mergedIds: any[] = Array.isArray(item.merged_snapshot_ids) && item.merged_snapshot_ids.length > 0
@@ -7520,7 +7534,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         {' '}u:{String(item.unit_id || '-')}
                                       </>;
                                     })()}
-                                  </div>
+                                  </div>}
                                 </td>
 
                                 {/* Prix unitaire / Prix d'achat selon le type */}
@@ -7805,9 +7819,8 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                           const value = parseFloat(normalizeDecimal(String(values.items[index].catalog_prix_vente_1 ?? ''))) || 0;
                                           setFieldValue(`items.${index}.catalog_prix_vente_1`, value);
                                         }}
-                                        disabled={!values.items[index].product_id}
-                                        readOnly={isProjectMode}
-                                        title={isProjectMode ? 'Prix vente 1 du catalogue (lecture seule dans un projet)' : 'Corrige le prix vente 1 du produit, de la variante et des snapshots liés. Ne modifie pas le prix du bon.'}
+                                        disabled={!isProjectMode && !values.items[index].product_id}
+                                        title={isProjectMode ? 'Prix vente 1 de référence propre à cette ligne du projet' : 'Corrige le prix vente 1 du produit, de la variante et des snapshots liés. Ne modifie pas le prix du bon.'}
                                       />
                                     </td>
                                     <td className="w-[110px] bg-amber-50/60 px-1 py-2">
@@ -7826,9 +7839,8 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                           const value = parseFloat(normalizeDecimal(String(values.items[index].catalog_prix_vente_2 ?? ''))) || 0;
                                           setFieldValue(`items.${index}.catalog_prix_vente_2`, value);
                                         }}
-                                        disabled={!values.items[index].product_id}
-                                        readOnly={isProjectMode}
-                                        title={isProjectMode ? 'Prix vente 2 du catalogue (lecture seule dans un projet)' : 'Corrige le prix vente 2 du produit, de la variante et des snapshots liés. Ne modifie pas le prix du bon.'}
+                                        disabled={!isProjectMode && !values.items[index].product_id}
+                                        title={isProjectMode ? 'Prix vente 2 de référence propre à cette ligne du projet' : 'Corrige le prix vente 2 du produit, de la variante et des snapshots liés. Ne modifie pas le prix du bon.'}
                                       />
                                     </td>
                                     <td className="px-2 py-2 text-sm tabular-nums text-violet-700" title="PV3 = PV2 − 3 %">
@@ -7956,7 +7968,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                           ) : (
                             <div className="space-y-3">
                               {detailedChargeEntries.map(({ row, index }: any) => {
-                                const chargeTotal = (Number(values.items[index]?.prix_unitaire) || 0) * (parseFloat(normalizeDecimal(qtyRaw[index] ?? String(row.quantite ?? ''))) || 0);
+                                const chargeTotal = (parseFloat(normalizeDecimal(unitPriceRaw[index] ?? String(values.items[index]?.prix_unitaire ?? ''))) || 0) * (parseFloat(normalizeDecimal(qtyRaw[index] ?? String(row.quantite ?? ''))) || 0);
                                 return (
                                   <div key={row._rowId || `charge-detail-${index}`} className="grid grid-cols-1 gap-3 rounded border border-amber-200 bg-white p-3 md:grid-cols-[minmax(0,2fr)_minmax(5rem,1fr)_minmax(7rem,1fr)_auto]">
                                     <div>
@@ -8002,12 +8014,12 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                           inputMode="decimal"
                                           className="w-full px-2 py-1 border border-gray-300 rounded-md text-sm"
                                           {...(field === 'prix_unitaire' ? historyFieldAttributes(values.items[index], 'prix_unitaire') : {})}
-                                          value={String(values.items[index]?.[field] ?? '')}
+                                          value={field === 'prix_unitaire' ? (unitPriceRaw[index] ?? String(values.items[index]?.[field] ?? '')) : String(values.items[index]?.[field] ?? '')}
                                           onChange={(e) => {
                                             const raw = e.target.value;
                                             if (!isDecimalLike(raw)) return;
                                             const nextValue = parseFloat(normalizeDecimal(raw)) || 0;
-                                            setFieldValue(`items.${index}.${field}`, nextValue);
+                                            setFieldValue(`items.${index}.${field}`, field === 'prix_unitaire' ? nextValue : raw);
                                             if (field === 'prix_unitaire') {
                                               setUnitPriceRaw((prev) => ({ ...prev, [index]: raw }));
                                               const q = parseFloat(normalizeDecimal(qtyRaw[index] ?? String(values.items[index].quantite ?? ''))) || 0;
@@ -8018,6 +8030,13 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                         />
                                       </div>
                                     ))}
+                                    {isProjectMode && isPDG && <div>
+                                      <label className="mb-1 block text-xs font-medium text-gray-700">PV2 de référence du projet</label>
+                                      <input type="text" inputMode="decimal" className="w-full rounded-md border border-amber-300 px-2 py-1 text-sm"
+                                        value={String(values.items[index]?.catalog_prix_vente_2 ?? '')}
+                                        onChange={event => { if (isDecimalLike(event.target.value)) setFieldValue(`items.${index}.catalog_prix_vente_2`, event.target.value); }}
+                                        disabled={isQtyOnlyEdit} placeholder="0,00" />
+                                    </div>}
                                     <div className="flex items-end justify-end gap-3">
                                       <div className="text-sm font-semibold text-gray-800">Total: {formatFull(chargeTotal)} DH</div>
                                       <button

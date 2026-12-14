@@ -1,3 +1,4 @@
+import { assertCommercialCancellation } from '../utils/commercialCancellation.js';
 import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
@@ -1579,7 +1580,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     const isChefChauffeur = userRole === 'ChefChauffeur';
 
     const [oldRows] = await connection.execute(
-      'SELECT statut, client_id, montant_total FROM bons_comptant WHERE id = ? FOR UPDATE',
+      'SELECT statut, client_id, montant_total, created_by FROM bons_comptant WHERE id = ? FOR UPDATE',
       [id]
     );
     if (!Array.isArray(oldRows) || oldRows.length === 0) {
@@ -1587,6 +1588,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Bon comptant non trouvé' });
     }
     const oldStatut = oldRows[0].statut;
+    assertCommercialCancellation(req.user, oldRows[0], statut, 'Comptant');
 
     if (isChefChauffeur) {
       const allowed = new Set(['En attente', 'Annulé']);
@@ -1678,7 +1680,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(error.statusCode).json(bonAuthorizationErrorPayload(error));
     }
     console.error('PATCH /comptant/:id/statut', error);
-    res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message });
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Erreur du serveur', error: error.statusCode ? undefined : (error?.sqlMessage || error?.message) });
   } finally {
     connection.release();
   }

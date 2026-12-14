@@ -1,3 +1,4 @@
+import { getCommercialBonLabel } from '../../../shared/bonCommercialLabel.js';
 /* ThermalPrintModal.tsx — conserve ton design, logo net en base64 */
 import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { X, Printer } from 'lucide-react';
@@ -37,6 +38,8 @@ const formatDateTime = (date: string) => {
 };
 
 const getTypeLabel = (t: string, bon?: any) => {
+  const commercialLabel = getCommercialBonLabel({ ...bon, type: t });
+  if (commercialLabel) return commercialLabel.toLocaleUpperCase('fr-FR');
   if (t === 'Sortie' && Number(bon?.is_commercial) === 1) return 'BON COMMERCIAL';
   const isAvoirVendreFournisseur =
     t === 'Avoir' &&

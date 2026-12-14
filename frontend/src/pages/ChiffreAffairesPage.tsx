@@ -250,6 +250,8 @@ const ChiffreAffairesPage: React.FC = () => {
         </div>
       )}
 
+      <p className="text-xs text-gray-500">Les ventes commerciales sont incluses. Les marges et bénéfices sont affichés après déduction de la part du commercial.</p>
+
       {/* Summary Tab with metrics */}
       <div className="bg-white rounded-lg shadow-sm border">
         <div className="p-4 md:p-6">

@@ -1,8 +1,10 @@
+import { canEditOwnCommercialBon } from '../utils/commercialBonPermissions';
 import { useAuth } from '../hooks/redux';
 import { useCallback, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import BonFormModal from '../components/BonFormModal';
 import ChargeEditFormModal from '../components/ChargeEditFormModal';
+import { useGetSpaceBonQuery } from '../store/api/commercialSpaceApi';
 import { useGetBonsByTypeQuery } from '../store/api/bonsApi';
 import { showSuccess } from '../utils/notifications';
 import { getBonNumeroDisplay } from '../utils/numero';
@@ -42,11 +44,13 @@ const BonCreatePage = () => {
   const defaultVendreAuFournisseur =
     type === 'VendreFournisseur' || type === 'AvoirVendreFournisseur';
 
+  const isCommercialEdit = isEditMode && user?.role === 'Commercial';
+  const commercialBon = useGetSpaceBonQuery(Number(id), { skip: !isCommercialEdit, refetchOnMountOrArgChange: true });
   const stateInitialValues = (location.state as any)?.initialValues || undefined;
   const returnTab = (location.state as any)?.returnTab || type || currentTab;
   const returnListState = (location.state as any)?.returnListState;
   const { data: fallbackBons = [], isLoading: isLoadingFallbackBon } = useGetBonsByTypeQuery(currentTab, {
-    skip: !isEditMode || Boolean(stateInitialValues),
+    skip: !isEditMode || isCommercialEdit || Boolean(stateInitialValues),
   });
 
   const fallbackInitialValues = useMemo(() => {
@@ -54,7 +58,9 @@ const BonCreatePage = () => {
     return (fallbackBons as any[]).find((bon: any) => String(bon?.id) === String(id));
   }, [fallbackBons, id, isEditMode]);
 
-  const initialValues = stateInitialValues || fallbackInitialValues;
+  const initialValues = isCommercialEdit
+    ? commercialBon.isFetching ? undefined : commercialBon.data && { ...commercialBon.data, is_commercial: 1, commercial_id: user.id, type: 'Sortie' }
+    : stateInitialValues || fallbackInitialValues;
   const [bonFormKey] = useState(() => Date.now());
 
   const goBackToList = useCallback(() => {
@@ -81,9 +87,9 @@ const BonCreatePage = () => {
         <div className="mx-auto max-w-xl rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
           <h1 className="mb-2 text-lg font-semibold text-gray-900">Modification du bon</h1>
           <p className="text-sm text-gray-600">
-            {isLoadingFallbackBon ? 'Chargement du bon...' : 'Bon introuvable.'}
+            {(isLoadingFallbackBon || commercialBon.isFetching) ? 'Chargement du bon...' : 'Bon introuvable.'}
           </p>
-          {!isLoadingFallbackBon && (
+          {!isLoadingFallbackBon && !commercialBon.isFetching && (
             <button
               type="button"
               onClick={goBackToList}
@@ -96,6 +102,8 @@ const BonCreatePage = () => {
       </div>
     );
   }
+
+  if (isEditMode && initialValues && user?.role === 'Commercial' && !canEditOwnCommercialBon(user, initialValues)) return <p role="alert" className="p-6 text-red-700">Ce bon ne vous appartient pas ou est déjà validé ; sa modification est interdite.</p>;
 
   if (isEditMode && currentTab === 'Charge') {
     return (

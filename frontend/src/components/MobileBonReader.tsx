@@ -1,3 +1,4 @@
+import { getBonTypeLabel } from '../../../shared/bonCommercialLabel.js';
 import React from 'react';
 import type { Contact } from '../types';
 import { getBonNumeroDisplay } from '../utils/numero';
@@ -29,7 +30,7 @@ const MobileBonReader: React.FC<Props> = ({ bon, client, fournisseur, products, 
   const contact = client || fournisseur;
   return <section className="space-y-3" aria-label="Lecture du bon sur téléphone">
     <div className="rounded-2xl bg-white p-4 shadow-sm">
-      <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{title || bon?.type || 'Bon'}</p>
+      <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{title || getBonTypeLabel(bon)}</p>
       <h3 className="mt-1 break-words text-xl font-bold text-slate-900">{reference || getBonNumeroDisplay(bon)}</h3>
       {bon?.date && <p className="mt-1 text-sm text-slate-600">{new Date(bon.date).toLocaleDateString('fr-FR')}</p>}
       {contact && <div className="mt-3 border-t border-slate-100 pt-3"><p className="text-xs text-slate-500">{fournisseur ? 'Fournisseur' : 'Client'}</p><p className="font-semibold text-slate-900">{contact.societe || contact.nom_complet}</p></div>}

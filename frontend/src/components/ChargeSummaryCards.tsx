@@ -1,3 +1,4 @@
+import { formatChargeDay } from '../utils/chargeWeek';
 import { useGetFixedChargesSummaryQuery } from '../store/api/fixedChargesApi';
 
 const formatAmount = (value: number) => new Intl.NumberFormat('fr-MA', {
@@ -9,9 +10,9 @@ type Props = {
   normalLoading: boolean;
   normalError: boolean;
   filtered: boolean;
-  /** Période affichée (jours inclusifs AAAA-MM-JJ) : semaine en cours ou archives. */
+  /** Période affichée (jours inclusifs AAAA-MM-JJ) : période choisie ou archives. */
   period?: { from?: string; to?: string };
-  /** Libellé de la période dans les cartes, ex. « de la semaine » ou « archivées ». */
+  /** Libellé de la période dans les cartes, ex. « sur la période » ou « archivées ». */
   periodLabel?: string;
 };
 
@@ -22,12 +23,14 @@ export default function ChargeSummaryCards({ normalTotal, normalLoading, normalE
   const failed = normalError || isError;
   const total = normalTotal != null && fixedTotal != null ? Math.round((normalTotal + fixedTotal) * 1000) / 1000 : undefined;
   const suffix = periodLabel ? ` ${periodLabel}` : '';
-  const fixedNote = period?.from
-    ? 'Au prorata des dates configurées, depuis lundi jusqu’à aujourd’hui.'
-    : period?.to
-      ? 'Au prorata des dates configurées, jusqu’au dimanche dernier inclus.'
-      : 'Au prorata des dates configurées, jusqu’à aujourd’hui.';
-  const normalScope = period?.from ? 'mouvements de la semaine' : period?.to ? 'mouvements archivés (solde initial compris)' : 'solde cumulé';
+  const fixedNote = period?.from && period?.to
+    ? `Au prorata des dates configurées, du ${formatChargeDay(period.from)} au ${formatChargeDay(period.to)} inclus.`
+    : period?.from
+      ? `Au prorata des dates configurées, depuis le ${formatChargeDay(period.from)} jusqu’à aujourd’hui.`
+      : period?.to
+        ? `Au prorata des dates configurées, jusqu’au ${formatChargeDay(period.to)} inclus.`
+        : 'Au prorata des dates configurées, jusqu’à aujourd’hui.';
+  const normalScope = period?.from ? 'mouvements de la période' : period?.to ? 'mouvements archivés (solde initial compris)' : 'solde cumulé';
   const cards = [
     {
       label: `Cumul des charges fixes${suffix}`, value: fixedTotal, loading: isFetching, error: isError,

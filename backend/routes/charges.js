@@ -1,3 +1,4 @@
+import { assertCommercialCancellation } from '../utils/commercialCancellation.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
 import pool from '../db/pool.js';
@@ -757,7 +758,7 @@ router.patch('/:id/statut', async (req, res) => {
     }
     await connection.beginTransaction();
     const [oldRows] = await connection.execute(
-      `SELECT statut FROM ${cfg.table} WHERE id = ? FOR UPDATE`,
+      `SELECT statut, created_by FROM ${cfg.table} WHERE id = ? FOR UPDATE`,
       [id]
     );
     if (!Array.isArray(oldRows) || oldRows.length === 0) {
@@ -765,6 +766,7 @@ router.patch('/:id/statut', async (req, res) => {
       return res.status(404).json({ message: 'Bon charge non trouvé' });
     }
     const oldStatut = oldRows[0].statut;
+    assertCommercialCancellation(req.user, oldRows[0], statut, 'Charge');
     if (operationType === 'charge' && statut === 'Validé' && oldStatut !== 'Validé' && req.user?.role !== 'PDG') {
       await connection.rollback();
       return res.status(403).json({ message: 'Seul le PDG peut valider un bon charge' });
@@ -806,7 +808,7 @@ router.patch('/:id/statut', async (req, res) => {
   } catch (error) {
     await connection.rollback();
     console.error('PATCH /charges/:id/statut error:', error);
-    res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message });
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Erreur du serveur', error: error.statusCode ? undefined : (error?.sqlMessage || error?.message) });
   } finally {
     connection.release();
   }

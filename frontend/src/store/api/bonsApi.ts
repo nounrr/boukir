@@ -287,8 +287,9 @@ export const bonsApi = api.injectEndpoints({
       }
     }),
     
-  updateBon: builder.mutation<Bon, Partial<Bon> & { id: number; type?: AnyBonType; use_exception_authorization?: boolean }>({
-      query: ({ id, type, ...bonData }) => {
+  updateBon: builder.mutation<Bon, Partial<Bon> & { id: number; type?: AnyBonType; commercial_space?: boolean; use_exception_authorization?: boolean }>({
+      query: ({ id, type, commercial_space, ...bonData }) => {
+        if (commercial_space && type === 'Sortie') return { url: `/commercial-space/bons/${id}`, method: 'PUT', body: bonData };
         let endpoint = '';
         switch (type) {
           case 'Commande':
@@ -662,8 +663,9 @@ export const bonsApi = api.injectEndpoints({
     }),
 
     // Pour changer le statut d'un bon (Valider, Annuler, etc.)
-  updateBonStatus: builder.mutation<Bon, { id: number; statut: string; type?: AnyBonType; force_clamp_percentages?: boolean; use_exception_authorization?: boolean }>({
-      query: ({ id, statut, type, force_clamp_percentages, use_exception_authorization }) => {
+  updateBonStatus: builder.mutation<Bon, { id: number; statut: string; type?: AnyBonType; commercial_space?: boolean; force_clamp_percentages?: boolean; use_exception_authorization?: boolean }>({
+      query: ({ id, statut, type, commercial_space, force_clamp_percentages, use_exception_authorization }) => {
+        if (commercial_space) return { url: `/commercial-space/bons/${type}/${id}/statut`, method: 'PATCH', body: { statut } };
         let endpoint = '';
         switch (type) {
           case 'Commande':

@@ -627,6 +627,7 @@ export interface CreateVehiculeData {
 
 // Types pour les bons
 export interface Bon {
+  created_by_role?: string | null;
   is_commercial?: boolean | number;
   commercial_id?: number | null;
   commercial_projet_id?: number | null;

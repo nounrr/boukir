@@ -275,6 +275,13 @@ const bonPagedConfigs = {
   },
 };
 
+// Carry the creator's role independently of the viewer's role. The scalar lookup
+// uses the employee primary key and cannot multiply document rows or page counts.
+for (const type of ['Sortie', 'Comptant', 'Charge', 'Avoir', 'AvoirComptant', 'AvoirCharge']) {
+  const cfg = bonPagedConfigs[type];
+  if (cfg) cfg.selectExtra += ', (SELECT creator.role FROM employees creator WHERE creator.id = b.created_by LIMIT 1) AS created_by_role';
+}
+
 const buildItemsSql = (cfg, { includeHistoricalAverage = true } = {}) => {
   const i = cfg.itemAlias;
   const snapshotJoin = cfg.itemSnapshot ? `LEFT JOIN product_snapshot ps ON ps.id = ${i}.product_snapshot_id` : '';

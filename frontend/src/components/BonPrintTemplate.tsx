@@ -1,3 +1,4 @@
+import { getCommercialBonLabel } from '../../../shared/bonCommercialLabel.js';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useState } from 'react';
 import type { ProjetPrintContext } from '../utils/projetBonPrint';
@@ -544,6 +545,8 @@ const BonPrintTemplate: React.FC<BonPrintTemplateProps> = ({
             <h2 className={`${textSizes.header} font-bold text-orange-700 ${spacing.margin}`}>
               {(() => {
                 if (projectContext) return projectContext.title;
+                const commercialLabel = getCommercialBonLabel(bon);
+                if (commercialLabel) return commercialLabel.toLocaleUpperCase('fr-FR');
                 const t = bon?.type;
                 if (t === 'Sortie' && Number(bon?.is_commercial) === 1) return 'BON COMMERCIAL';
                 if (t === 'AvoirCharge') return 'AVOIR CHARGE';

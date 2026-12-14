@@ -23,6 +23,17 @@ export function ensureCommercialSalesSchema(db = pool) {
 }
 
 export const commercialFlag = value => value === true || value === 1 || value === '1';
+export const canEditCommercialBon = bon => ['Brouillon', 'En attente'].includes(bon?.statut);
+
+export function assertCommercialBonEditable(bon, user) {
+  if (user?.role !== 'Commercial') return;
+  if (user.type_compte != null || !commercialFlag(bon?.is_commercial) || Number(bon.commercial_id) !== Number(user.id)) {
+    throw Object.assign(new Error('Bon commercial introuvable.'), { status: 404 });
+  }
+  if (!canEditCommercialBon(bon)) {
+    throw Object.assign(new Error('Ce bon est validé ou clôturé et ne peut plus être modifié par le commercial.'), { status: 403 });
+  }
+}
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status, statusCode: status }); };
 const positiveId = value => {
   const id = Number(value);

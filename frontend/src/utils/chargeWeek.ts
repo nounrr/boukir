@@ -7,6 +7,19 @@ const pad = (value: number) => String(value).padStart(2, '0');
 
 export const toLocalDay = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
+export const CHARGE_COUNTING_START = '2026-12-08';
+
+/** Repères courants, jusqu'à aujourd'hui, sans reprendre les mouvements avant comptage. */
+export function getChargeOverviewPeriods(now: Date = new Date()) {
+  const to = toLocalDay(now);
+  const monthStart = toLocalDay(new Date(now.getFullYear(), now.getMonth(), 1));
+  const weekStart = toLocalDay(startOfLocalWeek(now));
+  return [
+    { key: 'week', label: 'Cette semaine', suffix: 'de la semaine', from: weekStart < CHARGE_COUNTING_START ? CHARGE_COUNTING_START : weekStart, to },
+    { key: 'month', label: 'Ce mois', suffix: 'du mois', from: monthStart < CHARGE_COUNTING_START ? CHARGE_COUNTING_START : monthStart, to },
+  ];
+}
+
 /** Lundi 00:00 (heure locale) de la semaine contenant `now`. */
 export function startOfLocalWeek(now: Date = new Date()): Date {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());

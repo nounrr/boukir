@@ -8,6 +8,39 @@ import { commercialBonMetadata, requireCommercialBonAccess } from '../utils/comm
 
 const user = { id: 11, role: 'Commercial' };
 
+test('personal cancellation endpoint delegates only an explicit cancellation and strips untrusted fields', async t => {
+  const db = { async query(sql) {
+    if (sql.startsWith('SHOW')) return [[{ Type: "enum('PDG','Commercial')" }]];
+    if (sql.startsWith('CREATE')) return [[]];
+    assert.fail(sql);
+  } };
+  let delegated = 0;
+  const handler = (req, res) => {
+    delegated++;
+    assert.equal(req.method, 'PATCH');
+    assert.equal(req.url, '/7/statut');
+    assert.equal(req.user.role, 'Commercial');
+    assert.deepEqual(req.body, { statut: 'Annulé' });
+    res.json({ success: true });
+  };
+  const app = express();
+  app.use(express.json(), (req, _res, next) => { req.user = user; next(); });
+  app.use('/api/commercial-space', createCommercialSpaceRouter(db, handler));
+  app.use((error, _req, res, _next) => res.status(error.status || 500).json({ message: error.message }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const call = (type, body, suffix = '') => fetch(`http://127.0.0.1:${server.address().port}/api/commercial-space/bons/${type}/7/statut${suffix}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  assert.equal((await call('Sortie', { statut: 'Validé' })).status, 403);
+  assert.equal((await call('Sortie', { statut: 'Annulé' }, '?type=avoir')).status, 403);
+  assert.equal((await call('Commande', { statut: 'Annulé' })).status, 403);
+  assert.equal(delegated, 0);
+  assert.equal((await call('Sortie', { statut: 'Annulé', commercial_id: 99, montant_total: 0 })).status, 200);
+  assert.equal(delegated, 1);
+});
+
 test('commercial account has a read-only catalogue and no access to company data', async () => {
   const operations = normalizeOperationPermissions({ ...user, autor_produit_creer: 1, autor_bon_creer: 1, autor_bon_supprimer: 1, autor_paiement_modifier: 1 });
   assert.equal(operations.produit_creer, false);
@@ -156,4 +189,38 @@ test('new commercial bon delegates only sanitized data to the existing sale hand
   const request = canCreate => fetch(`http://127.0.0.1:${server.address().port}/api/commercial-space/bons`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-can-create': canCreate }, body: JSON.stringify({ client_id: 101, commercial_id: 12, created_by: 12, statut: 'Validé', items: [{ product_id: 1, quantite: 2, prix_unitaire: 1 }] }) });
   assert.equal((await request('no')).status, 403); assert.equal(delegated, 0);
   const response = await request('yes'); assert.equal(response.status, 201); assert.equal((await response.json()).numero, 'BCL07'); assert.equal(delegated, 1);
+});
+
+
+test('commercial edit endpoint delegates only the update operation and reports validation locks', async t => {
+  const db = { async query(sql, args) {
+    if (sql.startsWith('SHOW COLUMNS')) return [[{ Type: "enum('PDG','Commercial')" }]];
+    if (sql.startsWith('CREATE TABLE')) return [[]];
+    if (sql.includes('FROM bons_sortie b')) {
+      assert.equal(args.at(-1), 11);
+      return [[{ id: 7, statut: 'En attente' }, { id: 8, statut: 'Validé' }]];
+    }
+    assert.fail(sql);
+  } };
+  let delegated = 0;
+  const handler = (req, res) => {
+    delegated++;
+    assert.equal(req.method, 'PUT'); assert.equal(req.url, '/7');
+    assert.equal(req.user.id, 11); assert.equal(req.user.role, 'Commercial');
+    res.json({ message: 'updated' });
+  };
+  const app = express();
+  app.use(express.json(), (req, _res, next) => { req.user = { ...user, autor_bon_modifier: req.headers['x-can-edit'] === 'no' ? 0 : 1 }; next(); });
+  app.use('/api/commercial-space', createCommercialSpaceRouter(db, handler));
+  app.use((error, _req, res, _next) => res.status(error.status || 500).json({ message: error.message }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/commercial-space/bons`;
+  const list = await (await fetch(url)).json();
+  assert.equal(list[0].can_edit, true); assert.equal(list[1].can_edit, false);
+  const update = (id, allowed) => fetch(url + '/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-can-edit': allowed }, body: JSON.stringify({ items: [] }) });
+  assert.equal((await update('7', 'no')).status, 403); assert.equal(delegated, 0);
+  assert.equal((await update('invalid', 'yes')).status, 400); assert.equal(delegated, 0);
+  assert.equal((await update('7', 'yes')).status, 200); assert.equal(delegated, 1);
 });

@@ -56,6 +56,7 @@ function toModalValues(bon: ProjetBon) {
     date_creation: `${bon.date_bon} 00:00:00`,
     observations: bon.observations ?? '',
     items: bon.items.map((item) => ({
+      line_mode: item.product_id ? 'normal' : 'detail',
       product_id: item.product_id,
       variant_id: item.variant_id,
       unit_id: item.unit_id,
@@ -64,6 +65,8 @@ function toModalValues(bon: ProjetBon) {
       designation_custom: item.product_id ? '' : item.designation,
       quantite: item.quantite,
       prix_unitaire: item.prix_unitaire,
+      catalog_prix_vente_1: item.prix_vente,
+      catalog_prix_vente_2: item.prix_vente_2,
       prix_achat: item.prix_achat ?? 0,
       cout_revient: item.cout_revient ?? 0,
       total: item.total ?? 0,

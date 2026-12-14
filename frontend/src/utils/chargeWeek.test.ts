@@ -1,9 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getChargeWeek, msUntilNextWeek, startOfLocalWeek } from './chargeWeek.ts';
+import { getChargeWeek, getChargeOverviewPeriods, msUntilNextWeek, startOfLocalWeek } from './chargeWeek.ts';
 
 // Dates construites en heure locale, comme dans le navigateur.
 const local = (y: number, m: number, d: number, h = 0, min = 0, s = 0) => new Date(y, m - 1, d, h, min, s);
+
+test('les cartes semaine et mois respectent le comptage et s’arrêtent au jour courant', () => {
+  const periods = getChargeOverviewPeriods(local(2026, 12, 14, 15));
+  assert.equal(periods[0].from, '2026-12-14');
+  assert.equal(periods[1].from, '2026-12-08');
+  assert.ok(periods.every(period => period.to === '2026-12-14'));
+});
+
+test('les cartes changent de mois et d’année sans perdre le lundi de la semaine', () => {
+  const periods = getChargeOverviewPeriods(local(2027, 1, 2));
+  assert.equal(periods[0].from, '2026-12-28');
+  assert.equal(periods[1].from, '2027-01-01');
+  assert.ok(periods.every(period => period.to === '2027-01-02'));
+});
 
 test('lundi 00:00 ouvre une nouvelle semaine ; la semaine passée part aux archives', () => {
   const week = getChargeWeek(local(2026, 12, 7, 0, 0, 0)); // lundi

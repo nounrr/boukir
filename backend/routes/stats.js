@@ -1,3 +1,4 @@
+import { getCommercialStats } from '../utils/commercialStats.js';
 import express from 'express';
 import { createPriceAnomaliesRouter } from './priceAnomalies.js';
 import pool from '../db/pool.js';
@@ -715,6 +716,7 @@ function buildStatsDetailSqlParts({ dateFrom, dateTo, includeVentes, includeComm
       SELECT
         ${unionText(`'${type}'`)} AS bonType,
         ${headerAlias}.id AS bonId,
+        ${itemAlias}.id AS item_id,
         ${unionText(numeroExpr)} AS bonNumero,
         ${headerAlias}.${dateCol} AS date_creation,
         ${unionText(type === 'Ecommerce' ? `${headerAlias}.status` : `${headerAlias}.statut`)} AS statut,
@@ -814,6 +816,7 @@ function buildStatsDetailSqlParts({ dateFrom, dateTo, includeVentes, includeComm
       SELECT
         ${unionText("'Charge'")} AS bonType,
         bch.id AS bonId,
+        chi.id AS item_id,
         ${unionText("CONCAT('CHG', LPAD(bch.id, GREATEST(LENGTH(bch.id), 2), '0'))")} AS bonNumero,
         bch.date_creation AS date_creation,
         ${unionText('bch.statut')} AS statut,
@@ -916,6 +919,7 @@ function buildStatsDetailSqlParts({ dateFrom, dateTo, includeVentes, includeComm
       SELECT
         ${unionText("'AvoirCharge'")} AS bonType,
         ach.id AS bonId,
+        achi.id AS item_id,
         ${unionText("CONCAT('ACH', LPAD(ach.id, GREATEST(LENGTH(ach.id), 2), '0'))")} AS bonNumero,
         ach.date_creation AS date_creation,
         ${unionText('ach.statut')} AS statut,
@@ -1045,6 +1049,7 @@ router.get('/details', withStatsDetailsSchema, requireStatsDetailsPermission('co
       pool.query(sql, params),
     ]);
 
+    const commercialShares = await getCommercialStats(pool, { from: dateFrom || null, to: dateTo || null });
     const contactsById = new Map((contactsRows || []).map((c) => [String(c.id), c]));
     const productStats = new Map();
     const clientStats = new Map();
@@ -1082,11 +1087,13 @@ router.get('/details', withStatsDetailsSchema, requireStatsDetailsPermission('co
       const signedTotal = total * sign;
       const signedRemise = remiseUnit * qty * sign;
       const profitSign = getStatsDetailProfitSign(bonType);
-      const profit = profitSign === 0
+      const grossProfit = profitSign === 0
         ? 0
         : ['Charge', 'AvoirCharge'].includes(bonType)
           ? total * profitSign
           : ((unit - costUnit) * qty - remiseUnit * qty) * profitSign;
+      const commercialCommission = commercialShares.byItem.get(`${bonType}:${raw.bonId}:${raw.item_id}`) || 0;
+      const profit = grossProfit - commercialCommission;
       const productLabel = [raw.product_reference, raw.designation].filter(Boolean).join(' - ') || `Produit ${productId}`;
       const productName = raw.designation || productLabel;
       const productClientId = useClientCondition ? realClientId : '__all__';
@@ -1111,6 +1118,7 @@ router.get('/details', withStatsDetailsSchema, requireStatsDetailsPermission('co
         remise: signedRemise,
         total: signedTotal,
         profit,
+        commercialCommission,
         sign,
       };
 
@@ -1519,6 +1527,7 @@ router.get('/chiffre-affaires', async (req, res) => {
       days.add(formatDayKey(date));
     }
 
+    const commercialShares = await getCommercialStats(pool, filterArgs);
     const dailyDataRaw = Array.from(days)
       .map((day) => {
         const v = ventesMap.get(day) || {};
@@ -1550,12 +1559,13 @@ router.get('/chiffre-affaires', async (req, res) => {
         const chargesNet = chargesTotal - avoirsChargeTotal;
         const achatsTotal = roundSafe(cmd.total);
 
-        const profitSansCharges = ventesProfitNet - avoirsProfitNet;
+        const commercialCommission = roundSafe(commercialShares.byDay.get(day));
+        const profitSansCharges = ventesProfitNet - avoirsProfitNet - commercialCommission;
         const profitNetApresCharges = profitSansCharges - chargesNet;
         const chiffreAffairesSansCharges = ventesCA - avoirsCA;
         const chiffreAffaires = chiffreAffairesSansCharges - chargesNet;
-        const chiffreAffairesAchat = ventesProfitNet - avoirsProfitNet - chargesNet;
-        const chiffreAffairesAchatBrut = ventesProfitBrut - avoirsProfitBrut - chargesNet;
+        const chiffreAffairesAchat = profitSansCharges - chargesNet;
+        const chiffreAffairesAchatBrut = ventesProfitBrut - avoirsProfitBrut - chargesNet - commercialCommission;
         const totalRemises = ventesRemises - avoirsRemises;
 
         return {
@@ -1565,6 +1575,7 @@ router.get('/chiffre-affaires', async (req, res) => {
           chiffreAffairesAchat,
           chiffreAffairesAchatBrut,
           profitSansCharges,
+          commercialCommission,
           profitNetApresCharges,
           chiffreAchats: achatsTotal,
           totalVentesFournisseur: roundSafe(vf.ca),
@@ -1688,6 +1699,7 @@ router.get('/chiffre-affaires', async (req, res) => {
       totalChiffreAffaires,
       totalChiffreAffairesSansCharges,
       totalChiffreAffairesAchat,
+      totalCommercialCommission: dailyData.reduce((sum, day) => sum + day.commercialCommission, 0),
       totalChiffreAchats,
       totalVentesFournisseur,
       totalProfitVentesFournisseur,
@@ -1732,7 +1744,7 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
             bc.montant_total AS totalBon,
            (COALESCE(ct_bc.nom_complet, bc.client_nom, '') COLLATE ${UNION_COLLATION}) AS contact_nom,
            (p.designation COLLATE ${UNION_COLLATION}) AS designation,
-            ci.product_id AS product_id,
+            ci.id AS item_id,            ci.product_id AS product_id,
             ${buildVariantIdExpr('ci', 'ps')} AS variant_id,
             ci.unit_id AS unit_id,
            (pv.variant_name COLLATE ${UNION_COLLATION}) AS variant_name,
@@ -1768,7 +1780,7 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
               bs.montant_total AS totalBon,
              (COALESCE(ct_f.nom_complet, ct_bs.nom_complet, '') COLLATE ${UNION_COLLATION}) AS contact_nom,
              (p.designation COLLATE ${UNION_COLLATION}) AS designation,
-              si.product_id AS product_id,
+              si.id AS item_id,              si.product_id AS product_id,
               ${buildVariantIdExpr('si', 'ps')} AS variant_id,
               si.unit_id AS unit_id,
              (pv.variant_name COLLATE ${UNION_COLLATION}) AS variant_name,
@@ -1805,7 +1817,7 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
               o.total_amount AS totalBon,
              (COALESCE(o.customer_name, '') COLLATE ${UNION_COLLATION}) AS contact_nom,
              (COALESCE(oi.product_name, p.designation) COLLATE ${UNION_COLLATION}) AS designation,
-              oi.product_id AS product_id,
+              oi.id AS item_id,              oi.product_id AS product_id,
               COALESCE(oi.variant_id, ps.variant_id) AS variant_id,
               oi.unit_id AS unit_id,
              (COALESCE(oi.variant_name, pv.variant_name) COLLATE ${UNION_COLLATION}) AS variant_name,
@@ -1839,7 +1851,7 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
             ac.montant_total AS totalBon,
            (COALESCE(ct_af.nom_complet, ct_ac.nom_complet, '') COLLATE ${UNION_COLLATION}) AS contact_nom,
            (p.designation COLLATE ${UNION_COLLATION}) AS designation,
-            ai.product_id AS product_id,
+            ai.id AS item_id,            ai.product_id AS product_id,
             ${buildVariantIdExpr('ai', 'ps')} AS variant_id,
             ai.unit_id AS unit_id,
            (pv.variant_name COLLATE ${UNION_COLLATION}) AS variant_name,
@@ -1876,7 +1888,7 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
               ac2.montant_total AS totalBon,
              (COALESCE(ac2.client_nom, '') COLLATE ${UNION_COLLATION}) AS contact_nom,
              (p.designation COLLATE ${UNION_COLLATION}) AS designation,
-              ai2.product_id AS product_id,
+              ai2.id AS item_id,              ai2.product_id AS product_id,
               ${buildVariantIdExpr('ai2', 'ps')} AS variant_id,
               ai2.unit_id AS unit_id,
              (pv.variant_name COLLATE ${UNION_COLLATION}) AS variant_name,
@@ -1911,7 +1923,7 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
               ae.montant_total AS totalBon,
              (COALESCE(ae.customer_name, '') COLLATE ${UNION_COLLATION}) AS contact_nom,
              (p.designation COLLATE ${UNION_COLLATION}) AS designation,
-              i.product_id AS product_id,
+              i.id AS item_id,              i.product_id AS product_id,
                     COALESCE(i.variant_id, ps.variant_id) AS variant_id,
               i.unit_id AS unit_id,
                    (pv.variant_name COLLATE ${UNION_COLLATION}) AS variant_name,
@@ -1946,7 +1958,7 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
          bcmd.montant_total AS totalBon,
         (COALESCE(ct_cmd.nom_complet, '') COLLATE ${UNION_COLLATION}) AS contact_nom,
         (p.designation COLLATE ${UNION_COLLATION}) AS designation,
-         ci.product_id AS product_id,
+         ci.id AS item_id,         ci.product_id AS product_id,
          ci.variant_id AS variant_id,
          ci.unit_id AS unit_id,
          NULL AS variant_name,
@@ -2075,6 +2087,15 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
       salaireMonthTotal = 0;
     }
 
+    const commercialShares = await getCommercialStats(pool, { filterType: 'day', date: selectedDate });
+    for (const line of [...ventesLines, ...avoirsLines]) {
+      const share = commercialShares.byItem.get(`${line.bonType}:${line.bonId}:${line.item_id}`) || 0;
+      const unsignedShare = ['Avoir', 'AvoirComptant'].includes(line.bonType) ? -share : share;
+      if (line.profit != null) line.profit = roundSafe(line.profit) - unsignedShare;
+      if (line.profitBrut != null) line.profitBrut = roundSafe(line.profitBrut) - unsignedShare;
+      line.commercialCommission = unsignedShare;
+    }
+
     const buildCalculs = (lines) => {
       // NOTE: ids can collide across different tables (Comptant/Sortie/Ecommerce/Avoir/etc.).
       // Use a composite key so each document keeps its own header (bonType/bonNumero).
@@ -2114,6 +2135,7 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
           prix_achat: l.prix_achat == null ? undefined : roundSafe(l.prix_achat),
           montant_ligne: itemTotal,
           profit: itemProfit == null ? undefined : itemProfit,
+          commercialCommission: roundSafe(l.commercialCommission),
           remise_unitaire: roundSafe(l.remise_unitaire),
           remise_total: itemRemiseTotal,
           profitBrut: l.profitBrut == null ? undefined : roundSafe(l.profitBrut),

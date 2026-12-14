@@ -71,7 +71,7 @@ export async function saveCommercialProfitPrices(connection, type, bonId, previo
   }
 }
 
-export async function getCommercialProfitReport(db, { commercialId = null, from = null, to = null, page = 1, limit = 100, alertsOnly = false } = {}) {
+export async function getCommercialProfitReport(db, { commercialId = null, from = null, to = null, page = 1, limit = 100, alertsOnly = false, allLines = false, statsOnly = false } = {}) {
   const lines = [];
   for (const [type, doc] of Object.entries(COMMERCIAL_PROFIT_DOCUMENTS)) {
     const defaultOwner = "COALESCE(b.commercial_profit_owner_id, CASE WHEN creator.role='Commercial' THEN b.created_by END)";
@@ -82,6 +82,7 @@ export async function getCommercialProfitReport(db, { commercialId = null, from 
     const originJoins = doc.direction === -1 ? `LEFT JOIN bons_sortie origin_sortie ON b.bon_origine_type='sortie' AND origin_sortie.id=b.bon_origine_id
       LEFT JOIN bons_comptant origin_cash ON b.bon_origine_type='comptant' AND origin_cash.id=b.bon_origine_id LEFT JOIN employees origin_creator ON origin_creator.id=origin_cash.created_by` : '';
     const clauses = [`${owner} IS NOT NULL`, "LOWER(COALESCE(b.statut,'')) NOT LIKE 'annul%'", "LOWER(COALESCE(b.statut,'')) NOT IN ('supprimé','supprime','refusé','refuse','brouillon')"];
+    if (statsOnly) clauses.push("COALESCE(b.isNotCalculated,0) <> 1", "COALESCE(p.est_service,0) <> 1", "COALESCE(p.rappel_non_calcule,0) <> 1", "LOWER(TRIM(COALESCE(b.statut,''))) IN ('validé','valide','en attente','pending','livré','paye','payé','facturé','appliqué')");
     const params = [];
     if (commercialId) { clauses.push(`${owner}=?`); params.push(commercialId); }
     if (from) { clauses.push('b.date_creation>=?'); params.push(from + ' 00:00:00'); }
@@ -92,7 +93,7 @@ export async function getCommercialProfitReport(db, { commercialId = null, from 
       clauses.push(`(b.bon_origine_id IS NULL OR (b.bon_origine_type='sortie' AND EXISTS (SELECT 1 FROM bons_sortie origin WHERE origin.id=b.bon_origine_id AND LOWER(COALESCE(origin.statut,'')) NOT LIKE 'annul%')) OR (b.bon_origine_type='comptant' AND EXISTS (SELECT 1 FROM bons_comptant origin WHERE origin.id=b.bon_origine_id AND LOWER(COALESCE(origin.statut,'')) NOT LIKE 'annul%')))`);
     }
     const [rows] = await db.query(`SELECT i.id, i.product_id, i.variant_id, i.unit_id, i.quantite quantity, i.prix_unitaire, i.total net_total, i.remise_pourcentage, i.remise_montant,
-      i.commercial_base_price, i.commercial_unit_factor, b.id bon_id, b.date_creation, b.statut,
+      i.commercial_base_price, i.commercial_unit_factor, b.id bon_id, b.date_creation, DATE_FORMAT(b.date_creation,'%Y-%m-%d') stats_day, b.statut,
       ${owner} commercial_id, commercial.nom_complet commercial_name,
       p.designation, v.variant_name, COALESCE(u.unit_name,p.base_unit) unit_name,
       COALESCE(v.prix_achat,p.prix_achat) purchase_price, u.product_id unit_product_id, u.conversion_factor, u.is_default
@@ -107,11 +108,12 @@ export async function getCommercialProfitReport(db, { commercialId = null, from 
       const key = JSON.stringify([row.bon_id, row.product_id, row.variant_id || 0, row.unit_id || 0,
         row.commercial_base_price, row.commercial_unit_factor, Number(row.prix_unitaire), Number(row.remise_pourcentage || 0), Number(row.remise_montant || 0)]);
       const previous = economicLines.get(key);
-      if (!previous) economicLines.set(key, { ...row, quantity: Number(row.quantity), net_total: Number(row.net_total), source_line_count: 1 });
+      if (!previous) economicLines.set(key, { ...row, quantity: Number(row.quantity), net_total: Number(row.net_total), source_line_count: 1, source_rows: [{ id: row.id, quantity: Number(row.quantity), net_total: Number(row.net_total) }] });
       else {
         previous.quantity = Number((previous.quantity + Number(row.quantity)).toFixed(12));
         previous.net_total = Number((previous.net_total + Number(row.net_total)).toFixed(12));
         previous.source_line_count++;
+        previous.source_rows.push({ id: row.id, quantity: Number(row.quantity), net_total: Number(row.net_total) });
       }
     }
     for (const row of economicLines.values()) {
@@ -126,7 +128,7 @@ export async function getCommercialProfitReport(db, { commercialId = null, from 
         product_id: row.product_id, variant_id: row.variant_id, designation: row.designation, variant_name: row.variant_name,
         unit_name: row.unit_name, quantity: Number(row.quantity), net_total: Number(row.net_total), date_creation: row.date_creation, statut: row.statut,
         commercial_id: Number(row.commercial_id), commercial_name: row.commercial_name, base_price: base, frozen_reference: frozen,
-        direction: doc.direction, commission, ...priceDetails });
+        direction: doc.direction, movement: roundCommercialMoney(Number(row.net_total) * doc.direction), commission, ...priceDetails, ...(allLines ? { sources: row.source_rows, stats_day: row.stats_day } : {}) });
     }
   }
   lines.sort((a, b) => new Date(b.date_creation) - new Date(a.date_creation) || b.bon_id - a.bon_id || b.item_id - a.item_id);
@@ -138,9 +140,9 @@ export async function getCommercialProfitReport(db, { commercialId = null, from 
   }
   const selected = alertsOnly ? alerts : lines;
   return {
-    rate: 0.2, calculated_at: new Date().toISOString(), summary: { commission: roundCommercialMoney(lines.reduce((sum, line) => sum + (line.commission ?? 0), 0)), lines: lines.length,
+    rate: 0.2, calculated_at: new Date().toISOString(), summary: { movement: roundCommercialMoney(lines.reduce((sum, line) => sum + line.movement, 0)), commission: roundCommercialMoney(lines.reduce((sum, line) => sum + (line.commission ?? 0), 0)), lines: lines.length,
       negative_count: alerts.length, missing_base_count: lines.filter(line => line.commission == null).length, legacy_count: lines.filter(line => !line.frozen_reference && line.commission != null).length },
     commercials: [...byCommercial.values()].map(row => ({ ...row, commission: roundCommercialMoney(row.commission) })),
-    lines: selected.slice((page - 1) * limit, page * limit), total: selected.length, page, limit,
+    lines: allLines ? selected : selected.slice((page - 1) * limit, page * limit), total: selected.length, page, limit,
   };
 }

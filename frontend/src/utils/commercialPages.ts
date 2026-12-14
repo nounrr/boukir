@@ -9,5 +9,5 @@ const COMMERCIAL_CREATE = /^\/bons\/create\/(Commercial|Comptant|Avoir|Charge)$/
 
 export const isCommercialPage = (path: string) => {
   const page = path.split('?')[0];
-  return COMMERCIAL_PAGES.includes(page) || COMMERCIAL_CREATE.test(page);
+  return COMMERCIAL_PAGES.includes(page) || COMMERCIAL_CREATE.test(page) || /^\/bons\/edit\/Commercial\/\d+$/.test(page);
 };
