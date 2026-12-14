@@ -56,8 +56,10 @@ router.get('/', requireEmployeePagePermission('view'), async (req, res, next) =>
     if (req.user?.role !== 'PDG') {
       rows.forEach((employee) => {
         if (!normalizeEmployeePagePermissions(req.user).salary_details) employee.salaire = null;
-        employee.bon_plafond_autorisations = null;
-        employee.bon_client_bloque_autorisations = null;
+        if (!hasFullEmployeeAccess(req.user)) {
+          employee.bon_plafond_autorisations = null;
+          employee.bon_client_bloque_autorisations = null;
+        }
       });
     }
     res.json(rows);
@@ -259,8 +261,10 @@ router.get('/:id(\\d+)', requireEmployeePagePermission('view', 'id'), async (req
     if (!emp) return res.status(404).json({ message: 'Employé introuvable' });
     if (req.user?.role !== 'PDG' && Number(req.user?.id) !== id) {
       if (!normalizeEmployeePagePermissions(req.user).salary_details) emp.salaire = null;
-      emp.bon_plafond_autorisations = null;
-      emp.bon_client_bloque_autorisations = null;
+      if (!hasFullEmployeeAccess(req.user)) {
+        emp.bon_plafond_autorisations = null;
+        emp.bon_client_bloque_autorisations = null;
+      }
     }
     res.json(emp);
   } catch (err) { next(err); }

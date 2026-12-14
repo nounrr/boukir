@@ -30,6 +30,10 @@ export const employeeDocsApi = api.injectEndpoints({
       query: ({ employe_id, ...body }) => ({ url: `/documents/employees/${employe_id}`, method: 'POST', body }),
       invalidatesTags: (_r, _e, { employe_id }) => [{ type: 'EmployeeDoc', id: employe_id }],
     }),
+    updateEmployeeDoc: builder.mutation<EmployeeDoc, { employe_id: number; id: number; path?: string; type_doc_id?: number | null }>({
+      query: ({ employe_id, id, ...body }) => ({ url: `/documents/employees/${employe_id}/${id}`, method: 'PUT', body }),
+      invalidatesTags: (_r, _e, { employe_id }) => [{ type: 'EmployeeDoc', id: employe_id }],
+    }),
     deleteEmployeeDoc: builder.mutation<void, { employe_id: number; id: number }>({
       query: ({ employe_id, id }) => ({ url: `/documents/employees/${employe_id}/${id}`, method: 'DELETE' }),
       invalidatesTags: (_r, _e, { employe_id }) => [{ type: 'EmployeeDoc', id: employe_id }],
@@ -44,5 +48,6 @@ export const {
   useDeleteDocumentTypeMutation,
   useGetEmployeeDocsQuery,
   useCreateEmployeeDocMutation,
+  useUpdateEmployeeDocMutation,
   useDeleteEmployeeDocMutation,
 } = employeeDocsApi;
