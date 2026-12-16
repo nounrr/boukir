@@ -1,17 +1,20 @@
 import { api } from './apiSlice';
 import type { Bon } from '../../types';
+import { commercialDocumentTab, type CommercialDocumentTab } from '../../utils/commercialBonTabs';
 
 // Shared union for bon-like types
 type AnyBonType = 'Commande' | 'Sortie' | 'Comptant' | 'Charge' | 'AvoirCharge' | 'Devis' | 'Avoir' | 'AvoirFournisseur' | 'AvoirComptant' | 'AvoirEcommerce' | 'Vehicule' | 'Ecommerce';
-type PagedBonType = AnyBonType | 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur';
+type PagedBonType = AnyBonType | CommercialDocumentTab | 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur';
 
 const normalizeBonType = (type: PagedBonType): AnyBonType => {
+  const commercialTab = commercialDocumentTab(type);
+  if (commercialTab) return commercialTab.type;
   if (type === 'Commercial') return 'Sortie';
   if (type === 'ChargeNonPaye') return 'Charge';
   if (type === 'ComptantNonPaye') return 'Comptant';
   if (type === 'VendreFournisseur') return 'Sortie';
   if (type === 'AvoirVendreFournisseur') return 'Avoir';
-  return type;
+  return type as AnyBonType;
 };
 
 const getBonTagType = (type: PagedBonType) => {
@@ -27,6 +30,7 @@ type PagedBonsArgs = {
   status?: string;
   sortBy?: 'numero' | 'date' | 'contact' | 'montant';
   sortDir?: 'asc' | 'desc';
+  bonOrigin?: 'commercial' | 'standard';
   paymentState?: 'paid' | 'unpaid' | 'vendre_fournisseur' | 'normal_sortie' | 'commercial' | 'normal_avoir_client';
   vehiculeId?: number | 'unassigned';
   dateFrom?: string;
@@ -384,8 +388,9 @@ export const bonsApi = api.injectEndpoints({
 
     getBonsByTypePaged: builder.query<PagedBonsResponse, PagedBonsArgs>({
       query: ({ type, paymentState, ...params }) => {
-        let backendType: AnyBonType = type as AnyBonType;
-        let resolvedPaymentState = paymentState;
+        const commercialTab = commercialDocumentTab(type);
+        let backendType: AnyBonType = normalizeBonType(type);
+        let resolvedPaymentState = paymentState ?? commercialTab?.paymentState;
 
         if (type === 'Commercial') {
           backendType = 'Sortie';
@@ -408,6 +413,7 @@ export const bonsApi = api.injectEndpoints({
           url: `/bons/paged/${backendType}`,
           params: {
             ...params,
+            ...(commercialTab ? { bonOrigin: 'commercial' } : {}),
             ...(resolvedPaymentState ? { paymentState: resolvedPaymentState } : {}),
           },
         };
@@ -473,7 +479,7 @@ export const bonsApi = api.injectEndpoints({
         return response;
       },
       providesTags: (result, _error, { type }) => {
-        let actual: any = type;
+        let actual: any = normalizeBonType(type);
         if (type === 'Commercial') actual = 'Sortie';
         else if (type === 'ChargeNonPaye') actual = 'Charge';
         else if (type === 'ComptantNonPaye') actual = 'Comptant';

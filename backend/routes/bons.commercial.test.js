@@ -76,3 +76,44 @@ test('other roles receive the commercial creator marker on cash bons, charges an
   }
   assert.ok(statements.length > 9);
 });
+
+test('separate commercial tabs apply origin to both counts and paginated rows for PDG and managers', async t => {
+  const statements = [];
+  t.mock.method(pool, 'query', async (sql, values = []) => {
+    if (/SHOW COLUMNS|information_schema/.test(sql)) return [[{ Field: 'existing', COLUMN_NAME: 'existing' }]];
+    if (/^CREATE TABLE/i.test(sql.trim())) return [[]];
+    statements.push({ sql, values });
+    if (/COUNT\(\*\) AS total/.test(sql)) return [[{ total: 61 }]];
+    if (/FROM livraisons/.test(sql)) return [[]];
+    if (/SELECT b\.\*/.test(sql)) return [[]];
+    assert.fail(sql);
+  });
+  const { default: router } = await import('./bons.js');
+  const app = express();
+  app.use((req, _res, next) => { req.user = { id: 11, role: req.headers['x-role'] || 'PDG', is_commercial_account: req.headers['x-own'] === '1' }; next(); });
+  app.use(router);
+  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const request = (type, query, role, own = false) => fetch(`http://127.0.0.1:${server.address().port}/paged/${type}?${query}`, { headers: { 'x-role': role, 'x-own': own ? '1' : '0' } });
+  for (const role of ['PDG', 'Manager', 'ManagerPlus']) for (const type of ['Comptant', 'Charge', 'Avoir', 'AvoirComptant', 'AvoirCharge']) for (const origin of ['commercial', 'standard']) {
+    statements.length = 0;
+    const response = await request(type, `bonOrigin=${origin}&paymentState=unpaid&page=2&limit=30`, role);
+    assert.equal(response.status, 200); const result = await response.json();
+    assert.equal(result.pagination.total, 61); assert.equal(result.pagination.page, 2);
+    const queries = statements.filter(row => /COUNT\(\*\) AS total|SELECT b\.\*/.test(row.sql));
+    assert.equal(queries.length, 2);
+    for (const { sql } of queries) {
+      assert.match(sql, /origin_creator\.id=b\.created_by AND origin_creator\.role='Commercial'/);
+      if (origin === 'standard') assert.match(sql, /NOT EXISTS \(SELECT 1 FROM employees origin_creator/);
+      else assert.doesNotMatch(sql, /NOT EXISTS \(SELECT 1 FROM employees origin_creator/);
+      if (type === 'Comptant' || type === 'Charge') assert.match(sql, /COALESCE\(b.non_paye, 0\) = 1/);
+    }
+    assert.deepEqual(queries.find(row => /SELECT b\.\*/.test(row.sql)).values.slice(-2), [30, 30]);
+  }
+  statements.length = 0;
+  assert.equal((await request('Comptant', 'bonOrigin=commercial', 'Employé', true)).status, 200);
+  for (const row of statements.filter(row => /COUNT\(\*\) AS total|SELECT b\.\*/.test(row.sql))) {
+    assert.match(row.sql, /b.created_by = \?/); assert.ok(row.values.includes(11));
+  }
+  assert.equal((await request('Comptant', 'bonOrigin=invalid', 'PDG')).status, 400);
+});

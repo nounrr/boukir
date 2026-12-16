@@ -1,6 +1,7 @@
 import {useGetEmployeeBonsAccessQuery} from '../../store/api/employeeBonsApi';
 import { useGetPurchasePriceReviewAccessQuery } from '../../store/api/purchasePriceReviewsApi';
 import { useGetFacturesAccessQuery } from '../../store/api/facturesApi';
+import { useGetGestionFacturesAccessQuery } from '../../store/api/gestionFacturesApi';
 import { useGetProjetsAccessQuery } from '../../store/api/projetsApi';
 import React from 'react';
 import { NavLink } from 'react-router-dom';
@@ -98,6 +99,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
   };
   const { user } = useAuth();
   const { data: factureAccess } = useGetFacturesAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
+  const { data: gestionFacturesAccess } = useGetGestionFacturesAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
   const {data:employeeBonsAccess}=useGetEmployeeBonsAccessQuery(undefined,{skip:!user?.role,refetchOnFocus:true});
   const { data: projetAccess } = useGetProjetsAccessQuery(undefined, { skip: !user?.role, pollingInterval: 30000, refetchOnFocus: true });
   const { data: deliveryAccess } = useDeliveryAccessQuery(undefined, { skip: !user, pollingInterval: 30000, refetchOnFocus: true });
@@ -136,6 +138,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
         { name: 'Notes & tâches PDG', href: '/pdg-board', icon: ListTodo, show: user?.role === 'PDG' },
         { name: 'Projets', href: '/projets', icon: FolderKanban, show: projetAccess?.allowed === true },
         { name: 'Factures', href: '/factures', icon: FileText, show: factureAccess?.allowed === true },
+        { name: 'Gestion factures', href: '/gestion-factures', icon: FileText, show: gestionFacturesAccess?.allowed === true },
         { name: 'Mes Informations', href: '/employee/self', icon: Users, show: !isChefChauffeur && ['Employé', 'Commercial'].includes(user?.role || '') },
       ],
     },

@@ -1,3 +1,4 @@
+import { COMMERCIAL_DOCUMENT_TABS, commercialDocumentTab, commercialBonOrigin, type CommercialDocumentTab } from '../utils/commercialBonTabs';
 import { getBonTypeLabel, getCommercialBonLabel } from '../../../shared/bonCommercialLabel.js';
 import { canPerformOperation } from '../utils/operationPermissions';
 import ChargePaymentsModal from '../components/ChargePaymentsModal';
@@ -91,9 +92,10 @@ import { canEditOwnCommercialBon } from '../utils/commercialBonPermissions';
 const ACTION_ICON_SIZE = 24; // increased from 20 per user request
 const VehicleConsumptionCharts = lazy(() => import('../components/VehicleConsumptionCharts'));
 
-type BonTabKey = 'Commercial' | 'Commande' | 'Sortie' | 'VendreFournisseur' | 'Comptant' | 'ComptantNonPaye' | 'Charge' | 'ChargeNonPaye' | 'AvoirCharge' | 'Avoir' | 'AvoirVendreFournisseur' | 'AvoirComptant' | 'AvoirFournisseur' | 'AvoirEcommerce' | 'Devis' | 'Vehicule' | 'Ecommerce';
+type BonTabKey = CommercialDocumentTab | 'Commercial' | 'Commande' | 'Sortie' | 'VendreFournisseur' | 'Comptant' | 'ComptantNonPaye' | 'Charge' | 'ChargeNonPaye' | 'AvoirCharge' | 'Avoir' | 'AvoirVendreFournisseur' | 'AvoirComptant' | 'AvoirFournisseur' | 'AvoirEcommerce' | 'Devis' | 'Vehicule' | 'Ecommerce';
 
 const BON_TAB_LABELS: Record<BonTabKey, string> = {
+  ...Object.fromEntries(Object.entries(COMMERCIAL_DOCUMENT_TABS).map(([key, value]) => [key, value.label])) as Record<CommercialDocumentTab, string>,
   Commercial: 'Bon commercial',
   Commande: 'Bon de Commande',
   Sortie: 'Bon de Sortie',
@@ -119,6 +121,7 @@ type BonTabColor = {
 };
 
 const BON_TAB_COLORS: Record<BonTabKey, BonTabColor> = {
+  ...Object.fromEntries(Object.keys(COMMERCIAL_DOCUMENT_TABS).map(key => [key, { active: 'border-indigo-700 bg-indigo-700 text-white shadow-sm', inactive: 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100' }])) as Record<CommercialDocumentTab, BonTabColor>,
   Commercial: { active: 'border-indigo-700 bg-indigo-700 text-white shadow-sm', inactive: 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100' },
   Commande: {
     active: 'border-blue-600 bg-blue-600 text-white shadow-sm',
@@ -197,9 +200,11 @@ const COMMERCIAL_TABS: { key: BonTabKey; label: string }[] = [
   { key: 'Charge', label: 'Charge commercial' },
 ];
 
-const normalizeBonTab = (tab: BonTabKey): Exclude<BonTabKey, 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur'> => (
-  tab === 'Commercial' ? 'Sortie' : tab === 'ChargeNonPaye' ? 'Charge' : tab === 'ComptantNonPaye' ? 'Comptant' : tab === 'VendreFournisseur' ? 'Sortie' : tab === 'AvoirVendreFournisseur' ? 'Avoir' : tab
-);
+const normalizeBonTab = (tab: BonTabKey): Exclude<BonTabKey, CommercialDocumentTab | 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur'> => {
+  const commercialTab = commercialDocumentTab(tab);
+  if (commercialTab) return commercialTab.type;
+  return tab === 'Commercial' ? 'Sortie' : tab === 'ChargeNonPaye' ? 'Charge' : tab === 'ComptantNonPaye' ? 'Comptant' : tab === 'VendreFournisseur' ? 'Sortie' : tab === 'AvoirVendreFournisseur' ? 'Avoir' : tab as Exclude<BonTabKey, CommercialDocumentTab | 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur'>;
+};
 
 const isComptantPaymentPending = (bon: {
   non_paye?: boolean | number | string | null;
@@ -264,8 +269,9 @@ const BonsPage = () => {
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [selectedBon, setSelectedBon] = useState<any>(null);
   const effectiveCurrentTab = normalizeBonTab(currentTab);
-  const isUnpaidComptantTab = currentTab === 'ComptantNonPaye';
-  const isComptantTab = effectiveCurrentTab === 'Comptant';
+  const isUnpaidComptantTab = currentTab === 'ComptantNonPaye' || currentTab === 'ComptantCommercialNonPaye';
+  const isUnpaidChargeTab = currentTab === 'ChargeNonPaye' || currentTab === 'ChargeCommercialNonPaye';
+  const isCommercialDocumentTab = Boolean(commercialDocumentTab(currentTab));
   const showContactRefCol = effectiveCurrentTab !== 'Comptant' && effectiveCurrentTab !== 'Vehicule';
   const contactRefColOffset = showContactRefCol ? 1 : 0;
   const currentTabLabel = BON_TAB_LABELS[currentTab];
@@ -496,17 +502,18 @@ const BonsPage = () => {
     setSortDirection(next.sortDirection === 'asc' ? 'asc' : 'desc');
     setCurrentPage(1);
   };
-  const backendPaymentState = currentTab === 'Commercial' ? 'commercial' : currentTab === 'Sortie'
+  const backendBonOrigin = commercialBonOrigin(currentTab, isCommercialUser);
+  const backendPaymentState = commercialDocumentTab(currentTab)?.paymentState ?? (currentTab === 'Commercial' ? 'commercial' : currentTab === 'Sortie'
     ? 'normal_sortie'
     : currentTab === 'Avoir'
       ? 'normal_avoir_client'
       : (currentTab === 'Comptant' || currentTab === 'Charge')
         ? 'paid'
-        : undefined;
+        : undefined);
 
   // RTK Query hooks
   // Load only the current tab from the backend with server-side pagination/search.
-  const { data: lastBonsResponse, currentData, isLoading, isFetching, refetch: refetchBons } = useGetBonsByTypePagedQuery({
+  const { currentData, isLoading, isFetching, refetch: refetchBons } = useGetBonsByTypePagedQuery({
     type: currentTab,
     page: currentPage,
     limit: itemsPerPage,
@@ -515,15 +522,15 @@ const BonsPage = () => {
     sortBy: backendSortBy,
     sortDir: sortDirection,
     paymentState: backendPaymentState,
+    bonOrigin: backendBonOrigin,
     vehiculeId: effectiveCurrentTab === 'Vehicule' && unassignedVehicleOnly ? 'unassigned' : undefined,
     dateFrom: advancedFilters.dateFrom || undefined,
     dateTo: advancedFilters.dateTo || undefined,
     amountMin: advancedFilters.amountMin || undefined,
     amountMax: advancedFilters.amountMax || undefined,
   }, { skip: (currentTab === 'Commercial' && !isPdg && !isCommercialUser) || (isCommercialUser && !COMMERCIAL_TABS.some(tab => tab.key === currentTab)) });
-  const requiresCurrentBons = effectiveCurrentTab === 'Sortie' || isComptantTab || effectiveCurrentTab === 'Vehicule';
-  const bonsResponse = requiresCurrentBons ? currentData : lastBonsResponse;
-  const bonsLoading = isLoading || (requiresCurrentBons && isFetching && !currentData);
+  const bonsResponse = currentData;
+  const bonsLoading = isLoading || (isFetching && !currentData);
   const bons = bonsResponse?.data || [];
   const bonsPagination = bonsResponse?.pagination;
   // Les lignes des bons contiennent déjà variante, unité choisie et unité de base.
@@ -1616,7 +1623,7 @@ const BonsPage = () => {
   // et certains endpoints ne renvoyaient pas `type`.
   // Garder les bons dans leur onglet selon leur état de paiement, même annulés.
   const sortedBons = useMemo(() => {
-    if (currentTab === 'ComptantNonPaye' || currentTab === 'ChargeNonPaye') {
+    if (isUnpaidComptantTab || isUnpaidChargeTab) {
       return bons.filter(isBonComptantNonPaye);
     }
     return bons;
@@ -1690,7 +1697,7 @@ const BonsPage = () => {
       if (aValue > bValue) return sortDirection === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [bons, currentTab]);
+  }, [bons, currentTab, isUnpaidComptantTab, isUnpaidChargeTab]);
 
   // Pagination
   const totalItems = bonsPagination?.total ?? sortedBons.length;
@@ -1756,7 +1763,7 @@ const BonsPage = () => {
   }, [currentPage, currentTab, itemsPerPage, searchInput, searchTerm, sortDirection, sortField, statusFilter, unassignedVehicleOnly]);
 
   const refreshFirstBonsPageAfterCreate = useCallback(() => {
-    if (currentTab === 'ComptantNonPaye' || currentTab === 'ChargeNonPaye') {
+    if (isUnpaidComptantTab || isUnpaidChargeTab) {
       pendingListRestoreRef.current = getCurrentListState();
       void refetchBons().finally(() => {
         window.setTimeout(() => {
@@ -1786,7 +1793,7 @@ const BonsPage = () => {
     }
 
     safeRefetchProducts();
-  }, [currentPage, currentTab, getCurrentListState, refetchBons, safeRefetchProducts]);
+  }, [currentPage, currentTab, getCurrentListState, refetchBons, safeRefetchProducts, isUnpaidComptantTab, isUnpaidChargeTab]);
 
   const refreshBonsPageKeepingPosition = useCallback(() => {
     pendingListRestoreRef.current = getCurrentListState();
@@ -2269,6 +2276,7 @@ const BonsPage = () => {
   const tabs = useMemo(() => {
     // Compte commercial : uniquement ses bons commerciaux, ses avoirs et ses charges.
     if (isCommercialUser) return COMMERCIAL_TABS;
+    const commercialTabs = Object.entries(COMMERCIAL_DOCUMENT_TABS).map(([key, value]) => ({ key, label: value.label }));
     const base = [
       { key: 'Commande', label: 'Bon de Commande' },
       { key: 'Sortie', label: 'Bon de Sortie' },
@@ -2276,13 +2284,16 @@ const BonsPage = () => {
       { key: 'VendreFournisseur', label: 'Vendre fournisseur' },
       { key: 'Comptant', label: 'Bon Comptant' },
       { key: 'ComptantNonPaye', label: 'Bon Comptant non payé' },
+      ...commercialTabs.filter(tab => tab.key.startsWith('Comptant')),
       { key: 'Charge', label: 'Bon Charge' },
       { key: 'ChargeNonPaye', label: 'Charges non payées' },
       { key: 'AvoirCharge', label: 'Avoir Charge' },
+      ...commercialTabs.filter(tab => tab.key.startsWith('Charge') || tab.key === 'AvoirChargeCommercial'),
       { key: 'Vehicule', label: 'Bon Véhicule' },
       { key: 'Avoir', label: 'Avoir Client' },
       { key: 'AvoirVendreFournisseur', label: 'Avoir vendre fournisseur' },
       { key: 'AvoirComptant', label: 'Avoir Comptant' },
+      ...commercialTabs.filter(tab => tab.key === 'AvoirCommercial' || tab.key === 'AvoirComptantCommercial'),
       { key: 'AvoirFournisseur', label: 'Avoir Fournisseur' },
       { key: 'AvoirEcommerce', label: 'Avoir Ecommerce' },
       { key: 'Ecommerce', label: 'Bon Ecommerce' },
@@ -2355,6 +2366,7 @@ const BonsPage = () => {
           sortBy: backendSortBy,
           sortDir: sortDirection,
           paymentState: backendPaymentState,
+          bonOrigin: backendBonOrigin,
         },
         (draft: any) => {
           const row = draft?.data?.find((bon: any) => Number(bon.id) === Number(bonPatch.id));
@@ -2364,6 +2376,7 @@ const BonsPage = () => {
     );
   }, [
     backendPaymentState,
+    backendBonOrigin,
     backendSortBy,
     backendStatus,
     currentPage,
@@ -2664,7 +2677,7 @@ const BonsPage = () => {
 
   const openEditPage = (bon: any) => {
     if (!canEditOwnCommercialBon(currentUser, bon) && !canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(String(bon.type || effectiveCurrentTab)) ? 'charge_modifier' : 'bon_modifier')) { showError('Modification non autorisée.'); return; }
-    navigate(`/bons/edit/${currentTab}/${bon.id}`, {
+    navigate(`/bons/edit/${isCommercialDocumentTab ? effectiveCurrentTab : currentTab}/${bon.id}`, {
       state: {
         initialValues: bon,
         returnTab: currentTab,
@@ -2975,7 +2988,7 @@ const BonsPage = () => {
               <span className="hidden sm:inline">Scanner</span>
               <span className="absolute -right-1.5 -top-1.5 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white group-hover:animate-ping" aria-hidden="true" />
             </button>
-            {!isChefChauffeur && (
+            {!isChefChauffeur && !isCommercialDocumentTab && (
               <button
                 disabled={!canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(effectiveCurrentTab) ? 'charge_creer' : 'bon_creer')}
                 onClick={handleAddNew}
@@ -3588,7 +3601,7 @@ const BonsPage = () => {
                         {(() => {
                           const bonReste = parseMontantNumber((bon as any)?.reste);
                           const bonPaye = getComptantPaidAmount(bon);
-                          if (currentTab !== 'ComptantNonPaye' || bonReste <= 0) return null;
+                          if (!isUnpaidComptantTab || bonReste <= 0) return null;
                           return (
                             <div className="mt-1 space-y-0.5 text-xs">
                               <div className="font-semibold text-emerald-700">

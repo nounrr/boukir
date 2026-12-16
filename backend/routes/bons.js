@@ -7,6 +7,7 @@ import { forbidRoles } from '../middleware/auth.js';
 import { blockedClientPayload, findBlockedClient } from '../utils/contactBlock.js';
 import { parseSaisieUpdate } from '../utils/bonSaisie.js';
 import { attachContactHistoryModification } from '../utils/contactHistoryModification.js';
+import { commercialBonOriginFilter } from '../utils/commercialBonOrigin.js';
 
 const router = express.Router();
 router.use(async (req, res, next) => {
@@ -966,6 +967,9 @@ router.get('/paged/:type', async (req, res) => {
     const whereParts = [];
     const params = [];
 
+    const originFilter = commercialBonOriginFilter(type, req.query.bonOrigin);
+    if (originFilter) whereParts.push(originFilter);
+
     if (cfg.baseWhere) {
       whereParts.push(cfg.baseWhere);
     }
@@ -1163,6 +1167,7 @@ router.get('/paged/:type', async (req, res) => {
       },
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error('GET /bons/paged/:type error:', error);
     res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message, code: error?.code });
   }

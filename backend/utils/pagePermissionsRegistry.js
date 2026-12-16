@@ -1,6 +1,7 @@
 import { OPERATION_PERMISSION_GROUPS, ensureOperationPermissionSchema } from './operationPermissions.js';
 import {ensureEmployeeBonsSchema} from './employeeBons.js';
 import { ensureFactureSchema } from './factures.js';
+import { ensureGestionFacturesPermissionSchema } from './gestionFacturesPermissions.js';
 import { ensureProjetPermissionSchema } from './projetPermissions.js';
 import pool from '../db/pool.js';
 import { normalizePermissionFlag } from './clientCollaborationPermissions.js';
@@ -41,6 +42,11 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
     key: 'factures', label: 'Factures', page: 'Factures', href: '/factures',
     description: 'Factures clients : fichiers, montants, mois et échéances.',
     permissions: [{ key: 'view', column: 'acces_factures', label: 'Accéder à la page Factures', description: 'Consulter, joindre et modifier les factures clients.' }],
+  },
+  {
+    key: 'gestion_factures', label: 'Gestion factures', page: 'Gestion factures', href: '/gestion-factures',
+    description: 'Sociétés de facturation, tiers, documents, PDF et statistiques. La validation et l’annulation des factures et avoirs modifient le stock existant.',
+    permissions: [{ key: 'manage', column: 'acces_gestion_factures', label: 'Gérer la facturation des sociétés', description: 'Créer les sociétés et tiers, éditer, valider et annuler les factures et avoirs ; gérer les devis et bons de livraison.' }],
   },
   {
     key: 'projets', label: 'Projets', page: 'Projets', href: '/projets',
@@ -414,6 +420,7 @@ export async function ensurePagePermissionSchema(db = pool) {
   )`);
   await ensureEmployeeBonsSchema(db);
   await ensureFactureSchema(db);
+  await ensureGestionFacturesPermissionSchema(db);
   await ensureProjetPermissionSchema(db);
   await ensureEmployeePagePermissionSchema(db);
   await ensureChargePermissionSchema(db);
