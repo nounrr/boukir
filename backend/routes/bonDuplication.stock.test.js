@@ -78,12 +78,10 @@ test('HTTP quote transformations and sale duplications deduct product, variant a
     assert.equal(result.status, 201, `${target}: ${JSON.stringify(result.body)}`);
     assertStock();
   }
-  // A quote turned into a purchase gives a pending bon de commande: no stock until it is validated.
-  statements.length = 0;
   const purchase = await call('/devis/9/transform', { target: 'commande', fournisseur_id: 8, created_by: 1 });
   assert.equal(purchase.status, 200);
-  assert.ok(!statements.some(row => row.sql.startsWith('UPDATE products') || row.sql.startsWith('UPDATE product_variants')), 'pending purchase moves no stock');
-  assert.ok(statements.some(row => row.sql.startsWith('UPDATE bons_commande SET stock_applique = 0')));
+  assert.deepEqual(statements.find(row => row.sql.startsWith('UPDATE products')).params.slice(0,2),[1,4]);
+  assert.deepEqual(statements.find(row => row.sql.startsWith('UPDATE product_variants')).params.slice(0,2),[7,2]);
   failStock = true;
   const failure = await call('/devis/9/transform', { target: 'sortie', created_by: 1 });
   assert.equal(failure.status, 500);

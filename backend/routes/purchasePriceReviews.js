@@ -59,7 +59,7 @@ for (const action of ['apply','dismiss']) {
     try {
       validateReviewSelection(req.body?.items,action==='apply');
       connection=await pool.getConnection();await connection.beginTransaction();
-      const count=await decidePurchasePriceReviews(connection,req.body.items,req.user.id,action==='apply');
+      const count=await decidePurchasePriceReviews(connection,req.body.items,req.user.id,action==='apply',{allowWholesaleEdit:req.user.role==='PDG'});
       await connection.commit();res.json({success:true,count});
     } catch(error) {
       if(connection) await connection.rollback();

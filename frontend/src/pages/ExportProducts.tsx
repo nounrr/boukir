@@ -1,4 +1,5 @@
-import { filterInternalPriceFields, isInternalPriceField } from '../utils/internalPrices';
+import { useAuth } from '../hooks/redux';
+import { filterInternalPriceFields, isInternalPriceField, isPdgOnlyPriceField } from '../utils/internalPrices';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import { useState } from 'react';
 import * as XLSX from 'xlsx';
@@ -20,6 +21,7 @@ type Product = {
 };
 
 export default function ExportProducts() {
+  const isPDG = useAuth().user?.role === 'PDG';
   const showInternalPrices = useCanViewInternalPrices();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
@@ -48,7 +50,7 @@ export default function ExportProducts() {
         kg: p.kg ?? null,
       }));
 
-      const ws = XLSX.utils.json_to_sheet(rows.map((row) => filterInternalPriceFields(row, showInternalPrices)), {
+      const ws = XLSX.utils.json_to_sheet(rows.map((row) => filterInternalPriceFields(row, showInternalPrices, isPDG)), {
         header: [
           'id',
           'designation',
@@ -63,7 +65,7 @@ export default function ExportProducts() {
           'prix_vente_pourcentage',
           'prix_vente',
           'kg',
-        ].filter((key) => showInternalPrices || !isInternalPriceField(key)),
+        ].filter((key) => (isPDG || !isPdgOnlyPriceField(key)) && (showInternalPrices || !isInternalPriceField(key))),
         skipHeader: false,
       });
 

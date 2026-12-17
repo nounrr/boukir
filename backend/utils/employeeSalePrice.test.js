@@ -7,7 +7,7 @@ const employee = { role: 'Employé', type: 'Sortie' };
 const line = (price, extra = {}) => ({ product_id: 1, quantite: 1, prix_unitaire: price, ...extra });
 function database({ products = [{ id: 1, cout_revient: 100, prix_achat: 80 }], variants = [], units = [], averages = [], snapshots = [] } = {}) {
   return { query: async (sql) => {
-    if (sql.includes('JOIN commande_items')) return [averages];
+    if (sql.includes('JOIN inventory_cost_quantities')) return [averages];
     if (sql.includes('FROM products ')) return [products];
     if (sql.includes('FROM product_variants ')) return [variants];
     if (sql.includes('FROM product_units ')) return [units];
@@ -33,6 +33,12 @@ test('other roles and purchase/credit documents are unchanged without database r
   for (const type of ['Commande', 'Avoir', 'AvoirComptant', 'AvoirFournisseur', 'Charge']) {
     assert.equal(await validateEmployeeSalePrices(db, [line(1)], { ...employee, type }), null);
   }
+});
+
+test('Commercial uses the employee minimum selling-price rule', async () => {
+  const error = await validateEmployeeSalePrices(database(), [line(100)], { role: 'Commercial', type: 'Sortie' });
+  assert.equal(error.code, 'EMPLOYEE_MINIMUM_SALE_PRICE');
+  assert.equal(await validateEmployeeSalePrices(database(), [line(103)], { role: 'Commercial', type: 'Sortie' }), null);
 });
 
 test('employee sales and quotes use stored costs despite forged cost/service/detail fields', async () => {

@@ -23,6 +23,7 @@ import { loadStatementLines } from '../../utils/statementLines.js';
 import { sanitizeReturnUrl } from '../../utils/paymentReturn.js';
 import { STATEMENT_UNION_SQL } from '../../utils/statementBalance.js';
 import { orderTracking } from '../../utils/orderTracking.js';
+import { loadEcommerceBonsAccess, loadEcommerceBonsFullAccess } from '../../utils/ecommerceBonPermissions.js';
 
 async function ensureRemiseSchema() {
   try {
@@ -2745,7 +2746,7 @@ router.get('/:id', async (req, res, next) => {
     const { email } = req.query; // Allow guest to fetch by email
 
     const role = req.user?.role != null ? String(req.user.role).trim() : '';
-    const isBackoffice = req.user?.type_compte == null && ['PDG', 'ManagerPlus', 'ChefChauffeur'].includes(role);
+    const isBackoffice = req.user?.type_compte == null && (['PDG', 'ManagerPlus', 'ChefChauffeur'].includes(role) || await loadEcommerceBonsAccess(req.user));
 
     // Get order (+ pickup location if any)
     const [orders] = await pool.query(`
@@ -2982,8 +2983,7 @@ router.put('/:id/status', async (req, res, next) => {
   const connection = await pool.getConnection();
   
   try {
-    const role = req.user?.role != null ? String(req.user.role).trim() : '';
-    const canEdit = role === 'PDG' || role === 'ManagerPlus';
+    const canEdit = await loadEcommerceBonsFullAccess(req.user);
     if (!canEdit) {
       return res.status(403).json({ message: 'Permission refusée' });
     }
@@ -3213,8 +3213,7 @@ router.put('/:id/remises', async (req, res, next) => {
   const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
 
   try {
-    const role = req.user?.role != null ? String(req.user.role).trim() : '';
-    const canEdit = role === 'PDG' || role === 'ManagerPlus';
+    const canEdit = await loadEcommerceBonsFullAccess(req.user);
     if (!canEdit) {
       return res.status(403).json({ message: 'Permission refusée' });
     }

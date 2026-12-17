@@ -1,5 +1,6 @@
 import { getEcommerceCredit, projectEcommerceCredit } from './ecommerceCredit.js';
 import { createHash } from 'node:crypto';
+import { loadEcommerceBonsFullAccess } from './ecommerceBonPermissions.js';
 
 const round = value => Math.round(Number(value) * 100) / 100;
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
@@ -78,7 +79,7 @@ const sameSku = (a, b) => Number(a.product_id) === Number(b.product_id)
 // below share one transaction; schema checks must run before BEGIN.
 export function createEcommerceOrderEditHandler(pool, stock) {
   return async (req, res, next) => {
-    if (!['PDG', 'ManagerPlus'].includes(req.user?.role) || req.user?.type_compte != null) return res.status(403).json({ message: 'Permission refusée.' });
+    if (!(await loadEcommerceBonsFullAccess(req.user))) return res.status(403).json({ message: 'Permission refusée.' });
     let connection;
     try {
       const id = Number(req.params.id);

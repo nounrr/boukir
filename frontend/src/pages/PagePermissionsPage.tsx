@@ -1,5 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import EmployeeExceptionPermissions from '../components/EmployeeExceptionPermissions';
+const AccessSchedulePage = React.lazy(() => import('./AccessSchedulePage'));
+
 import { ExternalLink, Loader2, Search, ShieldCheck, Users } from 'lucide-react';
 
 import {
@@ -39,7 +42,11 @@ const PagePermissionsPage: React.FC = () => {
   const [updatePermissions] = useUpdatePagePermissionsMutation();
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [activeGroupKey, setActiveGroupKey] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const activeGroupKey = params.get('group');
+  const setActiveGroupKey = (key: string) => setParams({ group: key }, { replace: true });
+  const section = params.get('section') || 'permissions';
+  const [permissionSearch, setPermissionSearch] = useState('');
   const [onlyAuthorized, setOnlyAuthorized] = useState(false);
 
   const groups = useMemo(() => data?.groups ?? [], [data?.groups]);
@@ -49,6 +56,8 @@ const PagePermissionsPage: React.FC = () => {
   );
 
   const normalizedSearch = search.trim().toLocaleLowerCase('fr');
+  const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('fr');
+  const visibleGroups = groups.filter(group => normalize([group.label, group.page, ...group.permissions.map(p => p.label)].join(' ')).includes(normalize(permissionSearch.trim())));
 
   const employees = useMemo(() => {
     const list = data?.employees ?? [];
@@ -144,16 +153,24 @@ const PagePermissionsPage: React.FC = () => {
           <ShieldCheck className="h-6 w-6" />
         </span>
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Autorisations par page</h1>
+          <h1 className="text-2xl font-bold text-gray-900">Autorisations</h1>
           <p className="mt-1 text-sm text-gray-600">
-            Choisissez une page, puis accordez ou retirez l'accès employé par employé. Le PDG garde
+            Gérez les accès, les opérations et les exceptions employé par employé. Le PDG garde
             toujours l'accès complet et ne peut pas être modifié ici.
           </p>
         </div>
       </div>
 
-      <div className="mb-5 flex flex-wrap gap-2">
-        {groups.map((group) => {
+      <nav aria-label="Types d’autorisations" className="mb-5 flex flex-wrap gap-2">
+        {[['permissions', 'Accès et opérations'], ['exceptions', 'Exceptions bons et pointage'], ['schedules', 'Horaires d’accès']].map(([key, label]) => <button key={key} type="button" aria-pressed={section === key} disabled={Boolean(savingKey)} onClick={() => setParams(key === 'permissions' ? {} : { section: key }, { replace: true })} className={`rounded-lg border px-4 py-2 text-sm font-semibold ${section === key ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-gray-200 bg-white text-gray-700'}`}>{label}</button>)}
+      </nav>
+      {section === 'exceptions' ? <EmployeeExceptionPermissions /> : section === 'schedules' ? <React.Suspense fallback={<p role="status">Chargement des horaires…</p>}><AccessSchedulePage /></React.Suspense> : <>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <label className="min-w-64 flex-1 text-sm"><span className="sr-only">Rechercher une autorisation</span><input value={permissionSearch} onChange={e => setPermissionSearch(e.target.value)} placeholder="Rechercher une page ou une autorisation…" className="w-full rounded-lg border border-gray-300 p-3" /></label>
+        <span className="text-sm text-gray-500">{groups.length} rubriques · {groups.reduce((total, group) => total + group.permissions.length, 0)} autorisations</span>
+      </div>
+      <div className="mb-5 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {visibleGroups.map((group) => {
           const isActive = group.key === activeGroup.key;
           const count = countForGroup(group);
           return (
@@ -161,6 +178,8 @@ const PagePermissionsPage: React.FC = () => {
               key={group.key}
               type="button"
               onClick={() => setActiveGroupKey(group.key)}
+              disabled={Boolean(savingKey)}
+              aria-pressed={isActive}
               className={`rounded-lg border px-4 py-2 text-left transition-colors ${
                 isActive
                   ? 'border-indigo-400 bg-indigo-50 text-indigo-900'
@@ -176,6 +195,7 @@ const PagePermissionsPage: React.FC = () => {
         })}
       </div>
 
+      {!visibleGroups.length && <p role="status" className="mb-4 text-sm text-gray-500">Aucune autorisation ne correspond à votre recherche.</p>}
       <section className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-col gap-3 border-b border-gray-200 bg-gray-50 px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
@@ -254,9 +274,8 @@ const PagePermissionsPage: React.FC = () => {
                         const value = Boolean(
                           employee.permissions?.[activeGroup.key]?.[permission.key],
                         );
-                        const cellKey = `${employee.id}:${activeGroup.key}.${permission.key}`;
                         const disabled =
-                          employee.verrouille || !applicable || savingKey === cellKey;
+                          employee.verrouille || !applicable || Boolean(savingKey);
                         return (
                           <td key={permission.key} className="px-4 py-3">
                             {employee.verrouille ? (
@@ -301,10 +320,8 @@ const PagePermissionsPage: React.FC = () => {
         )}
       </section>
 
-      <p className="mt-4 text-xs text-gray-500">
-        Les pages d'autorisation existantes restent disponibles et modifient les mêmes données.
-        Une modification faite ici apparaît immédiatement sur ces pages, et l'inverse est vrai.
-      </p>
+      <p className="mt-4 text-xs text-gray-500">Les modifications sont enregistrées immédiatement. Les droits sur les opérations s’appliquent aussi aux requêtes API ; les restrictions de rôle restent en vigueur.</p>
+      </>}
     </div>
   );
 };

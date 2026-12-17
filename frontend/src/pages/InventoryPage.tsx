@@ -391,7 +391,7 @@ const InventoryPage: React.FC = () => {
       });
 
       const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.json_to_sheet(rows.map((row: Record<string, unknown>) => filterInternalPriceFields(row, showInternalPrices)));
+      const ws = XLSX.utils.json_to_sheet(rows.map((row: Record<string, unknown>) => filterInternalPriceFields(row, showInternalPrices, user?.role === 'PDG')));
       XLSX.utils.book_append_sheet(wb, ws, 'Lignes');
 
       const totals = snapshotDetail?.snapshot?.totals || {};
@@ -409,7 +409,7 @@ const InventoryPage: React.FC = () => {
           FilterCategory: filterCategory || '',
         },
       ];
-      const ws2 = XLSX.utils.json_to_sheet(resumeRows.map((row) => filterInternalPriceFields(row, showInternalPrices)));
+      const ws2 = XLSX.utils.json_to_sheet(resumeRows.map((row) => filterInternalPriceFields(row, showInternalPrices, user?.role === 'PDG')));
       XLSX.utils.book_append_sheet(wb, ws2, 'Résumé');
 
       const safeDate = String(selectedSnapshotDate || initialDate).replace(/[^0-9-]/g, '');

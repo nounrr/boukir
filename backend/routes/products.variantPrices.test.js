@@ -11,17 +11,24 @@ test('product creation and edits persist calculated variant costs instead of zer
   let product;
   let variants=[];
   let productUpdate;
+  let variantUpdate;
   function inserted(sql,values) {
     const columns=/INSERT INTO \w+\s*\(([^)]+)\)/.exec(sql)[1].split(',').map(name=>name.trim());
     return Object.fromEntries(columns.map((name,index)=>[name,values[index]]));
   }
   pool.query=async(sql,values=[])=>{
     if (/information_schema|SHOW COLUMNS/i.test(sql)) return [[{COLUMN_NAME:'exists',Field:'exists'}]];
+    if (/INSERT INTO (products|product_variants)\s/.test(sql)) assert.equal((sql.match(/\?/g) || []).length, values.length, 'SQL placeholders must match values');
     if (/INSERT INTO products\s/.test(sql)) {product={...inserted(sql,values),id:1};return [{insertId:1}];}
     if (/INSERT INTO product_variants\s/.test(sql)) {variants.push({...inserted(sql,values),id:variants.length+10});return [{insertId:variants.at(-1).id}];}
     if (/^UPDATE products SET/.test(sql)) {
       const fields=sql.slice('UPDATE products SET '.length,sql.indexOf(' WHERE id')).split(',').map(part=>part.trim().split(' = ')[0]);
       productUpdate=Object.fromEntries(fields.map((field,index)=>[field,values[index]]));return [{affectedRows:1}];
+    }
+    if (/^UPDATE product_variants\s+SET variant_name/.test(sql)) {
+      const columns = [...sql.matchAll(/(\w+) = \?/g)].map(match => match[1]);
+      variantUpdate = Object.fromEntries(columns.map((column, index) => [column, values[index]]));
+      return [{affectedRows:1}];
     }
     if (/SELECT.*FROM products WHERE id/s.test(sql)) return [[product]];
     if (/SELECT p\.\*, c\.nom/s.test(sql)) return [[product]];
@@ -57,6 +64,20 @@ test('product creation and edits persist calculated variant costs instead of zer
       product={...product,cout_revient:130};
       await invoke('put',{designation:'Renamed again'},'Employé');
       assert.equal(productUpdate.cout_revient,130);
+    });
+    await t.test('commercial catalogue tariffs round-trip for PDG and remain intact on non-PDG edits',async()=>{
+      variants=[];
+      const result=await invoke('post',{designation:'Tarifs',prix_achat:100,prix_commercial:140,prix_commercial_2:130,
+        has_variants:true,variants:[{variant_name:'Pro',prix_achat:100,prix_commercial:135,prix_commercial_2:0,prix_gros:120,prix_gros_pourcentage:20}]});
+      assert.equal(product.prix_commercial,140);assert.equal(product.prix_commercial_2,130);
+      assert.equal(result.prix_commercial,140);assert.equal(variants[0].prix_commercial,135);assert.equal(variants[0].prix_commercial_2,0);
+      const gross=product.prix_gros;
+      await invoke('put',{prix_commercial:1,prix_commercial_2:1,prix_gros_pourcentage:99,
+        variants:[{...variants[0],prix_gros:1,prix_gros_pourcentage:99,prix_commercial:1,prix_commercial_2:1}]},'ManagerPlus');
+      assert.equal(productUpdate.prix_commercial,140);assert.equal(productUpdate.prix_commercial_2,130);assert.equal(productUpdate.prix_gros,gross);
+      assert.equal(variantUpdate.prix_commercial,135);assert.equal(variantUpdate.prix_commercial_2,0);assert.equal(variantUpdate.prix_gros,120);
+      await invoke('put',{prix_commercial:null,prix_commercial_2:0});
+      assert.equal(productUpdate.prix_commercial,null);assert.equal(productUpdate.prix_commercial_2,0);
     });
   } finally {
     pool.query=originalQuery;pool.getConnection=originalGetConnection;await pool.end();

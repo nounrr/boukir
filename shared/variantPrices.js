@@ -17,7 +17,7 @@ export function cappedWholesalePrice(purchase, salePrice, salePrice2, percentage
 // Empty variant inputs must not turn known purchase costs into zero. Explicit
 // positive amounts are retained; missing amounts use the variant's own PA.
 // Existing costs stay protected for callers without cost-edit permission.
-export function resolveVariantPrices(variant = {}, parent = {}, { existing = null, canEditCost = true, isService = false } = {}) {
+export function resolveVariantPrices(variant = {}, parent = {}, { existing = null, canEditCost = true, canEditWholesale = true, isService = false } = {}) {
   const purchase = isService ? 0 : positive(variant.prix_achat) ?? positive(existing?.prix_achat) ?? positive(parent.prix_achat) ?? 0;
   const costInput = canEditCost ? variant : {};
   const costRate = positive(costInput.cout_revient_pourcentage)
@@ -28,8 +28,10 @@ export function resolveVariantPrices(variant = {}, parent = {}, { existing = nul
     ? amount(existing.cout_revient) ?? 0
     : positive(costInput.cout_revient) ?? round(purchase * (1 + costRate / 100));
   const cost = isService ? 0 : normalizePurchaseCost(purchase,inputCost,costRate).cost;
-  const wholesaleRate = positive(variant.prix_gros_pourcentage) ?? positive(parent.prix_gros_pourcentage) ?? 15;
-  const wholesale = positive(variant.prix_gros) ?? (isService ? 0 : cappedWholesalePrice(
+  const preserveWholesale = !canEditWholesale && existing?.prix_gros != null;
+  const wholesaleInput = canEditWholesale ? variant : {};
+  const wholesaleRate = preserveWholesale ? (amount(existing.prix_gros_pourcentage) ?? 0) : positive(wholesaleInput.prix_gros_pourcentage) ?? positive(parent.prix_gros_pourcentage) ?? 15;
+  const wholesale = preserveWholesale ? Number(existing.prix_gros) : positive(wholesaleInput.prix_gros) ?? (isService ? 0 : cappedWholesalePrice(
     purchase, variant.prix_vente, variant.prix_vente_2, wholesaleRate,
   ));
   return {
@@ -39,6 +41,6 @@ export function resolveVariantPrices(variant = {}, parent = {}, { existing = nul
       ? amount(existing.cout_revient_pourcentage) ?? 0
       : purchase > 0 ? Number(((cost / purchase - 1) * 100).toFixed(2)) : costRate,
     prix_gros: wholesale,
-    prix_gros_pourcentage: purchase > 0 ? Number(((wholesale / purchase - 1) * 100).toFixed(2)) : wholesaleRate,
+    prix_gros_pourcentage: preserveWholesale ? (amount(existing.prix_gros_pourcentage) ?? 0) : purchase > 0 ? Number(((wholesale / purchase - 1) * 100).toFixed(2)) : wholesaleRate,
   };
 }

@@ -520,12 +520,17 @@ router.post('/transferts', async (req, res, next) => {
       }
 
       const factor = await conversionFactor(connection, source.product_id, item.unit_id);
-      const quantiteBase = Number((item.quantite * factor).toFixed(3));
+      const quantiteBase = Number((item.quantite * factor).toFixed(12));
       let depotStockSnapshotId = null;
 
       if (direction === 'VERS_DEPOT') {
         if (source.source_kind === 'SNAPSHOT') {
           await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [quantiteBase, source.product_snapshot_id]);
+          if (source.variant_id) {
+            await connection.execute('UPDATE product_variants SET stock_quantity = stock_quantity - ? WHERE id = ?', [quantiteBase, source.variant_id]);
+          } else {
+            await connection.execute('UPDATE products SET quantite = quantite - ? WHERE id = ?', [quantiteBase, source.product_id]);
+          }
         } else if (source.source_kind === 'PRODUCT') {
           await connection.execute('UPDATE products SET quantite = quantite - ? WHERE id = ?', [quantiteBase, source.product_id]);
         } else {
@@ -560,6 +565,11 @@ router.post('/transferts', async (req, res, next) => {
         await connection.execute('UPDATE depot_stock_snapshots SET quantite = quantite - ? WHERE id = ?', [quantiteBase, depotStockSnapshotId]);
         if (source.source_kind === 'SNAPSHOT') {
           await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [quantiteBase, source.product_snapshot_id]);
+          if (source.variant_id) {
+            await connection.execute('UPDATE product_variants SET stock_quantity = stock_quantity + ? WHERE id = ?', [quantiteBase, source.variant_id]);
+          } else {
+            await connection.execute('UPDATE products SET quantite = quantite + ? WHERE id = ?', [quantiteBase, source.product_id]);
+          }
         } else if (source.source_kind === 'PRODUCT') {
           await connection.execute('UPDATE products SET quantite = quantite + ? WHERE id = ?', [quantiteBase, source.product_id]);
         } else {
@@ -647,6 +657,11 @@ router.patch('/transferts/:id/annuler', async (req, res) => {
         await connection.execute('UPDATE depot_stock_snapshots SET quantite = quantite - ? WHERE id = ?', [item.quantite_base, dssRows[0].id]);
         if (item.source_kind === 'SNAPSHOT') {
           await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [item.quantite_base, item.product_snapshot_id]);
+          if (item.variant_id) {
+            await connection.execute('UPDATE product_variants SET stock_quantity = stock_quantity + ? WHERE id = ?', [item.quantite_base, item.variant_id]);
+          } else {
+            await connection.execute('UPDATE products SET quantite = quantite + ? WHERE id = ?', [item.quantite_base, item.product_id]);
+          }
         } else if (item.source_kind === 'PRODUCT') {
           await connection.execute('UPDATE products SET quantite = quantite + ? WHERE id = ?', [item.quantite_base, item.product_id]);
         } else {
@@ -657,6 +672,11 @@ router.patch('/transferts/:id/annuler', async (req, res) => {
           const [snapRows] = await connection.execute('SELECT quantite FROM product_snapshot WHERE id = ? FOR UPDATE', [item.product_snapshot_id]);
           if (Number(snapRows[0]?.quantite || 0) < Number(item.quantite_base || 0)) throw new Error('Annulation impossible: quantite stock normal insuffisante');
           await connection.execute('UPDATE product_snapshot SET quantite = quantite - ? WHERE id = ?', [item.quantite_base, item.product_snapshot_id]);
+          if (item.variant_id) {
+            await connection.execute('UPDATE product_variants SET stock_quantity = stock_quantity - ? WHERE id = ?', [item.quantite_base, item.variant_id]);
+          } else {
+            await connection.execute('UPDATE products SET quantite = quantite - ? WHERE id = ?', [item.quantite_base, item.product_id]);
+          }
         } else if (item.source_kind === 'PRODUCT') {
           const [prodRows] = await connection.execute('SELECT quantite FROM products WHERE id = ? FOR UPDATE', [item.product_id]);
           if (Number(prodRows[0]?.quantite || 0) < Number(item.quantite_base || 0)) throw new Error('Annulation impossible: quantite stock normal insuffisante');

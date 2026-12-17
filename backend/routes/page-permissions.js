@@ -27,7 +27,7 @@ router.use(async (_req, _res, next) => {
   } catch (error) { next(error); }
 });
 
-const EMPLOYEE_COLUMNS = ['id', 'nom_complet', 'cin', 'role', ...PAGE_PERMISSION_COLUMNS].join(', ');
+const EMPLOYEE_COLUMNS = ['id', 'nom_complet', 'cin', 'role', ...PAGE_PERMISSION_COLUMNS, '(EXISTS(SELECT 1 FROM delivery_access da WHERE da.employee_id = employees.id)) AS acces_livraisons'].join(', ');
 
 const toRow = (employee) => ({
   id: Number(employee.id),
@@ -60,37 +60,49 @@ router.get('/', async (_req, res, next) => {
 
 // Mise a jour partielle : { permissions: { "groupe.droit": booleen, ... } }.
 router.put('/:id(\\d+)', async (req, res, next) => {
+  let connection;
   try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
     const id = Number(req.params.id);
-    const [rows] = await pool.query(
-      `SELECT ${EMPLOYEE_COLUMNS} FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+    const [rows] = await connection.query(
+      `SELECT ${EMPLOYEE_COLUMNS} FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE`,
       [id]
     );
     const employee = rows[0];
-    if (!employee) return res.status(404).json({ message: 'Employe introuvable' });
+    if (!employee) { await connection.rollback(); return res.status(404).json({ message: 'Employe introuvable' }); }
     if (employee.role === 'PDG') {
+      await connection.rollback();
       return res.status(400).json({ message: 'Le PDG est toujours autorise.' });
     }
 
     const parsed = parsePagePermissionUpdate(req.body, employee);
-    if (!parsed.valid) return res.status(400).json({ message: parsed.error });
+    if (!parsed.valid) { await connection.rollback(); return res.status(400).json({ message: parsed.error }); }
 
-    const assignments = parsed.columns.map(({ column }) => `${column} = ?`).join(', ');
+    const assignments = parsed.columns.map(({ column }) => `${column} = ?`);
     const values = parsed.columns.map(({ value }) => (value ? 1 : 0));
-    await pool.query(
+    await connection.query(
       `UPDATE employees
-       SET ${assignments}, updated_by = ?, updated_at = NOW()
+       SET ${assignments.length ? assignments.join(', ') + ',' : ''} updated_by = ?, updated_at = NOW()
        WHERE id = ? AND deleted_at IS NULL`,
       [...values, req.user.id, id]
     );
 
-    const [updatedRows] = await pool.query(
+    for (const update of parsed.external || []) {
+      if (update.storage === 'delivery') {
+        if (update.value) await connection.query('INSERT INTO delivery_access (employee_id, granted_by) VALUES (?, ?) ON DUPLICATE KEY UPDATE granted_by = VALUES(granted_by)', [id, req.user.id]);
+        else await connection.query('DELETE FROM delivery_access WHERE employee_id = ?', [id]);
+      }
+    }
+    const [updatedRows] = await connection.query(
       `SELECT ${EMPLOYEE_COLUMNS} FROM employees WHERE id = ? LIMIT 1`,
       [id]
     );
+    await connection.commit();
     res.set('Cache-Control', 'no-store');
     res.json(toRow(updatedRows[0]));
-  } catch (err) { next(err); }
+  } catch (err) { if (connection) await connection.rollback(); next(err); }
+  finally { connection?.release(); }
 });
 
 export default router;

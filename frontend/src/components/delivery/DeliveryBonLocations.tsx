@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { MapPin, MapPinOff, Pencil, Plus } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowRight, ExternalLink, MapPin, MapPinOff, Pencil, Plus } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
 import LocationPicker from '../LocationPicker';
 import { showSuccess } from '../../utils/notifications';
@@ -16,9 +16,10 @@ const errorText = (e: unknown) => {
 const coords = (p: { lat: number; lng: number }) => `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
 
 /** Add or change a bon's delivery point: a point on the map, or a pasted Google Maps link / coordinates. */
-export function BonLocationDialog({ bon, point, onClose }: { bon: DeliveryBon; point: DeliveryPoint | undefined; onClose: () => void }) {
+export function BonLocationDialog({ bon, point, onClose, onContinue }: { bon: DeliveryBon; point: DeliveryPoint | undefined; onClose: () => void; onContinue?: () => void }) {
   const current = point?.lat != null && point.lng != null ? { lat: point.lat, lng: point.lng } : null;
   const [picked, setPicked] = useState<{ lat: number; lng: number } | null>(current);
+  const title = useRef<HTMLHeadingElement>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [save, state] = useSetDeliveryLocationMutation();
@@ -26,37 +27,46 @@ export function BonLocationDialog({ bon, point, onClose }: { bon: DeliveryBon; p
 
   return (
     <Dialog open onOpenChange={(open) => !open && !state.isLoading && onClose()}>
-      <DialogContent className="max-h-[92vh] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto rounded-xl p-4 sm:p-6">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+      <DialogContent className="max-h-[92vh] w-[calc(100%_-_1.5rem)] max-w-2xl overflow-y-auto rounded-xl p-4 sm:p-6"
+        onOpenAutoFocus={(event) => { event.preventDefault(); title.current?.focus(); }}>
+        <DialogHeader className="pr-6 text-left">
+          <DialogTitle ref={title} tabIndex={-1} className="flex items-center gap-2 break-all outline-none">
             <MapPin size={20} className="text-blue-600" />
-            {current ? 'Modifier' : 'Ajouter'} le point de livraison · {bon.numero}
+            {onContinue ? 'Livrer' : current ? 'Modifier le point de livraison' : 'Ajouter le point de livraison'} · {bon.numero}
           </DialogTitle>
           <DialogDescription>
             {bon.contact_nom || 'Sans contact'}
-            {point?.address ? ` · ${point.address}` : ''}. Cliquez sur la carte (ou déplacez l’épingle), ou collez un lien Google Maps ou des coordonnées.
+            {onContinue && ` · ${bon.bon_type}`}{point?.address ? ` · ${point.address}` : ''}
           </DialogDescription>
         </DialogHeader>
         <form
-          className="space-y-3"
+          className="min-w-0 space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
             setError(null);
+            if (!changed) { onContinue?.(); return; }
             try {
               const body = text.trim() ? { text: text.trim() } : picked ? { lat: picked.lat, lng: picked.lng } : null;
               if (!body) return;
               const saved = await save({ bon_type: bon.bon_type, bon_id: bon.bon_id, ...body }).unwrap();
               setPicked(saved);
               void showSuccess(`Point de livraison enregistré (${coords(saved)})`);
-              onClose();
+              if (onContinue) onContinue();
+              else onClose();
             } catch (err) {
               setError(errorText(err));
             }
           }}
         >
+          {onContinue && <h3 className="text-sm font-semibold text-slate-800">Destination</h3>}
           <LocationPicker value={picked} address={point?.address} onPick={(p) => { setPicked(p); setText(''); }} />
-          <p className="text-xs text-slate-600" aria-live="polite">
-            {picked ? <>Point choisi : <strong className="tabular-nums">{coords(picked)}</strong></> : 'Aucun point choisi.'}
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600" aria-live="polite">
+            {picked ? <>Point choisi : <strong className="tabular-nums">{coords(picked)}</strong></> : 'Position GPS à renseigner sur la carte ou avec un lien.'}
+            {(picked || point?.address) && (
+              <a className="inline-flex items-center gap-1 font-semibold text-blue-700 underline"
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(picked ? coords(picked) : point?.address ?? '')}`}
+                target="_blank" rel="noreferrer">Ouvrir dans Maps <ExternalLink size={12} /></a>
+            )}
           </p>
           <label className="block space-y-1 text-sm">
             <span>Ou collez un lien Google Maps / des coordonnées</span>
@@ -73,11 +83,36 @@ export function BonLocationDialog({ bon, point, onClose }: { bon: DeliveryBon; p
             <button type="button" className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" onClick={onClose} disabled={state.isLoading}>
               Annuler
             </button>
-            <button type="submit" className="rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={!changed || state.isLoading}>
-              {state.isLoading ? 'Enregistrement…' : 'Enregistrer le point'}
+            <button type="submit" className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={(!onContinue && !changed) || state.isLoading}>
+              {state.isLoading ? 'Enregistrement…' : onContinue ? 'Continuer' : 'Enregistrer le point'}{onContinue && <ArrowRight size={15} />}
             </button>
           </div>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Load this bon's saved point before mounting the picker so the pin starts at its destination. */
+export function PrepareBonDestination({ bon, onClose, onContinue }: { bon: DeliveryBon; onClose: () => void; onContinue: () => void }) {
+  const key = keyOf(bon);
+  const query = useDeliveryLocationsQuery(key);
+  if (query.currentData && !query.isError) {
+    return <BonLocationDialog bon={bon} point={query.currentData[key]} onClose={onClose} onContinue={onContinue} />;
+  }
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="w-[calc(100%_-_1.5rem)] max-w-md rounded-xl">
+        <DialogHeader>
+          <DialogTitle>Livrer · {bon.numero}</DialogTitle>
+          <DialogDescription>{bon.contact_nom || 'Sans contact'}</DialogDescription>
+        </DialogHeader>
+        {query.isError ? (
+          <div role="alert" className="space-y-3 text-sm text-rose-700">
+            <p>Impossible de charger la destination.</p>
+            <button type="button" onClick={query.refetch} className="rounded border px-3 py-2">Réessayer</button>
+          </div>
+        ) : <p role="status" className="text-sm text-slate-600">Chargement de la destination…</p>}
       </DialogContent>
     </Dialog>
   );

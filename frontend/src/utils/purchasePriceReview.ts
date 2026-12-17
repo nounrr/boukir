@@ -3,7 +3,7 @@ import type { PurchasePriceReview, PurchaseReviewDecision, PurchaseReviewPrices 
 export type PurchaseReviewDraft = Record<keyof PurchaseReviewPrices, string>;
 export const purchaseReviewFields = ['sale_price', 'sale_price_2', 'cost_price', 'wholesale_price'] as const;
 export function purchaseReviewDraft(row: PurchasePriceReview): PurchaseReviewDraft {
-  return Object.fromEntries(purchaseReviewFields.map(key => [key, String(row[key])])) as PurchaseReviewDraft;
+  return Object.fromEntries(purchaseReviewFields.map(key => [key, row[key] == null ? '' : String(row[key])])) as PurchaseReviewDraft;
 }
 export function parsePurchaseReviewPrice(raw: string): number | null {
   const normalized = raw.trim().replace(',', '.');
@@ -15,8 +15,9 @@ export function purchaseReviewPv3(row: Pick<PurchasePriceReview, 'sale_price_2'>
   const pv2 = editable && draft ? parsePurchaseReviewPrice(draft.sale_price_2) : Number(row.sale_price_2);
   return pv2 !== null && Number.isFinite(pv2) ? Number((pv2 * 0.97).toFixed(6)) : null;
 }
-export function purchaseReviewDecision(row: PurchasePriceReview, draft: PurchaseReviewDraft): PurchaseReviewDecision {
-  const values = purchaseReviewFields.map(key => [key, parsePurchaseReviewPrice(draft[key])]);
+export function purchaseReviewDecision(row: PurchasePriceReview, draft: PurchaseReviewDraft, { allowWholesaleEdit = true } = {}): PurchaseReviewDecision {
+  const fields = purchaseReviewFields.filter(key => allowWholesaleEdit || key !== 'wholesale_price');
+  const values = fields.map(key => [key, parsePurchaseReviewPrice(draft[key])]);
   if (values.some(([, value]) => value == null)) throw new Error(`Prix invalide pour ${row.designation}. Saisissez des montants positifs ou nuls, avec au plus six décimales.`);
   return { id: row.id, revision: row.revision, prices: Object.fromEntries(values) as PurchaseReviewPrices };
 }

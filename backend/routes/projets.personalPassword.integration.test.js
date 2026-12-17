@@ -16,8 +16,9 @@ test('Nour can set and change a personal project code while the other account ke
  let server;
  try {
   process.env.JWT_SECRET = 'projet-personal-code-test-secret-at-least-32-chars';
-  await db.query('CREATE TEMPORARY TABLE employees (id INT PRIMARY KEY, role VARCHAR(20), acces_projets INT, deleted_at DATETIME NULL)');
-  await db.query("INSERT INTO employees VALUES (1,'PDG',1,NULL),(9,'PDG',1,NULL)");
+  await db.query('CREATE TEMPORARY TABLE employees (id INT PRIMARY KEY, role VARCHAR(20), acces_projets INT, deleted_at DATETIME NULL, password VARCHAR(255))');
+  const loginHash = await bcrypt.hash('different-login-password', 4);
+  await db.query("INSERT INTO employees VALUES (1,'PDG',1,NULL,?),(9,'PDG',1,NULL,?)", [loginHash, loginHash]);
   await db.query('CREATE TEMPORARY TABLE projets_settings (id INT PRIMARY KEY, password_hash VARCHAR(255), updated_by INT)');
   const sharedHash = await bcrypt.hash('test-shared-code', 4);
   await db.query('INSERT INTO projets_settings VALUES (1,?,1)', [sharedHash]);
@@ -34,7 +35,7 @@ test('Nour can set and change a personal project code while the other account ke
    const res = await fetch(`http://127.0.0.1:${server.address().port}/projets${path}`, { method: body ? 'POST':'GET', headers: {Authorization:`Bearer ${token}`,'Content-Type':'application/json',...(unlock?{'x-projets-token':unlock}:{})}, ...(body?{body:JSON.stringify(body)}:{}) });
    return {status:res.status,data:await res.json()};
   };
-  assert.deepEqual((await request(9,'/access')).data,{allowed:true,configured:false,canManagePassword:true});
+  assert.deepEqual((await request(9,'/access')).data,{allowed:true,configured:false,canManagePassword:true,passwordMode:'separate'});
   assert.equal((await request(1,'/access')).data.configured,true);
   const legacy = jwt.sign({sub:'9',scope:'projets'},process.env.JWT_SECRET,{audience:'projets',expiresIn:'5m'});
   assert.equal((await request(9,'/',undefined,legacy)).status,423);

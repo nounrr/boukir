@@ -126,6 +126,13 @@ test('MySQL delivery workflow, permissions, race protection and statistics', { s
     await t.test('retry preserves historical attempts', async () => {
       const retry = await start([bon(1, 'Comptant')]);
       assert.equal(retry.status, 201, JSON.stringify(retry.body));
+      for (const [status, expectedId] of [['in_progress', retry.body.id], ['completed', runId]]) {
+        const list = await request(`/runs?status=${status}`);
+        assert.equal(list.status, 200);
+        assert.equal(list.body.total, 1);
+        assert.deepEqual(list.body.items.map(run => run.id), [expectedId]);
+      }
+      assert.equal((await request('/runs?status=unknown')).status, 400);
       const waiting = (await request('/queue')).body;
       const result = await request(`/runs/${retry.body.id}/finish`, 'POST', { results: [{ queue_id: waiting[0].id, outcome: 'delivered' }] }, 2);
       assert.equal(result.status, 200, JSON.stringify(result.body));

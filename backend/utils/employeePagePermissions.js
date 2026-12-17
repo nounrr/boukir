@@ -23,6 +23,22 @@ export function normalizeEmployeePagePermissions(user) {
   return flags;
 }
 
+/**
+ * Toutes les autorisations Employés cochées = gestion complète (CRUD) : créer,
+ * modifier (rôle, mot de passe, autorisations de bons), supprimer et restaurer.
+ * Les comptes PDG et l'attribution du rôle PDG restent réservés au PDG.
+ */
+export function hasFullEmployeeAccess(user) {
+  if (user?.role === 'PDG' && user?.type_compte == null) return true;
+  const flags = normalizeEmployeePagePermissions(user);
+  return Object.keys(EMPLOYEE_PAGE_COLUMNS).every((key) => flags[key]);
+}
+
+export function requireFullEmployeeAccess(req, res, next) {
+  if (hasFullEmployeeAccess(req.user)) return next();
+  return res.status(403).json({ message: 'Gestion complète des employés non autorisée.' });
+}
+
 export function canReadOwnEmployeeRecord(user, targetId) {
   return Boolean(user?.role) && user?.type_compte == null && Number(targetId) > 0
     && Number(user.id) === Number(targetId);

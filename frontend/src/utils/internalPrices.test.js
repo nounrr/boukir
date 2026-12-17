@@ -29,3 +29,10 @@ test('employee workbooks keep sales and stock without costs or reversible markup
   assert.deepEqual(filterInternalPriceFields(product, true), product);
   assert.equal(product.prix_achat, 103, 'filtering must not modify editable source data');
 });
+
+
+test('commercial tiers remain PDG-only even when purchase costs are allowed', () => {
+  const row = { designation: 'Produit', prix_achat: 100, cout_revient: 110, prix_gros: 120, prix_gros_pourcentage: 20, prix_commercial: 130, prix_commercial_2: 0, wholesale_percentage: 20, prix_vente: 150 };
+  assert.deepEqual(filterInternalPriceFields(row, true, false), { designation: 'Produit', prix_achat: 100, cout_revient: 110, prix_vente: 150 });
+  assert.deepEqual(filterInternalPriceFields(row, true, true), row);
+});

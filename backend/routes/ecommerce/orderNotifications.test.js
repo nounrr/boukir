@@ -35,7 +35,12 @@ test('durable feed and per-employee receipts are restricted to ecommerce backoff
   const users = {
     pdg: { id: 1, role: 'PDG', cin: 'A' }, driver: { id: 2, role: 'ChefChauffeur', cin: 'B' },
     contact: { id: 1, type_compte: 'Client' }, collision: { id: 1, type_compte: 'Client', role: 'PDG', cin: 'A' },
-    manager: { id: 3, role: 'Manager', cin: 'C' },
+    manager: { id: 3, role: 'Manager', cin: 'C', acces_bons_ecommerce: 0 },
+    managerPlus: { id: 4, role: 'ManagerPlus', cin: 'D', acces_bons_ecommerce: 0 },
+    authorizedManager: { id: 5, role: 'Manager', cin: 'E', acces_bons_ecommerce: 1 },
+    authorizedManagerPlus: { id: 6, role: 'ManagerPlus', cin: 'F', acces_bons_ecommerce: 1 },
+    employee: { id: 7, role: 'Employé', cin: 'G', acces_bons_ecommerce: 1 },
+    authorizedContact: { id: 5, role: 'Manager', cin: 'E', type_compte: 'Client', acces_bons_ecommerce: 1 },
   };
   const app = express();
   app.use(express.json(), (req, _res, next) => {
@@ -51,11 +56,21 @@ test('durable feed and per-employee receipts are restricted to ecommerce backoff
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   assert.equal((await request('anonymous')).status, 401);
-  for (const user of ['contact', 'collision', 'manager']) {
+  for (const user of ['contact', 'collision', 'manager', 'managerPlus', 'employee', 'authorizedContact']) {
     assert.equal((await request(user)).status, 403);
     assert.equal((await request(user, '/read-all', {})).status, 403);
+    assert.equal((await request(user, '/read', { order_id: 9 })).status, 403);
   }
   assert.equal(queries, 0);
+  for (const user of ['authorizedManager', 'authorizedManagerPlus']) {
+    assert.equal((await (await request(user)).json()).unread_count, 1);
+    assert.equal((await request(user, '/read', { order_id: 9, employee_id: 1 })).status, 200);
+    assert.equal((await (await request(user)).json()).unread_count, 0);
+    assert.equal((await request(user, '/read-all', {})).status, 200);
+    users[user].acces_bons_ecommerce = 0;
+    assert.equal((await request(user)).status, 403, 'revoking permission denies the feed');
+    assert.equal((await request(user, '/read-all', {})).status, 403);
+  }
   const feed = await (await request('pdg')).json();
   assert.equal(feed.unread_count, 1);
   assert.equal(feed.orders[0].total_amount, 100.5);

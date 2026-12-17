@@ -19,6 +19,7 @@ import { useDeliveryAccessQuery } from '../../store/api/deliveryRunsApi';
 import { canManageEmployees, CATEGORY_EXCEL_ROLES } from '../../utils/permissions';
 import { canAccessEmployeePage } from '../../utils/employeePagePermissions';
 import { canAccessCharges } from '../../utils/chargePermissions';
+import { isCommercialPage } from '../../utils/commercialPages';
 import { useGetMyMaalemReviewPermissionsQuery } from '../../store/api/maalemReviewPermissionsApi';
 import { useGetMyFondCaissePermissionsQuery } from '../../store/api/fondCaisseApi';
 import { useGetMyStatsDetailsPermissionsQuery } from '../../store/api/statsApi';
@@ -141,13 +142,14 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
         { name: 'Employés', to: '/employees', show: canManageEmployees(user) },
         { name: 'Employés archivés', to: '/employees/archive', show: canAccessEmployeePage(user, 'archives') },
         { name: 'Salaires', to: '/salaires', show: canAccessEmployeePage(user, 'salary_details') },
-        { name: 'Autorisations par page', to: '/employees/page-permissions', show: user?.role === 'PDG' },
-        { name: 'Accès aux prix internes', to: '/employees/internal-price-permissions', show: user?.role === 'PDG' },
-        { name: 'Accès commentaires & rappels', to: '/employees/client-collaboration-permissions', show: user?.role === 'PDG' },
-        { name: 'Permissions avis Maalem', to: '/employees/maalem-review-permissions', show: user?.role === 'PDG' },
-        { name: 'Client', to: '/clients', show: user?.role !== 'Employé' },
+        { name: 'Clients commerciaux', to: '/clients-commerciaux', show: user?.role === 'PDG' },
+        { name: 'Profits commerciaux', to: '/profits-commerciaux', show: ['PDG', 'Commercial'].includes(user?.role || '') },
+        { name: 'Gestion commerciale', to: '/gestion-commerciale', show: user?.role === 'PDG' },
+        { name: 'Autorisations', to: '/employees/permissions', show: user?.role === 'PDG' },
+        { name: 'Mes clients', to: '/mes-clients', show: user?.role === 'Commercial' },
+        { name: 'Client', to: '/clients', show: !['Employé', 'Commercial'].includes(user?.role || '') },
         { name: 'Clients e-commerce', to: '/clients-ecommerce', show: user?.role === 'PDG' },
-        { name: 'Fournisseur', to: '/fournisseurs', show: user?.role !== 'Employé' },
+        { name: 'Fournisseur', to: '/fournisseurs', show: !['Employé', 'Commercial'].includes(user?.role || '') },
         { name: 'Charge', to: '/charges', show: canAccessCharges(user, 'view') },
         { name: 'Paramètres UI', to: '/settings/ui', show: user?.role === 'PDG' },
       ],
@@ -166,6 +168,8 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ tabletCompact = false
     // Profil retiré du menu (accès via header). Outils supprimé selon demande.
   ];
 
+  // Un compte commercial n'a que ses pages.
+  if (user?.role === 'Commercial') groups.forEach(g => g.items.forEach(i => { i.show = i.show && isCommercialPage(i.to); }));
   const visibleGroups = groups.filter(g => g.items.some(i => i.show));
 
   const handleGroupPress = (g: typeof groups[number]) => {

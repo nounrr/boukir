@@ -2,11 +2,14 @@ import { Router } from 'express';
 import pool from '../../db/pool.js';
 import { verifyToken } from '../../middleware/auth.js';
 import { ensureEcommerceOrderNotificationSchema } from '../../utils/ecommerceOrderNotifications.js';
+import { loadEcommerceOrderNotificationsAccess } from '../../utils/ecommerceBonPermissions.js';
 
 const router = Router();
-router.use(verifyToken, (req, res, next) => {
-  if (!['PDG', 'ChefChauffeur'].includes(req.user?.role) || !req.user?.cin || req.user.type_compte != null) return res.status(403).json({ message: 'Accès réservé au backoffice.' });
-  next();
+router.use(verifyToken, async (req, res, next) => {
+  try {
+    if (!req.user?.cin || !(await loadEcommerceOrderNotificationsAccess(req.user))) return res.status(403).json({ message: 'Accès aux notifications e-commerce non autorisé.' });
+    next();
+  } catch (error) { next(error); }
 });
 
 const feed = `FROM ecommerce_order_notifications n

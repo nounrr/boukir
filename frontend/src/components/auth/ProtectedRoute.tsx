@@ -4,6 +4,7 @@ import { canAccessEmployeePage, canReadEmployeeData } from '../../utils/employee
 import type { EmployeePagePermission } from '../../utils/employeePagePermissions';
 import { canAccessCharges } from '../../utils/chargePermissions';
 import { useAuth } from '../../hooks/redux';
+import { isCommercialPage } from '../../utils/commercialPages';
 import type { Role } from '../../types';
 
 interface ProtectedRouteProps {
@@ -12,7 +13,7 @@ interface ProtectedRouteProps {
   requiredRoles?: Role[];
   forbiddenRoles?: Role[];
   employeePermission?: EmployeePagePermission;
-  /** Page Charges : PDG ou employé autorisé (Autorisations par page). */
+  /** Page Charges : PDG ou employé autorisé (Autorisations). */
   chargePermission?: 'view' | 'fixed';
   allowOwnEmployee?: boolean;
 }
@@ -38,11 +39,17 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
+  // Un Commercial a les mêmes pages qu'un Employé (et garde son espace commercial).
+  const effectiveRole = user?.role === 'Commercial' ? 'Employé' : user?.role;
   const chargeAllowed = chargePermission ? canAccessCharges(user, chargePermission) : false;
 
   // If password change is required, block access to all routes except the change-password page
   if (passwordChangeRequired && location.pathname !== '/change-password') {
     return <Navigate to="/change-password" replace />;
+  }
+
+  if (user?.role === 'Commercial' && !isCommercialPage(location.pathname)) {
+    return <Navigate to="/bons" replace />;
   }
 
   // ChefChauffeur: allow only Bons + Véhicules (and change-password)
@@ -74,7 +81,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   // Si le rôle de l'utilisateur est dans les rôles interdits
-  if (forbiddenRoles && user?.role && forbiddenRoles.includes(user.role as any)) {
+  if (forbiddenRoles && effectiveRole && forbiddenRoles.includes(effectiveRole as any)) {
     return (
       <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
         <div className="sm:mx-auto sm:w-full sm:max-w-md">
@@ -103,7 +110,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   // Si des rôles sont requis et que l'utilisateur ne les a pas
-  if (allowedRoles && !chargeAllowed && (!user?.role || !allowedRoles.includes(user.role as any))) {
+  if (allowedRoles && !chargeAllowed && (!user?.role || (!allowedRoles.includes(user.role as any) && !allowedRoles.includes(effectiveRole as any)))) {
     return (
       <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
         <div className="sm:mx-auto sm:w-full sm:max-w-md">

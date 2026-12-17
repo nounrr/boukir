@@ -10,6 +10,7 @@ import { useDeliveryAccessQuery } from '../../store/api/deliveryRunsApi';
 import { canManageEmployees, CATEGORY_EXCEL_ROLES } from '../../utils/permissions';
 import { canAccessEmployeePage } from '../../utils/employeePagePermissions';
 import { canAccessCharges } from '../../utils/chargePermissions';
+import { isCommercialPage } from '../../utils/commercialPages';
 import { canViewInternalPrices } from '../../utils/internalPrices';
 import { useGetMyMaalemReviewPermissionsQuery } from '../../store/api/maalemReviewPermissionsApi';
 import { useGetMyAbsencePermissionsQuery } from '../../store/api/absencesApi';
@@ -20,7 +21,6 @@ import {
   Users,
   Package,
   Languages,
-  UserCheck,
   FileText,
   Truck,
   CreditCard,
@@ -132,21 +132,24 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
       title: 'Général',
       items: [
         { name: 'Tableau de bord', href: '/dashboard', icon: Home, show: !isChefChauffeur },
+        { name: 'Profits commerciaux', href: '/profits-commerciaux', icon: BadgeDollarSign, show: ['PDG', 'Commercial'].includes(user?.role || '') },
         { name: 'Notes & tâches PDG', href: '/pdg-board', icon: ListTodo, show: user?.role === 'PDG' },
         { name: 'Projets', href: '/projets', icon: FolderKanban, show: projetAccess?.allowed === true },
         { name: 'Factures', href: '/factures', icon: FileText, show: factureAccess?.allowed === true },
-        { name: 'Mes Informations', href: '/employee/self', icon: Users, show: !isChefChauffeur && user?.role === 'Employé' },
+        { name: 'Mes Informations', href: '/employee/self', icon: Users, show: !isChefChauffeur && ['Employé', 'Commercial'].includes(user?.role || '') },
       ],
     },
     {
       title: 'Tiers',
       items: [
-        { name: 'Client', href: '/clients', icon: Users, show: !isChefChauffeur && user?.role !== 'Employé' },
+        { name: 'Mes clients', href: '/mes-clients', icon: Users, show: user?.role === 'Commercial' },
+        { name: 'Client', href: '/clients', icon: Users, show: !isChefChauffeur && !['Employé', 'Commercial'].includes(user?.role || '') },
         { name: 'Clients e-commerce', href: '/clients-ecommerce', icon: Users, show: user?.role === 'PDG' },
-        { name: 'Fournisseur', href: '/fournisseurs', icon: Users, show: !isChefChauffeur && user?.role !== 'Employé' },
+        { name: 'Fournisseur', href: '/fournisseurs', icon: Users, show: !isChefChauffeur && !['Employé', 'Commercial'].includes(user?.role || '') },
         { name: 'Charge', href: '/charges', icon: Users, show: canAccessCharges(user, 'view') },
+        { name: 'Charges archivées', href: '/charges/archives', icon: Archive, show: canAccessCharges(user, 'view') },
         { name: 'Garanties', href: '/garanties', icon: ShieldCheck, show: user?.role === 'PDG' },
-        { name: 'Contacts Archivés', href: '/contacts-archiver', icon: Archive, show: !isChefChauffeur && user?.role !== 'Employé' },
+        { name: 'Contacts Archivés', href: '/contacts-archiver', icon: Archive, show: !isChefChauffeur && !['Employé', 'Commercial'].includes(user?.role || '') },
       ],
     },
     {
@@ -223,11 +226,10 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
         { name: 'Salaires', href: '/salaires', icon: Wallet, show: canAccessEmployeePage(user, 'salary_details') },
         { name: 'Absences', href: '/absences', icon: CalendarX, show: !isChefChauffeur && (canManageAbsences || canViewAbsenceStats) },
         { name: 'Stats absences', href: '/absences/statistiques', icon: PieChart, show: !isChefChauffeur && canViewAbsenceStats },
-        { name: "Horaires d'Accès", href: '/access-schedules', icon: CalendarClock, show: !isChefChauffeur && user?.role === 'PDG' },
-        { name: 'Autorisations par page', href: '/employees/page-permissions', icon: ShieldCheck, show: user?.role === 'PDG' },
-        { name: 'Accès aux prix internes', href: '/employees/internal-price-permissions', icon: BadgeDollarSign, show: user?.role === 'PDG' },
-        { name: 'Accès commentaires & rappels', href: '/employees/client-collaboration-permissions', icon: UserCheck, show: user?.role === 'PDG' },
-        { name: 'Permissions avis Maalem', href: '/employees/maalem-review-permissions', icon: ShieldCheck, show: user?.role === 'PDG' },
+        { name: "Horaires d'Accès", href: '/employees/permissions?section=schedules', icon: CalendarClock, show: !isChefChauffeur && user?.role === 'PDG' },
+        { name: 'Clients commerciaux', href: '/clients-commerciaux', icon: Users, show: user?.role === 'PDG' },
+        { name: 'Gestion commerciale', href: '/gestion-commerciale', icon: Users, show: user?.role === 'PDG' },
+        { name: 'Autorisations', href: '/employees/permissions', icon: ShieldCheck, show: user?.role === 'PDG' },
       ],
     },
     {
@@ -244,7 +246,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
       items: [
         { name: 'Import Excel', href: '/import', icon: Upload, show: !isChefChauffeur && user?.role !== undefined },
         { name: 'Export produits', href: '/export/products', icon: Download, show: !isChefChauffeur && user?.role !== undefined },
-        { name: 'Export contacts', href: '/export/contacts', icon: Download, show: !isChefChauffeur && user?.role !== 'Employé' },
+        { name: 'Export contacts', href: '/export/contacts', icon: Download, show: !isChefChauffeur && !['Employé', 'Commercial'].includes(user?.role || '') },
         { name: 'Paramètres UI', href: '/settings/ui', icon: Settings, show: !isChefChauffeur && user?.role === 'PDG' },
       ],
     },
@@ -254,7 +256,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, tabletCompact = false, onTogg
   const searchWords = isOpen ? normalizeSearch(pageSearch).trim().split(/\s+/).filter(Boolean) : [];
   const visibleGroups = groups.map(group => ({
     ...group,
-    items: group.items.filter(item => item.show && searchWords.every(word =>
+    items: group.items.filter(item => item.show && (user?.role !== 'Commercial' || isCommercialPage(item.href)) && searchWords.every(word =>
       normalizeSearch(`${item.name} ${group.title}`).includes(word)
     )),
   })).filter(group => group.items.length > 0);

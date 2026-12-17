@@ -1,6 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachLatestStockLots, bonMovesStock, decrementSnapshotQuantities, toBaseStockItems } from './stock.js';
+import { attachLatestStockLots, bonMovesStock, decrementSnapshotQuantities, toBaseStockItems, toCurrentStockItems, reconcileBonStockSnapshots } from './stock.js';
+
+test('metadata edits retain historical lots, NULL allocations and repeated product lines', async () => {
+  const db = { query() { throw new Error('unchanged allocations need no lookup'); } };
+  const previous = [null, 15].map(product_snapshot_id => ({ product_id: 6674, variant_id: 362, quantite: 45, product_snapshot_id }));
+  const incoming = previous.map(x => ({ ...x, prix_unitaire: 12, product_snapshot_id: 27914 }));
+  const actual = await attachLatestStockLots(db, incoming, previous);
+  assert.deepEqual(actual.map(x => x.product_snapshot_id), [null, 15]);
+});
+
+test('obsolete and missing lots resolve to their own product/variant count, units included', async () => {
+  const db = { async query(sql) { return [sql.includes('FROM product_units')
+    ? [{ id: 172, product_id: 2209, conversion_factor: 0.01, is_default: 0 }]
+    : [{ product_id: 2209, variant_id: 212, snapshot_id: 100 }, { product_id: 6674, variant_id: 362, snapshot_id: 200 }]]; } };
+  const result = await toCurrentStockItems(db, [
+    { product_id: 2209, variant_id: 212, quantite: 20, unit_id: 172, product_snapshot_id: 10 },
+    { product_id: 6674, variant_id: 362, quantite: 45 },
+    { product_id: 6674, variant_id: 363, quantite: 2 },
+    { product_id: 6674, variant_id: 362, quantite: 5, product_snapshot_id: 250 },
+  ]);
+  assert.deepEqual(result.map(x => [x.quantite, x.product_snapshot_id]), [[0.2, 100], [45, 200], [2, undefined], [5, 250]]);
+});
+
+test('counted old sales/returns: unchanged saves are neutral, real edits use only the difference', async () => {
+  for (const multiplier of [-1, 1]) {
+    const writes = [];
+    const db = { async query() { return [[{ product_id: 6674, variant_id: 362, snapshot_id: 200 }]]; }, async execute(sql, params) { writes.push(params); } };
+    const line = (quantite, product_snapshot_id) => ({ product_id: 6674, variant_id: 362, quantite, product_snapshot_id });
+    for (const oldLot of [null, 10, 200]) {
+      await reconcileBonStockSnapshots(db, [line(45, oldLot)], [line(20, 200), line(25, 200)], { multiplier });
+      assert.deepEqual(writes, [], 'same quantity, including split lines, changes no lot');
+    }
+    await reconcileBonStockSnapshots(db, [line(45, null)], [line(50, 200)], { multiplier });
+    assert.deepEqual(writes.pop(), [multiplier * 5, 200]);
+    await reconcileBonStockSnapshots(db, [line(-5, 10)], [line(-7, 200)], { multiplier });
+    assert.deepEqual(writes.pop(), [multiplier * -2, 200]);
+    await reconcileBonStockSnapshots(db, [line(45, 10)], [], { multiplier, nextMoves: false });
+    assert.deepEqual(writes.pop(), [-multiplier * 45, 200]);
+  }
+});
 
 test('a bon moves stock unless it is cancelled or became an avoir', () => {
   for (const statut of ['Brouillon', 'En attente', 'Validé', 'Livré']) assert.equal(bonMovesStock(statut), true, statut);

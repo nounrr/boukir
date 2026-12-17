@@ -10,6 +10,9 @@ test('saisie persists both states for every document without changing status or 
   const saved = new Map();
   const writes = [];
   pool.query = async (sql, params) => {
+    if (sql.startsWith('SHOW COLUMNS')) return [[{ Field: 'existing', Type: "enum('PDG','Commercial')" }]];
+    if (sql.startsWith('CREATE TABLE')) return [[]];
+    if (sql.startsWith('SELECT is_commercial')) return [[{ is_commercial: 0 }]];
     const table = sql.match(/`([^`]+)`/)[1];
     if (sql.startsWith('UPDATE')) {
       writes.push(sql);

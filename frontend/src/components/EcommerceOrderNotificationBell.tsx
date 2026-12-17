@@ -5,6 +5,7 @@ import { useAuth } from '../hooks/redux';
 import { subscribeEcommerceOrders } from '../store/api/socketService';
 import { useGetEcommerceOrderNotificationsQuery, useReadEcommerceOrderNotificationMutation, useReadAllEcommerceOrderNotificationsMutation, type EcommerceOrderNotification } from '../store/api/ecommerceOrderNotificationsApi';
 import { ecommerceOrderNotificationUrl, freshEcommerceOrderAlerts } from '../utils/ecommerceOrderAlerts';
+import { canReceiveEcommerceOrderNotifications } from '../../../shared/ecommerceOrderNotificationAccess.js';
 
 const soundKey = 'ecommerce_orders_sound_enabled';
 const initialSound = () => { try { return localStorage.getItem(soundKey) !== 'false'; } catch { return true; } };
@@ -13,7 +14,7 @@ const money = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'MAD
 export default function EcommerceOrderNotificationBell() {
   const { user, token, passwordChangeRequired } = useAuth();
   const { data: uiSettings } = useGetUiSettingsQuery();
-  const enabled = Boolean(user?.role && ['PDG', 'ChefChauffeur'].includes(user.role) && token && !passwordChangeRequired && (uiSettings?.toggles?.showEcommerceBons ?? true));
+  const enabled = Boolean(canReceiveEcommerceOrderNotifications(user) && token && !passwordChangeRequired && (uiSettings?.toggles?.showEcommerceBons ?? true));
   const { currentData: data, isLoading, isError, refetch } = useGetEcommerceOrderNotificationsQuery(Number(user?.id || 0), {
     skip: !enabled, pollingInterval: 15_000, refetchOnFocus: true, refetchOnReconnect: true,
   });
@@ -46,7 +47,7 @@ export default function EcommerceOrderNotificationBell() {
     signaled.current.clear();
     setAlert(null);
     setOpen(false);
-  }, [user?.id, token]);
+  }, [user?.id, token, enabled]);
 
   useEffect(() => {
     if (!enabled || !data) return;

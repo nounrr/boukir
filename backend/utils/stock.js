@@ -161,6 +161,37 @@ export async function toBaseStockItems(connection, items = []) {
   });
 }
 
+// Physical counts supersede older lots, including legacy lines without a lot.
+// Resolve them on every write (edit, cancellation, deletion and return), so the
+// catalogue and the visible lots receive the same stock movement.
+export async function toCurrentStockItems(connection, items = [], { bonTable, bonId } = {}) {
+  // A physical count supersedes the stock effect of historical documents.
+  // New products without that count's baseline retain their own movements.
+  if (bonTable && Number(bonId) > 0 && items.length) {
+    const tables = new Set(['bons_sortie', 'bons_comptant', 'avoirs_client', 'avoirs_comptant', 'avoirs_fournisseur', 'bons_charge', 'avoirs_charge']);
+    if (!tables.has(bonTable)) throw new Error('Invalid stock document table');
+    const ids = [...new Set(items.map(item => Number(item.product_id)).filter(id => id > 0))];
+    const [absorbed] = ids.length ? await connection.query(`SELECT DISTINCT b.product_id, b.variant_id
+      FROM inventory_count_stock_baselines b JOIN inventory_count_stock_runs r ON r.id=b.run_id
+      JOIN ${bonTable} document ON document.id=?
+      WHERE b.product_id IN (?) AND document.created_at <= r.applied_at`, [bonId, ids]) : [[]];
+    const keys = new Set(absorbed.map(row => `${Number(row.product_id)}:${Number(row.variant_id || 0)}`));
+    items = items.filter(item => !keys.has(`${Number(item.product_id)}:${Number(item.variant_id || 0)}`));
+  }
+  const converted = await toBaseStockItems(connection, items);
+  const ids = [...new Set(converted.map(item => Number(item.product_id)).filter(id => id > 0))];
+  if (!ids.length) return converted;
+  const [rows] = await connection.query(`SELECT product_id, variant_id, MAX(snapshot_id) snapshot_id
+    FROM inventory_count_stock_baselines WHERE product_id IN (?) GROUP BY product_id, variant_id`, [ids]);
+  const key = item => `${Number(item.product_id)}:${Number(item.variant_id || 0)}`;
+  const baselines = new Map(rows.map(row => [key(row), Number(row.snapshot_id)]));
+  return converted.map(item => {
+    const baseline = baselines.get(key(item));
+    return baseline && (Number(item.product_snapshot_id) || 0) < baseline
+      ? { ...item, product_snapshot_id: baseline } : item;
+  });
+}
+
 // A bon moves stock unless it is cancelled, or was turned into an avoir: the
 // avoir created by « mark-avoir » then carries the stock given back.
 export function bonMovesStock(statut) {
@@ -171,10 +202,27 @@ export function bonMovesStock(statut) {
 // Lines without a lot leave the displayed stock (sum of lots) behind the
 // catalogue quantity. When the product already has lots, book such a line on
 // its latest active lot, as the bon form does for quantities beyond the stock.
-export async function attachLatestStockLots(connection, items = []) {
+export async function attachLatestStockLots(connection, items = [], previousItems = []) {
   if (!Array.isArray(items) || !items.length) return items;
+  // A payment/price edit must retain the original stock allocation, including
+  // legacy NULL lots. Do not silently book an old sale on the count's new lot.
+  const stockKey = item => [Number(item.product_id), Number(item.variant_id || 0), Number(item.unit_id || 0), Number(item.quantite)].join(':');
+  const previous = new Map();
+  for (const item of previousItems) {
+    const key = stockKey(item);
+    if (!previous.has(key)) previous.set(key, []);
+    previous.get(key).push(item);
+  }
+  const retained = new Set();
+  items = items.map(item => {
+    const old = previous.get(stockKey(item))?.shift();
+    if (!old) return item;
+    const result = { ...item, product_snapshot_id: old.product_snapshot_id ?? null };
+    retained.add(result);
+    return result;
+  });
   const missing = items.filter((item) => !(Number(item?.product_snapshot_id) > 0) && Number(item?.product_id) > 0
-    && Number.isFinite(Number(item?.quantite)) && Number(item.quantite) !== 0);
+    && !retained.has(item) && Number.isFinite(Number(item?.quantite)) && Number(item.quantite) !== 0);
   if (!missing.length) return items;
   const productIds = [...new Set(missing.map((item) => Number(item.product_id)))];
   const [lots] = await connection.query(
@@ -193,6 +241,38 @@ export async function attachLatestStockLots(connection, items = []) {
     const lotId = latest.get(`${Number(item.product_id)}:${Number(item.variant_id || 0)}`);
     return lotId ? { ...item, product_snapshot_id: lotId } : item;
   });
+}
+
+// Inputs are already converted to base units. A count absorbed the movements
+// on older lots: undoing an old line on a hidden lot and deducting its new
+// version on the count lot would deduct the whole sale twice. Compare both
+// sides on the same current baseline and write only their net lot differences.
+export async function reconcileBonStockSnapshots(connection, previousItems, items, { multiplier = -1, previousMoves = true, nextMoves = true } = {}) {
+  const productIds = [...new Set([...previousItems, ...items].map(item => Number(item.product_id)).filter(id => id > 0))];
+  if (!productIds.length) return;
+  const [baselines] = await connection.query(`SELECT b.product_id, b.variant_id, b.snapshot_id
+    FROM inventory_count_stock_baselines b WHERE b.product_id IN (?)
+    AND NOT EXISTS (SELECT 1 FROM inventory_count_stock_baselines newer
+      WHERE newer.product_id=b.product_id AND newer.variant_id <=> b.variant_id AND newer.snapshot_id>b.snapshot_id)`, [productIds]);
+  const key = item => `${Number(item.product_id)}:${Number(item.variant_id || 0)}`;
+  const baselineIds = new Map(baselines.map(row => [key(row), Number(row.snapshot_id)]));
+  const deltas = new Map();
+  const add = (list, sign) => {
+    for (const item of list) {
+      const baseline = baselineIds.get(key(item));
+      const original = Number(item.product_snapshot_id) || 0;
+      const snapshot = baseline && original < baseline ? baseline : original;
+      const quantity = Number(item.quantite);
+      if (!snapshot || !Number.isFinite(quantity)) continue;
+      deltas.set(snapshot, (deltas.get(snapshot) || 0) + sign * quantity);
+    }
+  };
+  if (previousMoves) add(previousItems, -multiplier);
+  if (nextMoves) add(items, multiplier);
+  for (const [snapshot, delta] of [...deltas].sort((a, b) => a[0] - b[0])) {
+    if (Math.abs(delta) < 1e-10) continue;
+    await connection.execute('UPDATE product_snapshot SET quantite = quantite + ? WHERE id = ?', [delta, snapshot]);
+  }
 }
 
 // Lots move by exactly the bon quantity, never floored at zero: a cancellation

@@ -1,9 +1,12 @@
+import { useAuth } from '../../hooks/redux';
 import { useEffect, useId, useState } from 'react';
 import { clearPagePasswordUnlocks, pagePasswordRequest } from '../../utils/pagePassword';
 
-export default function PagePasswordSettings({ employeeId }: { employeeId?: number }) {
+export default function PagePasswordSettings({ employeeId, employeeRole }: { employeeId?: number; employeeRole?: string | null }) {
+  const { user } = useAuth();
   const id = useId();
   const admin = employeeId !== undefined;
+  const usesLoginPassword = (admin ? employeeRole : user?.role) !== 'PDG';
   const [configured, setConfigured] = useState<boolean | null>(admin ? true : null);
   const [current, setCurrent] = useState('');
   const [password, setPassword] = useState('');
@@ -16,7 +19,7 @@ export default function PagePasswordSettings({ employeeId }: { employeeId?: numb
     try { setConfigured(Boolean((await pagePasswordRequest('/status')).configured)); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Chargement impossible.'); }
   };
-  useEffect(() => { if (!admin) void loadStatus(); }, [admin]);
+  useEffect(() => { if (!admin && !usesLoginPassword) void loadStatus(); }, [admin, usesLoginPassword]);
   const save = async () => {
     if (busy) return;
     setError(''); setSuccess(false);
@@ -34,11 +37,15 @@ export default function PagePasswordSettings({ employeeId }: { employeeId?: numb
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Enregistrement impossible.'); }
     finally { setBusy(false); }
   };
+  if (usesLoginPassword) return <section className="mt-6 space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-4">
+    <h2 className="font-semibold text-gray-900">Mot de passe des pages internes</h2>
+    <p className="text-sm text-gray-600">{admin ? 'Cet employé utilise son mot de passe de connexion pour ouvrir les pages internes auxquelles il est autorisé.' : 'Utilisez votre mot de passe de connexion pour ouvrir les pages internes auxquelles vous êtes autorisé.'} Toute modification du mot de passe de connexion s’applique automatiquement aux pages internes.</p>
+  </section>;
   return <section className="mt-6 space-y-3 rounded-lg border border-blue-200 bg-blue-50/40 p-4"
     onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) { event.preventDefault(); event.stopPropagation(); if (configured !== null) void save(); } }}>
     <h2 className="font-semibold text-gray-900">Mot de passe d’accès aux pages protégées</h2>
-    <p className="text-sm text-gray-600">Employés, statistiques, statistiques détaillées, audit et fond de caisse utilisent ce mot de passe personnel. Il est indépendant du mot de passe de connexion et ne modifie pas les autorisations.</p>
-    {admin && <p className="text-sm text-gray-600">Le PDG peut définir ou réinitialiser le mot de passe de cet employé.</p>}
+    <p className="text-sm text-gray-600">Employés, statistiques, statistiques détaillées, audit et fond de caisse utilisent ce mot de passe personnel. Pour le PDG, il doit être différent du mot de passe de connexion et ne modifie pas les autorisations.</p>
+    {admin && <p className="text-sm text-gray-600">Le PDG peut définir ou réinitialiser le mot de passe interne de ce compte PDG.</p>}
     {configured === null ? <p className="text-sm text-gray-600">{error || 'Chargement…'} {error && <button type="button" className="underline" onClick={() => void loadStatus()}>Réessayer</button>}</p> : <>
       {!admin && <div>
         <label htmlFor={`${id}-current`} className="mb-1 block text-sm font-medium text-gray-700">{configured ? 'Mot de passe d’accès actuel' : 'Mot de passe du compte (première configuration uniquement)'}</label>

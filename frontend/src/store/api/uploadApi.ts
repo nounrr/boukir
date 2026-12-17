@@ -18,6 +18,15 @@ export const uploadApi = apiSlice.injectEndpoints({
       },
     }),
     
+    // Photo ou PDF joint à un bon de charge.
+    uploadChargeDocument: builder.mutation<{ success: boolean; fileUrl: string; filename: string }, File>({
+      query: (file) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        return { url: '/upload/charge-document', method: 'POST', body: formData };
+      },
+    }),
+
     deletePaymentImage: builder.mutation<
       { success: boolean; message: string },
       string
@@ -33,4 +42,5 @@ export const uploadApi = apiSlice.injectEndpoints({
 export const {
   useUploadPaymentImageMutation,
   useDeletePaymentImageMutation,
+  useUploadChargeDocumentMutation,
 } = uploadApi;

@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { readFile } from 'node:fs/promises';
+import { stockSnapshotEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import pool from '../db/pool.js';
-import { ensureCommandeStockAppliedColumn, findLegacyPendingCommandes, releaseLegacyPendingCommandes } from '../utils/commandeStock.js';
+import { getCommercialProfitReport } from '../utils/commercialProfit.js';
 
 // Cancelling, re-validating, deleting or turning a bon into an avoir must move
 // the catalogue quantity and the displayed stock (sum of lots) by exactly the
@@ -25,15 +27,18 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       await connection.query(`CREATE TABLE \`${fixture}\`.\`${table}\` LIKE \`${sourceDb}\`.\`${table}\``);
     }
     await connection.query('USE `' + fixture + '`');
+    for (const name of ['2026-11-18-base-unit-precision.sql', '2026-12-06-inventory-count-stock-baseline.sql', '2026-12-07-purchase-cost-validation.sql', '2026-12-10-stock-line-precision.sql']) {
+      const migration = await readFile(new URL('../migrations/' + name, import.meta.url), 'utf8');
+      for (const statement of migration.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean)) await connection.query(statement);
+    }
     pool.query = connection.query.bind(connection); pool.execute = connection.execute.bind(connection);
     pool.getConnection = async () => ({ query: connection.query.bind(connection), execute: connection.execute.bind(connection), beginTransaction: connection.beginTransaction.bind(connection), commit: connection.commit.bind(connection), rollback: connection.rollback.bind(connection), release() {} });
-    const routes = { Commande: 'commandes', Sortie: 'sorties', Comptant: 'comptant', Avoir: 'avoirs_client' };
+    const routes = { Commande: 'commandes', Sortie: 'sorties', Comptant: 'comptant', Avoir: 'avoirs_client', AvoirComptant: 'avoirs_comptant', AvoirFournisseur: 'avoirs_fournisseur', Depot: 'stockDepot', Product: 'products' };
     const app = express(); app.use(express.json());
     app.use((req, _res, next) => { req.user = { _currentUserValidated: true, id: 1, role: 'PDG' }; next(); });
     for (const path of Object.values(routes)) {
       const { default: router } = await import('./' + path + '.js'); app.use('/' + path, router);
     }
-    await ensureCommandeStockAppliedColumn(connection);
     app.use((error, _req, res, _next) => res.status(500).json({ message: error.message }));
     server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
     const call = async (type, method, body, id = '', expected = 200) => {
@@ -50,6 +55,7 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       montant_total: items.reduce((sum, item) => sum + Number(item.total), 0), statut: 'En attente', created_by: 1, items, ...extra });
     const line = (productId, quantite, extra = {}) => ({ product_id: productId, variant_id: null, quantite, prix_unitaire: 10, total: quantite * 10, ...extra });
 
+    await call('Sortie', 'GET'); // Read smoke: optional calculation uses the actual request.
     let sequence = 0;
     const seed = async (catalogue, lots = []) => {
       const id = ++sequence;
@@ -61,11 +67,11 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       }
       return { id, lots: lotIds };
     };
-    // Same rule as the Stock page: the sum of the lots not owned by an unvalidated purchase, else the catalogue quantity.
+    // Same rule as the Stock page: the sum of the lots not owned by a cancelled purchase, else the catalogue quantity.
     const stock = async (productId) => {
       const [[row]] = await connection.query('SELECT quantite FROM products WHERE id=?', [productId]);
       const [[lots]] = await connection.query(`SELECT COUNT(*) n, SUM(ps.quantite) qty FROM product_snapshot ps WHERE ps.product_id=?
-        AND NOT EXISTS (SELECT 1 FROM bons_commande bc WHERE bc.id=ps.bon_commande_id AND bc.statut<>'Validé')`, [productId]);
+        AND ${stockSnapshotEligibilitySql('ps')}`, [productId]);
       return { catalogue: Number(row.quantite), display: Number(lots.n) ? Number(lots.qty) : Number(row.quantite) };
     };
     const lotQuantity = async (lotId) => Number((await connection.query('SELECT quantite FROM product_snapshot WHERE id=?', [lotId]))[0][0].quantite);
@@ -126,16 +132,8 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
 
     // A purchase (Commande) of 5000 adds 5000; two sales duplicated from it take 5000 each;
     // cancelling the purchase then really leaves -10000 (two sales, no purchase); cancelling the sales gives 0.
-    // A pending purchase is an order, not goods: nothing enters the stock until it is validated.
     const purchase = await call('Commande', 'POST', payload([line(example.id, 5000)]));
-    assert.deepEqual(await stock(example.id), same(0), 'pending purchase of 5000 adds nothing');
-    await setStatus('Commande', purchase.id, 'Validé');
-    assert.deepEqual(await stock(example.id), same(5000), 'purchase of 5000 validated');
-    await setStatus('Commande', purchase.id, 'En attente');
-    assert.deepEqual(await stock(example.id), same(0), 'back to pending takes it out');
-    await setStatus('Commande', purchase.id, 'Validé');
-    await setStatus('Commande', purchase.id, 'Validé');
-    assert.deepEqual(await stock(example.id), same(5000), 'validated again, once');
+    assert.deepEqual(await stock(example.id), same(5000), 'purchase of 5000');
     const [purchaseItems] = await connection.query('SELECT product_id,variant_id,unit_id,quantite,prix_unitaire,total,product_snapshot_id FROM commande_items WHERE bon_commande_id=?', [purchase.id]);
     const duplicated = [];
     for (let i = 0; i < 2; i++) {
@@ -146,41 +144,6 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
     assert.deepEqual(await stock(example.id), same(-10000), 'purchase cancelled while both sales stay');
     for (const bon of duplicated) await setStatus('Sortie', bon.id, 'Annulé');
     assert.deepEqual(await stock(example.id), same(0), 'everything cancelled');
-
-    // Opening stock without lots (5): a pending purchase of 10 shows 5; validating it shows 15, not only its lot;
-    // editing the pending lines moves nothing; deleting the validated bon gives 5 back.
-    const opening = await seed(5);
-    const order = await call('Commande', 'POST', payload([line(opening.id, 10)]));
-    assert.deepEqual(await stock(opening.id), same(5), 'pending purchase keeps the opening stock');
-    await call('Commande', 'PUT', payload([line(opening.id, 12)]), order.id);
-    assert.deepEqual(await stock(opening.id), same(5), 'editing a pending purchase changes nothing');
-    await setStatus('Commande', order.id, 'Validé');
-    assert.deepEqual(await stock(opening.id), same(17), 'validated: opening 5 + 12');
-    await call('Commande', 'PUT', payload([line(opening.id, 10)], { statut: 'Validé' }), order.id);
-    assert.deepEqual(await stock(opening.id), same(15), 'editing a validated purchase moves the difference');
-    await call('Commande', 'DELETE', undefined, order.id);
-    assert.deepEqual(await stock(opening.id), same(5), 'deleting the validated purchase');
-    const direct = await call('Commande', 'POST', payload([line(opening.id, 3)], { statut: 'Validé' }));
-    assert.deepEqual(await stock(opening.id), same(8), 'created validated: in stock at once');
-    await setStatus('Commande', direct.id, 'Annulé');
-    assert.deepEqual(await stock(opening.id), same(5), 'cancelled');
-    await call('Commande', 'DELETE', undefined, direct.id);
-    assert.deepEqual(await stock(opening.id), same(5), 'deleting a cancelled purchase gives nothing back');
-
-    // A bon left pending under the old rule (stock_applique NULL) had added 4 at creation:
-    // the deploy script takes them out once, then validating adds them once.
-    await connection.query('UPDATE products SET quantite = quantite + 4 WHERE id = ?', [opening.id]);
-    const legacy = await call('Commande', 'POST', payload([line(opening.id, 4)]));
-    await connection.query('UPDATE bons_commande SET stock_applique = NULL WHERE id = ?', [legacy.id]);
-    assert.equal((await stock(opening.id)).catalogue, 9, 'legacy pending bon counted in the catalogue');
-    const legacyBons = await findLegacyPendingCommandes(connection);
-    assert.deepEqual(legacyBons.map((bon) => bon.id), [legacy.id]);
-    await releaseLegacyPendingCommandes(connection, legacyBons);
-    await releaseLegacyPendingCommandes(connection, legacyBons);
-    assert.deepEqual(await stock(opening.id), same(5), 'released once');
-    assert.deepEqual(await findLegacyPendingCommandes(connection), [], 'a second run finds nothing');
-    await setStatus('Commande', legacy.id, 'Validé');
-    assert.deepEqual(await stock(opening.id), same(9), 'validated after the release: added once');
 
     // 6. An avoir client cancelled after its returned units were sold takes them back, even below zero.
     const back = await seed(0, [0]);
@@ -223,6 +186,93 @@ test('cancel, re-validate, delete and avoir move catalogue and lot stock exactly
       await call(type, 'DELETE', undefined, rolls.id);
       close(await stock(roll.id), 0.84, `${type}: mixed bon deleted`);
     }
+
+    // Counted historical documents must not undo stock already absorbed by count.
+    const [run] = await connection.query('INSERT INTO inventory_count_stock_runs (session_id,applied_at) VALUES (999,NOW())');
+    for (const [type, table] of [['Sortie','bons_sortie'],['Comptant','bons_comptant'],['Avoir','avoirs_client'],['AvoirComptant','avoirs_comptant'],['AvoirFournisseur','avoirs_fournisseur']]) {
+      const counted = await seed(10,[10]);
+      const bon = await call(type,'POST',payload([line(counted.id,2,{product_snapshot_id:counted.lots[0]})]));
+      await connection.query('UPDATE '+table+' SET created_at=DATE_SUB(NOW(),INTERVAL 1 DAY) WHERE id=?',[bon.id]);
+      await connection.query('INSERT INTO inventory_count_stock_baselines (snapshot_id,run_id,product_id,quantity,average_cost) VALUES (?,?,?,10,5)',[counted.lots[0],run.insertId,counted.id]);
+      await connection.query('UPDATE products SET quantite=10 WHERE id=?',[counted.id]);
+      await connection.query('UPDATE product_snapshot SET quantite=10 WHERE id=?',[counted.lots[0]]);
+      await setStatus(type,bon.id,'Annulé'); close(await stock(counted.id),10,type+' old cancellation');
+      await setStatus(type,bon.id,'En attente'); close(await stock(counted.id),10,type+' old reactivation');
+      await call(type,'PUT',payload([line(counted.id,3,{product_snapshot_id:counted.lots[0]})]),bon.id);
+      close(await stock(counted.id),10,type+' old edit');
+      await call(type,'DELETE',undefined,bon.id); close(await stock(counted.id),10,type+' old deletion');
+      // A genuinely new document still moves the counted stock.
+      await connection.query('UPDATE inventory_count_stock_runs SET applied_at=DATE_SUB(NOW(),INTERVAL 1 HOUR) WHERE id=?',[run.insertId]);
+      const fresh=await call(type,'POST',payload([line(counted.id,1,{product_snapshot_id:counted.lots[0]})]));
+      const sign=type==='Avoir'||type==='AvoirComptant'?1:-1;
+      close(await stock(counted.id),10+sign,type+' new movement');
+      await setStatus(type,fresh.id,'Annulé'); close(await stock(counted.id),10,type+' new cancellation');
+    }
+    // Fractions split over FIFO lots retain all digits when persisted and undone.
+    for (const type of ['Sortie','Comptant']) {
+      const frac=await seed(45,[26.775,18.225]);
+      const sale=await call(type,'POST',payload([line(frac.id,26.775,{product_snapshot_id:frac.lots[0]}),line(frac.id,18.225,{product_snapshot_id:frac.lots[1]})]));
+      close(await stock(frac.id),0,type+' fractional allocation');
+      await call(type,'PUT',payload([line(frac.id,45,{product_snapshot_id:frac.lots[0]})]),sale.id);
+      close(await stock(frac.id),0,type+' fractional edit');
+      await setStatus(type,sale.id,'Annulé');close(await stock(frac.id),45,type+' exact fractional reversal');
+    }
+    const manual=await seed(-5,[-5]);
+    await call('Product','PATCH',{quantite:0},manual.id+'/stock');close(await stock(manual.id),0,'legacy stock correction');
+    await call('Product','PUT',{designation:'Price edit only',prix_vente:11},manual.id);close(await stock(manual.id),0,'metadata does not change stock');
+    await call('Product','PUT',{quantite:4},manual.id);close(await stock(manual.id),4,'product form corrects lots');
+    const depotProduct=await seed(10,[10]);
+    const transfer=await call('Depot','POST',{direction:'VERS_DEPOT',items:[{source_kind:'SNAPSHOT',source_key:depotProduct.lots[0],product_snapshot_id:depotProduct.lots[0],quantite:3}]},'transferts');
+    close(await stock(depotProduct.id),7,'depot transfer sync');
+    await call('Depot','PATCH',{},'transferts/'+transfer.id+'/annuler');close(await stock(depotProduct.id),10,'depot cancellation sync');
+    const out=await call('Depot','POST',{direction:'VERS_DEPOT',items:[{source_kind:'SNAPSHOT',source_key:depotProduct.lots[0],product_snapshot_id:depotProduct.lots[0],quantite:3}]},'transferts');
+    const backDepot=await call('Depot','POST',{direction:'VERS_STOCK',items:[{source_kind:'SNAPSHOT',source_key:depotProduct.lots[0],product_snapshot_id:depotProduct.lots[0],quantite:2}]},'transferts');
+    close(await stock(depotProduct.id),9,'depot return sync');
+    await call('Depot','PATCH',{},'transferts/'+backDepot.id+'/annuler');close(await stock(depotProduct.id),7,'depot return cancellation sync');
+    await call('Depot','PATCH',{},'transferts/'+out.id+'/annuler');close(await stock(depotProduct.id),10,'depot restored');
+
+
+    // Existing variants follow the same correction path; their price-only saves
+    // and a depot transfer must preserve the parent's independent quantity.
+    const parent=await seed(0);
+    const [v]=await connection.query("INSERT INTO product_variants (product_id,variant_name,stock_quantity,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros) VALUES (?,'Fixture variant',5,5,10,9,5.1,6)",[parent.id]);
+    const [vl]=await connection.query('INSERT INTO product_snapshot (product_id,variant_id,quantite,en_validation) VALUES (?,?,5,1)',[parent.id,v.insertId]);
+    const variantStock=async()=>{
+      const [[vrow]]=await connection.query('SELECT stock_quantity FROM product_variants WHERE id=?',[v.insertId]);
+      const [[lots]]=await connection.query('SELECT SUM(quantite) qty FROM product_snapshot WHERE variant_id=?',[v.insertId]);
+      assert.equal(Number(vrow.stock_quantity),Number(lots.qty));return Number(lots.qty);
+    };
+    await call('Product','PUT',{has_variants:1,variants:[{id:v.insertId,variant_name:'Fixture variant',stock_quantity:8,prix_vente:11}]},parent.id);
+    assert.equal(await variantStock(),8,'variant correction synchronizes lots');
+    await call('Product','PUT',{has_variants:1,variants:[{id:v.insertId,variant_name:'Fixture variant',prix_vente:12}]},parent.id);
+    assert.equal(await variantStock(),8,'variant price edit retains stock');
+    const vt=await call('Depot','POST',{direction:'VERS_DEPOT',items:[{source_kind:'SNAPSHOT',source_key:vl.insertId,product_snapshot_id:vl.insertId,quantite:2}]},'transferts');
+    assert.equal(await variantStock(),6,'variant depot transfer');
+    await call('Depot','PATCH',{},'transferts/'+vt.id+'/annuler');assert.equal(await variantStock(),8,'variant depot cancellation');
+    const [[parentRow]]=await connection.query('SELECT quantite FROM products WHERE id=?',[parent.id]);assert.equal(Number(parentRow.quantite),0);
+
+    // Real routes freeze commission references and preserve them on edits/returns.
+    await connection.query("INSERT INTO employees (id,cin,password,role,nom_complet) VALUES (91,'CP91','unused','Commercial','Commercial fixture')");
+    await connection.query("INSERT INTO contacts (id,nom_complet,type,is_commercial,commercial_id,solde) VALUES (501,'Client commercial fixture','Client',1,91,0)");
+    const commercialProduct = await seed(30,[30]);
+    const commercialSale = await call('Sortie','POST',payload([line(commercialProduct.id,2)],{client_id:501,is_commercial:1,commercial_id:91}));
+    let profits = await getCommercialProfitReport(connection,{commercialId:91});
+    assert.equal(profits.lines.length,1);assert.equal(profits.lines[0].commission,1.84);assert.equal(profits.lines[0].minimum_price,5.4);assert.equal(profits.lines[0].frozen_reference,true);
+    await connection.query('UPDATE products SET prix_achat=100 WHERE id=?',[commercialProduct.id]);
+    await call('Sortie','PUT',payload([line(commercialProduct.id,2,{prix_unitaire:4,total:8})],{client_id:501,is_commercial:1,commercial_id:91}),commercialSale.id);
+    profits = await getCommercialProfitReport(connection,{commercialId:91});
+    assert.equal(profits.summary.negative_count,1);assert.equal(profits.lines[0].minimum_price,5.4);assert.equal(profits.lines[0].commission,-0.56);
+    close(await stock(commercialProduct.id),28,'commission-only price edit preserves stock');
+    await call('Sortie','POST',{created_by:1},commercialSale.id+'/mark-avoir');
+    profits = await getCommercialProfitReport(connection,{commercialId:91});
+    assert.equal(profits.summary.commission,0,'full return reverses the actual captured commission');
+    assert.equal(profits.lines.find(row=>row.type==='Avoir').minimum_price,5.4,'PDG-created return preserves the commercial reference');
+    close(await stock(commercialProduct.id),30,'return still restores physical stock exactly once');
+    const commercialCash = await call('Comptant','POST',payload([line(commercialProduct.id,1,{prix_unitaire:120,total:120})],{created_by:91,client_id:501}));
+    profits = await getCommercialProfitReport(connection,{commercialId:91});
+    assert.equal(profits.lines.find(row=>row.type==='Comptant').minimum_price,108);assert.equal(profits.lines.find(row=>row.type==='Comptant').commission,2.4);
+    await call('Comptant','POST',{created_by:1},commercialCash.id+'/mark-avoir');
+    profits = await getCommercialProfitReport(connection,{commercialId:91});assert.equal(profits.summary.commission,0,'cash return keeps the commercial owner and cancels its commission');
     console.log('STOCK_LIFECYCLE_PASSED');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));

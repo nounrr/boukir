@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import GpsMap, { type GpsMapPoint } from '../GpsMap';
+import { addBoukirMapLandmark, BOUKIR_STORE } from '../../utils/boukirMapLandmark';
 
 /**
  * A delivery run on Google Maps, like the customer sees it on the site: the truck, each customer as a numbered pin
@@ -121,13 +122,15 @@ function GoogleRouteMap({
 
   useEffect(() => {
     let alive = true;
+    let removeStore: (() => void) | undefined;
     const onRefused = () => fail.current();
     refusedListeners.add(onRefused);
     loadMaps()
       .then((m) => {
         if (!alive || !box.current) return;
         maps.current = m;
-        const g = new m.Map(box.current, { center: { lat: 35.7595, lng: -5.834 }, zoom: 13, mapTypeControl: true, streetViewControl: false, fullscreenControl: true, clickableIcons: false });
+        const g = new m.Map(box.current, { center: BOUKIR_STORE.position, zoom: 13, mapTypeControl: true, streetViewControl: false, fullscreenControl: true, clickableIcons: false });
+        removeStore = addBoukirMapLandmark(m, g);
         g.addListener('dragstart', () => (userMoved.current = true));
         map.current = g;
         info.current = new m.InfoWindow();
@@ -137,6 +140,7 @@ function GoogleRouteMap({
     return () => {
       alive = false;
       refusedListeners.delete(onRefused);
+      removeStore?.();
     };
   }, []);
 
@@ -154,6 +158,7 @@ function GoogleRouteMap({
       bounds.extend(p);
       count += 1;
     };
+    add(BOUKIR_STORE.position);
     const popup = (o: Overlay, text: string) =>
       o.addListener?.('click', () => {
         const el = document.createElement('div');

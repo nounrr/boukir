@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import pool from '../db/pool.js';
 import { getJwtSecret } from '../middleware/auth.js';
 import { getAllowedCorsOrigins, isCorsOriginAllowed } from '../utils/corsOrigins.js';
+import { loadEcommerceOrderNotificationsAccess } from '../utils/ecommerceBonPermissions.js';
 
 let io = null;
 
@@ -13,10 +14,10 @@ let io = null;
  */
 export function initializeSocketServer(httpServer) {
   console.log('\n📡 Initializing Socket.IO server...');
-  
+
   const allowedOrigins = getAllowedCorsOrigins();
   console.log(`  → Frontend origins: ${Array.from(allowedOrigins).join(', ')}`);
-  
+
   io = new Server(httpServer, {
     cors: {
       origin(origin, callback) {
@@ -39,7 +40,7 @@ export function initializeSocketServer(httpServer) {
   io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth.token;
-      
+
       if (!token) {
         return next(new Error('Authentication token required'));
       }
@@ -49,7 +50,7 @@ export function initializeSocketServer(httpServer) {
       if (decoded.weekly_password_change_week) {
         return next(new Error('Changement de mot de passe obligatoire'));
       }
-      
+
       // Get user from database
       // Check EMPLOYEES table first (for employee/PDG users)
       const connection = await pool.getConnection();
@@ -60,12 +61,15 @@ export function initializeSocketServer(httpServer) {
         );
 
         if (employees.length > 0) {
+          // Commercial accounts must not subscribe to global staff/cash events.
+          if (employees[0].role === 'Commercial') return next(new Error('Utilisez votre espace commercial personnel'));
           // Employee user found
           socket.user = {
             id: employees[0].id,
             nom_complet: employees[0].nom_complet,
             role: employees[0].role,
-            ecommerce_notifications: Boolean(decoded.role && decoded.cin && decoded.type_compte == null) && ['PDG', 'ChefChauffeur'].includes(employees[0].role),
+            ecommerce_notifications: Boolean(decoded.role && decoded.cin && decoded.type_compte == null)
+              && await loadEcommerceOrderNotificationsAccess(employees[0], connection),
             type: 'employee'
           };
           next();
@@ -190,7 +194,7 @@ async function checkIfPDG(userId, email) {
     // This is a simple check - you may need to adjust based on your business logic
     // For now, we'll return false for e-commerce users (they're not employees)
     // PDG users should use the main employee login, not e-commerce login
-    
+
     // If you want to link contacts to employees, you'll need to add a reference field
     // For now, e-commerce users (from contacts table) are not PDG
     return false;

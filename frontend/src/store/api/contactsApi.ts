@@ -96,7 +96,7 @@ export const contactsApi = api.injectEndpoints({
       }),
       invalidatesTags: (_result, error) => error ? [] : ['Contact', 'ContactDirectory', 'ContactGroup', 'Dashboard'],
     }),
-    getContacts: builder.query<PaginatedContactsResponse, { type?: 'Client' | 'Fournisseur'; page?: number; limit?: number; search?: string; clientSubTab?: 'all' | 'backoffice' | 'ecommerce' | 'ecommerce-all' | 'artisan-requests'; groupId?: number; sortBy?: ContactsSortBy; sortDir?: SortDirection }>({
+    getContacts: builder.query<PaginatedContactsResponse, { type?: 'Client' | 'Fournisseur'; page?: number; limit?: number; search?: string; clientSubTab?: 'all' | 'backoffice' | 'ecommerce' | 'ecommerce-all' | 'artisan-requests' | 'commercial'; groupId?: number; sortBy?: ContactsSortBy; sortDir?: SortDirection }>({
       query: ({ type, page = 1, limit = 50, search, clientSubTab, groupId, sortBy, sortDir }) => ({ 
         url: '/contacts', 
         params: { 
@@ -113,7 +113,7 @@ export const contactsApi = api.injectEndpoints({
       providesTags: ['Contact'],
     }),
 
-    getContactsSummary: builder.query<ContactsSummaryResponse, { type?: 'Client' | 'Fournisseur'; search?: string; clientSubTab?: 'all' | 'backoffice' | 'ecommerce' | 'ecommerce-all' | 'artisan-requests'; groupId?: number }>({
+    getContactsSummary: builder.query<ContactsSummaryResponse, { type?: 'Client' | 'Fournisseur'; search?: string; clientSubTab?: 'all' | 'backoffice' | 'ecommerce' | 'ecommerce-all' | 'artisan-requests' | 'commercial'; groupId?: number }>({
       query: ({ type, search, clientSubTab, groupId }) => ({
         url: '/contacts/summary',
         params: {
@@ -233,7 +233,7 @@ export const contactsApi = api.injectEndpoints({
       invalidatesTags: ['Contact', 'ContactDirectory'],
     }),
 
-    getClients: builder.query<PaginatedContactsResponse, { page?: number; limit?: number; search?: string; clientSubTab?: 'all' | 'backoffice' | 'ecommerce' | 'ecommerce-all' | 'artisan-requests'; groupId?: number; sortBy?: ContactsSortBy; sortDir?: SortDirection; dateFrom?: string; dateTo?: string; exclude_charge?: boolean; only_charge?: boolean }>({
+    getClients: builder.query<PaginatedContactsResponse, { page?: number; limit?: number; search?: string; clientSubTab?: 'all' | 'backoffice' | 'ecommerce' | 'ecommerce-all' | 'artisan-requests' | 'commercial'; groupId?: number; sortBy?: ContactsSortBy; sortDir?: SortDirection; dateFrom?: string; dateTo?: string; exclude_charge?: boolean; only_charge?: boolean }>({
       query: ({ page = 1, limit = 50, search, clientSubTab, groupId, sortBy, sortDir, dateFrom, dateTo, exclude_charge, only_charge } = {}) => ({
         url: '/contacts',
         params: {
@@ -270,8 +270,9 @@ export const contactsApi = api.injectEndpoints({
       providesTags: ['Contact'],
     }),
 
-    getCharges: builder.query<PaginatedContactsResponse, { page?: number; limit?: number; search?: string; groupId?: number; sortBy?: ContactsSortBy; sortDir?: SortDirection; dateFrom?: string; dateTo?: string }>({
-      query: ({ page = 1, limit = 50, search, groupId, sortBy, sortDir, dateFrom, dateTo } = {}) => ({
+    // periodFrom / periodTo : page Charges (semaine en cours / archives), soldes calculés sur la période.
+    getCharges: builder.query<PaginatedContactsResponse, { page?: number; limit?: number; search?: string; groupId?: number; sortBy?: ContactsSortBy; sortDir?: SortDirection; dateFrom?: string; dateTo?: string; periodFrom?: string; periodTo?: string }>({
+      query: ({ page = 1, limit = 50, search, groupId, sortBy, sortDir, dateFrom, dateTo, periodFrom, periodTo } = {}) => ({
         url: '/contacts',
         params: {
           type: 'Client',
@@ -284,6 +285,8 @@ export const contactsApi = api.injectEndpoints({
           ...(sortDir ? { sortDir } : {}),
           ...(dateFrom ? { dateFrom } : {}),
           ...(dateTo ? { dateTo } : {}),
+          ...(periodFrom ? { periodFrom } : {}),
+          ...(periodTo ? { periodTo } : {}),
         }
       }),
       providesTags: ['Contact'],

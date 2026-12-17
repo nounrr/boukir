@@ -1,3 +1,4 @@
+import { useAuth } from '../hooks/redux';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, Loader2, X } from 'lucide-react';
 import { classifyPriceAnomalies, useCorrectPriceAnomalyMutation } from '../store/api/priceAnomaliesApi';
@@ -24,8 +25,10 @@ interface Props {
 
 /** Corrects the prices Stock shows for one anomaly line, then checks it again on the server. */
 const PriceAnomalyCorrectionDialog: React.FC<Props> = ({ row, labels, canEditCostWholesale, onClose, onFixed, onOpenFullForm }) => {
+  const isPDG = useAuth().user?.role === 'PDG';
+  const fields = FIELDS.filter(entry => isPDG || entry.field !== 'prix_gros');
   const [values, setValues] = useState<Record<CorrectablePriceField, string>>(() => Object.fromEntries(
-    FIELDS.map(({ field }) => [field, String(row.prices[field] ?? 0)])) as Record<CorrectablePriceField, string>);
+    fields.map(({ field }) => [field, String(row.prices[field] ?? 0)])) as Record<CorrectablePriceField, string>);
   const [error, setError] = useState('');
   const [remaining, setRemaining] = useState<string[] | null>(null);
   const [correct, { isLoading }] = useCorrectPriceAnomalyMutation();
@@ -37,14 +40,14 @@ const PriceAnomalyCorrectionDialog: React.FC<Props> = ({ row, labels, canEditCos
     return () => window.removeEventListener('keydown', onKey);
   }, [isLoading, onClose]);
 
-  const invalid = FIELDS.filter(({ field }) => { const value = toNumber(values[field]); return values[field].trim() === '' || !Number.isFinite(value) || value < 0; });
+  const invalid = fields.filter(({ field }) => { const value = toNumber(values[field]); return values[field].trim() === '' || !Number.isFinite(value) || value < 0; });
   const preview = useMemo(() => {
     const read = (field: CorrectablePriceField) => (Number.isFinite(toNumber(values[field])) ? toNumber(values[field]) : 0);
     const pv2 = read('prix_vente_2');
     return classifyPriceAnomalies({ prix_achat: read('prix_achat'), cout_revient: read('cout_revient'), prix_gros: read('prix_gros'),
       prix_vente: read('prix_vente'), prix_vente_2: pv2, prix_vente_3: Math.round(pv2 * 0.97 * 1e6) / 1e6 });
   }, [values]);
-  const changed = FIELDS.filter(({ field }) => !invalid.some(item => item.field === field) && Math.abs(toNumber(values[field]) - Number(row.prices[field] ?? 0)) > 0.0000005);
+  const changed = fields.filter(({ field }) => !invalid.some(item => item.field === field) && Math.abs(toNumber(values[field]) - Number(row.prices[field] ?? 0)) > 0.0000005);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -72,7 +75,7 @@ const PriceAnomalyCorrectionDialog: React.FC<Props> = ({ row, labels, canEditCos
       </div>
       <div className="space-y-4 px-5 py-4">
         <div className="grid gap-3 sm:grid-cols-2">
-          {FIELDS.map(({ field, label, costWholesale }, index) => {
+          {fields.map(({ field, label, costWholesale }, index) => {
             const locked = !!costWholesale && !canEditCostWholesale;
             const bad = invalid.some(item => item.field === field);
             return <label key={field} className="block text-sm font-medium text-gray-700">{label}

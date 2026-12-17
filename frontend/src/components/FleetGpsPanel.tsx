@@ -4,6 +4,7 @@ import { MapPin, Radio, Satellite, Smartphone } from 'lucide-react';
 import { useGetFleetPositionsQuery, useGetGpsStatusQuery, useGetVehicleTrailQuery, useLinkGpsMutation, type FleetVehicle } from '../store/api/gpsApi';
 import { useAuth } from '../hooks/redux';
 import { showError, showSuccess } from '../utils/notifications';
+import { BOUKIR_STORE } from '../utils/boukirMapLandmark';
 
 const LINKERS = ['PDG', 'ManagerPlus', 'Manager'];
 
@@ -33,13 +34,21 @@ const MAP_PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="v
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>html,body,#map{height:100%;margin:0}.tag{background:#111827;color:#fff;border:0;border-radius:8px;padding:2px 6px;font:600 11px system-ui,sans-serif;box-shadow:none}.tag:before{display:none}</style>
 </head><body><div id="map"></div><script>
-var map = L.map('map').setView([35.7595, -5.834], 12), layer = L.layerGroup().addTo(map), route = L.layerGroup().addTo(map), framed = false;
+var store = ${JSON.stringify(BOUKIR_STORE)};
+var map = L.map('map').setView([store.position.lat, store.position.lng], 12), layer = L.layerGroup().addTo(map), route = L.layerGroup().addTo(map), framed = false;
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+var storePopup = document.createElement('div');
+var storeName = document.createElement('strong'); storeName.textContent = store.name;
+var storeAddress = document.createElement('p'); storeAddress.textContent = store.address;
+var storeLink = document.createElement('a'); storeLink.href = store.mapsUrl; storeLink.target = '_blank'; storeLink.rel = 'noopener noreferrer'; storeLink.textContent = 'Ouvrir dans Google Maps';
+storePopup.append(storeName, storeAddress, storeLink);
+var storeMarker = L.marker([store.position.lat, store.position.lng], { title: store.name, zIndexOffset: 1000, icon: L.icon({ iconUrl: new URL(store.logo, parent.location.href).href, iconSize: [56, 50], iconAnchor: [28, 50], popupAnchor: [0, -50], tooltipAnchor: [0, -52] }) }).addTo(map)
+  .bindTooltip(document.createTextNode(store.name), { permanent: true, direction: 'top', className: 'tag' }).bindPopup(storePopup);
 window.addEventListener('message', function (e) {
   if (e.data && e.data.fleetTrail) {
     route.clearLayers();
     var line = e.data.fleetTrail;
-    if (line.length > 1) { var pl = L.polyline(line, { color: '#D4A017', weight: 4, opacity: 0.9 }).addTo(route); map.fitBounds(pl.getBounds(), { padding: [40, 40], maxZoom: 16 }); }
+    if (line.length > 1) { var pl = L.polyline(line, { color: '#D4A017', weight: 4, opacity: 0.9 }).addTo(route); map.fitBounds(pl.getBounds().extend(storeMarker.getLatLng()), { padding: [40, 40], maxZoom: 16 }); }
     return;
   }
   var points = (e.data && e.data.fleetPoints) || null; if (!points) return;
@@ -49,7 +58,7 @@ window.addEventListener('message', function (e) {
     return L.circleMarker([p.lat, p.lng], { radius: 9, color: '#fff', weight: 2, fillColor: p.color, fillOpacity: 1 }).addTo(layer)
       .bindTooltip(document.createTextNode(p.label), { permanent: true, direction: 'top', className: 'tag', offset: [0, -8] }).bindPopup(el);
   });
-  if (!framed && marks.length) { framed = true; map.fitBounds(L.featureGroup(marks).getBounds(), { padding: [40, 40], maxZoom: 15 }); }
+  if (!framed) { framed = true; map.fitBounds(L.featureGroup([storeMarker].concat(marks)).getBounds(), { padding: [40, 40], maxZoom: 15 }); }
 });
 parent.postMessage({ fleetMapReady: true }, '*');
 </script></body></html>`;
@@ -82,7 +91,6 @@ function FleetMap({ vehicles, trail }: { vehicles: FleetVehicle[]; trail: [numbe
     if (ready) frame.current?.contentWindow?.postMessage({ fleetTrail: JSON.parse(trailKey) }, '*');
   }, [ready, trailKey]);
 
-  if (!points.length) return <p className="text-sm text-gray-500">Aucun véhicule n'a encore envoyé de position.</p>;
   return <iframe ref={frame} title="Carte des véhicules" srcDoc={MAP_PAGE} className="w-full rounded-xl border border-slate-200" style={{ height: 380 }} />;
 }
 

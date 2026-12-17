@@ -28,8 +28,8 @@ const MAX_FAILURES = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const failures = new Map();
 
-function signUnlockToken(userId, hash) {
-  return jwt.sign({ sub: String(userId), scope: 'projets', password_version: projetCredentialVersion(hash) }, getJwtSecret(), {
+function signUnlockToken(userId, hash, usesLoginPassword = false) {
+  return jwt.sign({ sub: String(userId), scope: 'projets', ...(usesLoginPassword ? { password_source: 'login' } : {}), password_version: projetCredentialVersion(hash) }, getJwtSecret(), {
     audience: UNLOCK_AUDIENCE,
     expiresIn: UNLOCK_TTL,
   });
@@ -78,7 +78,8 @@ router.get('/access', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store');
     const allowed = await loadProjetAccess(req.user);
-    res.json({ allowed, configured: allowed ? Boolean((await loadProjetPassword(pool, req.user.id)).passwordHash) : false, canManagePassword: allowed && req.user.role === 'PDG' });
+    const record = allowed ? await loadProjetPassword(pool, req.user.id) : null;
+    res.json({ allowed, configured: Boolean(record?.passwordHash), canManagePassword: allowed && req.user.role === 'PDG', passwordMode: record?.usesLoginPassword ? 'login' : 'separate' });
   } catch (error) { next(error); }
 });
 
@@ -92,6 +93,8 @@ router.post('/access/setup', requireRole('PDG'), async (req, res, next) => {
     if (!validNewPassword(password)) {
       return res.status(400).json({ message: `Le mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères.` });
     }
+    const [[account]] = await pool.query('SELECT password FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1', [req.user.id]);
+    if (!account || await bcrypt.compare(password, account.password)) return res.status(400).json({ message: 'Le mot de passe des pages internes du PDG doit être différent du mot de passe de connexion.' });
     const hash = await bcrypt.hash(password, 12);
     if (!(await setupProjetPassword(pool, record, req.user.id, hash))) {
       return res.status(409).json({ message: 'Le mot de passe est déjà défini.' });
@@ -116,7 +119,7 @@ router.post('/access/unlock', async (req, res, next) => {
       return res.status(401).json({ message: 'Mot de passe incorrect.' });
     }
     failures.delete(userId);
-    return res.json({ token: signUnlockToken(userId, hash) });
+    return res.json({ token: signUnlockToken(userId, hash, record.usesLoginPassword) });
   } catch (error) { return next(error); }
 });
 
@@ -131,6 +134,8 @@ router.post('/access/change-password', requireRole('PDG'), requireUnlock, async 
     if (!validNewPassword(req.body?.new_password)) {
       return res.status(400).json({ message: `Le nouveau mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères.` });
     }
+    const [[account]] = await pool.query('SELECT password FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1', [req.user.id]);
+    if (!account || await bcrypt.compare(req.body.new_password, account.password)) return res.status(400).json({ message: 'Le mot de passe des pages internes du PDG doit être différent du mot de passe de connexion.' });
     const newHash = await bcrypt.hash(req.body.new_password, 12);
     if (!(await changeProjetPassword(pool, record, req.user.id, newHash))) {
       return res.status(409).json({ message: 'Le mot de passe a changé. Déverrouillez à nouveau l’espace Projets.' });

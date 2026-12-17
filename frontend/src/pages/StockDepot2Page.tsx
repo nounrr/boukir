@@ -1,3 +1,4 @@
+import { useAuth } from '../hooks/redux';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { useCanViewInternalPrices } from '../hooks/useCanViewInternalPrices';
 import React, { useMemo, useState } from 'react';
@@ -34,6 +35,7 @@ const productLabel = (row: { designation?: string; variant_name?: string | null;
 };
 
 const DepotDetailsModal: React.FC<{ row: DepotStockRow | null; onClose: () => void }> = ({ row, onClose }) => {
+  const showWholesale = useAuth().user?.role === 'PDG';
   const showInternalPrices = useCanViewInternalPrices();
   if (!row) return null;
 
@@ -65,7 +67,7 @@ const DepotDetailsModal: React.FC<{ row: DepotStockRow | null; onClose: () => vo
             <div className="space-y-2 text-sm">
               {showInternalPrices && (<div className="flex justify-between"><span>Prix achat</span><strong>{money(row.prix_achat)}</strong></div>)}
               {showInternalPrices && (<div className="flex justify-between"><span>Cout revient</span><strong>{money(row.cout_revient)}</strong></div>)}
-              {showInternalPrices && (<div className="flex justify-between"><span>Prix gros</span><strong>{money(row.prix_gros)}</strong></div>)}
+              {showWholesale && (<div className="flex justify-between"><span>Prix gros</span><strong>{money(row.prix_gros)}</strong></div>)}
               <div className="flex justify-between"><span>Prix vente</span><strong>{money(row.prix_vente)}</strong></div>
               <div className="flex justify-between"><span>Prix vente 2</span><strong>{money(row.prix_vente_2)}</strong></div>
 <div className="flex justify-between"><span>Prix vente 3</span><strong>{money(calculateSalePrice3(row.prix_vente_2))}</strong></div>
@@ -242,6 +244,7 @@ const TransferModal: React.FC<{ direction: TransferDirection; onClose: () => voi
 };
 
 const StockDepot2Page: React.FC = () => {
+  const showWholesale = useAuth().user?.role === 'PDG';
   const showInternalPrices = useCanViewInternalPrices();
   const [activeTab, setActiveTab] = useState<'products' | 'history'>('products');
   const [searchInput, setSearchInput] = useState('');
@@ -353,7 +356,7 @@ const StockDepot2Page: React.FC = () => {
                   <th className="text-left px-4 py-3">Unite</th>
                   {showInternalPrices && (<th className="text-right px-4 py-3">Prix achat</th>)}
                   {showInternalPrices && (<th className="text-right px-4 py-3">Cout revient</th>)}
-                  {showInternalPrices && (<th className="text-right px-4 py-3">Prix gros</th>)}
+                  {showWholesale && (<th className="text-right px-4 py-3">Prix gros</th>)}
                   <th className="text-right px-4 py-3">Prix vente</th>
                   <th className="text-right px-4 py-3">Prix vente 2</th>
                   <th className="text-right px-4 py-3">Prix vente 3</th>
@@ -389,7 +392,7 @@ const StockDepot2Page: React.FC = () => {
                     <td className="px-4 py-3">{row.base_unit || '-'}</td>
                     {showInternalPrices && (<td className="px-4 py-3 text-right">{money(row.prix_achat)}</td>)}
                     {showInternalPrices && (<td className="px-4 py-3 text-right">{money(row.cout_revient)}</td>)}
-                    {showInternalPrices && (<td className="px-4 py-3 text-right">{money(row.prix_gros)}</td>)}
+                    {showWholesale && (<td className="px-4 py-3 text-right">{money(row.prix_gros)}</td>)}
                     <td className="px-4 py-3 text-right">{money(row.prix_vente)}</td>
                     <td className="px-4 py-3 text-right">{money(row.prix_vente_2)}</td>
 <td className="px-4 py-3 text-right">{money(calculateSalePrice3(row.prix_vente_2))}</td>
@@ -402,7 +405,7 @@ const StockDepot2Page: React.FC = () => {
                   </tr>
                 ))}
                 {!rows.length && (
-                  <tr><td colSpan={showInternalPrices ? 15 : 12} className="px-4 py-10 text-center text-gray-500">{isFetching ? 'Chargement...' : 'Aucun stock dans depot 2'}</td></tr>
+                  <tr><td colSpan={12 + (showInternalPrices ? 2 : 0) + (showWholesale ? 1 : 0)} className="px-4 py-10 text-center text-gray-500">{isFetching ? 'Chargement...' : 'Aucun stock dans depot 2'}</td></tr>
                 )}
               </tbody>
             </table>

@@ -25,3 +25,9 @@ test('refuse ce qui n’est pas un bon', () => {
   assert.equal(parseBonBarcode('SOR-0'), null);
   assert.equal(parseBonBarcode(''), null);
 });
+
+
+test('commercial barcodes retain the Sortie API identity', () => {
+  assert.equal(bonBarcodeValue('Commercial', 17), 'BCL-17');
+  assert.deepEqual(parseBonBarcode('BCL0017'), { type: 'Sortie', id: 17, code: 'BCL-17' });
+});

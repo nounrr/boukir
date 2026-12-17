@@ -1,8 +1,9 @@
+import { commercialPrices, ensureCommercialPriceSchema, validateCommercialVariantPrices } from '../utils/commercialPrices.js';
 import { normalizeSalePublicationChoices, assertPublicationTargets, applySalePublicationChoices } from '../utils/salePricePublication.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
 import { normalizePurchaseCost } from '../../shared/productCost.js';
 import { resolveVariantPrices } from '../../shared/variantPrices.js';
-import { stockSnapshotEligibilitySql } from '../utils/stockSnapshotEligibility.js';
+import { stockSnapshotEligibilitySql, stockSnapshotPriceEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
 import { applyBaseUnitConversion } from '../utils/productBaseUnit.js';
 import { adjustStockToTarget, ensureStockAdjustmentLog, StockAdjustmentError } from '../utils/stockAdjustment.js';
@@ -231,8 +232,7 @@ async function hasProductSnapshotEnValidationColumn() {
 
 const snapshotCostKey = (productId, variantId) => `${productId}:${variantId || ''}`;
 
-// Same weighted purchase-cost formula as Stats Detail:
-// SUM(snapshot cost * ordered quantity) / SUM(ordered quantity).
+// Shared weights: latest count at its saved average, then subsequent purchases.
 async function loadAverageSnapshotCoutRevient(productIds) {
   const ids = [...new Set((productIds || []).map(Number).filter(Number.isFinite))];
   const averages = new Map();
@@ -242,9 +242,9 @@ async function loadAverageSnapshotCoutRevient(productIds) {
     `SELECT
        ps.product_id,
        ps.variant_id,
-       SUM(COALESCE(ps.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient_moyen
+       SUM(COALESCE(ci.cout_revient, 0) * ci.quantite) / NULLIF(SUM(ci.quantite), 0) AS cout_revient_moyen
      FROM product_snapshot ps
-     JOIN commande_items ci ON ci.product_snapshot_id = ps.id
+     JOIN inventory_cost_quantities ci ON ci.product_snapshot_id = ps.id
      WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
        AND ci.quantite IS NOT NULL
        AND ci.quantite <> 0
@@ -265,11 +265,20 @@ async function loadAverageSnapshotCoutRevient(productIds) {
 
 // Ensure soft-delete and image_url columns exist
 const ensureProductsColumns = initializeOnce(async () => {
+  await ensureCommercialPriceSchema();
   const [verifiedColumns] = await pool.query(
     `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products' AND COLUMN_NAME = 'is_verified'`
   );
   if (!verifiedColumns.length) {
     await pool.query('ALTER TABLE products ADD COLUMN is_verified TINYINT(1) NOT NULL DEFAULT 0');
+  }
+  // Produit caché du stock d'un compte commercial (case cochée par le PDG).
+  const [hiddenColumns] = await pool.query(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products' AND COLUMN_NAME = 'cache_commercial'`
+  );
+  if (!hiddenColumns.length) {
+    try { await pool.query('ALTER TABLE products ADD COLUMN cache_commercial TINYINT(1) NOT NULL DEFAULT 0'); }
+    catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
   }
 
   // Ensure product_units has prix_vente column (nullable override; when NULL => auto compute from factor)
@@ -877,6 +886,7 @@ async function runProductSearch(query) {
     const correctionsTableExists = unvalidatedNamesOnly && await hasNameCorrectionsTable(pool);
     const conditions = ['COALESCE(p.is_deleted, 0) = 0'];
     const params = [];
+    if (query.__hide_commercial) conditions.push('COALESCE(p.cache_commercial, 0) = 0');
 
     const publication = String(query.ecom_published ?? '').trim().toLowerCase();
     if (publication === '1' || publication === 'true') {
@@ -930,7 +940,7 @@ async function runProductSearch(query) {
         )
         ${useSnapshot ? `OR EXISTS (
           SELECT 1 FROM product_snapshot ps_price
-          WHERE ${stockSnapshotEligibilitySql('ps_price')} AND ps_price.product_id = p.id
+          WHERE ${stockSnapshotPriceEligibilitySql('ps_price')} AND ps_price.product_id = p.id
             AND (ps_price.prix_vente = ? OR ps_price.prix_vente_2 = ?)
         )` : ''}
       )`);
@@ -1118,20 +1128,20 @@ async function runProductSearch(query) {
         WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = p.id) as snapshot_quantite_total,
       (SELECT ps2.prix_achat
          FROM product_snapshot ps2
-        WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+        WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
           AND ps2.quantite > 0
           AND COALESCE(ps2.prix_achat, 0) > 0
         ORDER BY ps2.created_at ASC, ps2.id ASC
         LIMIT 1) as snapshot_prix_achat_old,
        (SELECT ps2.prix_vente
           FROM product_snapshot ps2
-         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+         WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_old,
        (SELECT ps2.prix_vente_2
           FROM product_snapshot ps2
-         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+         WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente_2, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_2_old,
@@ -1153,6 +1163,8 @@ async function runProductSearch(query) {
         'cout_revient', pv.cout_revient,
         'cout_revient_pourcentage', pv.cout_revient_pourcentage,
         'prix_gros', pv.prix_gros,
+        'prix_commercial', pv.prix_commercial,
+        'prix_commercial_2', pv.prix_commercial_2,
         'prix_gros_pourcentage', pv.prix_gros_pourcentage,
         'prix_vente_pourcentage', pv.prix_vente_pourcentage,
         'prix_vente', pv.prix_vente,
@@ -1168,20 +1180,20 @@ async function runProductSearch(query) {
           WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.variant_id = pv.id),
         'snapshot_prix_achat_old', (SELECT ps3.prix_achat
            FROM product_snapshot ps3
-          WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+          WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
             AND ps3.quantite > 0
             AND COALESCE(ps3.prix_achat, 0) > 0
           ORDER BY ps3.created_at ASC, ps3.id ASC
           LIMIT 1),
          'snapshot_prix_vente_old', (SELECT ps3.prix_vente
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1),
          'snapshot_prix_vente_2_old', (SELECT ps3.prix_vente_2
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente_2, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1)
@@ -1222,6 +1234,8 @@ async function runProductSearch(query) {
         'cout_revient', pv.cout_revient,
         'cout_revient_pourcentage', pv.cout_revient_pourcentage,
         'prix_gros', pv.prix_gros,
+        'prix_commercial', pv.prix_commercial,
+        'prix_commercial_2', pv.prix_commercial_2,
         'prix_gros_pourcentage', pv.prix_gros_pourcentage,
         'prix_vente_pourcentage', pv.prix_vente_pourcentage,
         'prix_vente', pv.prix_vente,
@@ -1290,6 +1304,7 @@ async function runProductSearch(query) {
         cout_revient: Number(r.cout_revient),
         prix_gros_pourcentage: Number(r.prix_gros_pourcentage),
         prix_gros: Number(r.prix_gros),
+        ...commercialPrices({}, r, { role: 'PDG' }),
         prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
         prix_vente: Number(r.prix_vente),
          prix_vente_2: Number(r.prix_vente_2 ?? 0),
@@ -1338,7 +1353,7 @@ async function runProductSearch(query) {
                   ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.cout_revient, ps.prix_gros,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id IN (?)
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [productIds]
         );
@@ -1599,13 +1614,43 @@ export function createStockExcelBuffer(products) {
 }
 
 // Search / Filter / Paginate endpoint
+// Tarifs commerciaux, calculés sur le prix d'achat (unité de base) :
+// Prix base = prix d'achat + 8 % ; Prix gros commercial = prix base + 10 % du prix d'achat (= + 18 %).
+const roundPrice = value => Math.round(value * 100) / 100;
+export function commercialTariffs(prixAchat) {
+  const pa = Number(prixAchat);
+  if (!Number.isFinite(pa) || pa <= 0) return { tarif_base_commercial: null, tarif_gros_commercial: null };
+  return { tarif_base_commercial: roundPrice(pa * 1.08), tarif_gros_commercial: roundPrice(pa * 1.18) };
+}
+function withCommercialTariffs(product) {
+  if (!product || typeof product !== 'object') return product;
+  const variants = Array.isArray(product.variants)
+    ? product.variants.map(variant => ({ ...variant, ...commercialTariffs(variant?.prix_achat ?? product.prix_achat) }))
+    : product.variants;
+  return { ...product, ...commercialTariffs(product.prix_achat), ...(variants ? { variants } : {}) };
+}
+
 router.get('/search', async (req, res, next) => {
   try {
-    const result = await runProductSearch(req.query);
+    // Un compte commercial ne voit pas les produits que le PDG lui a cachés.
+    const result = await runProductSearch({ ...req.query, __hide_commercial: Boolean(req.user?.is_commercial_account) });
+    if (Array.isArray(result?.data)) result.data = result.data.map(withCommercialTariffs);
     res.json(result);
   } catch (err) {
     next(err);
   }
+});
+
+router.patch('/:id/cache-commercial', async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'PDG' || req.user?.type_compte != null) return res.status(403).json({ message: 'Réservé au PDG.' });
+    await ensureProductsColumns();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || typeof req.body?.hidden !== 'boolean') return res.status(400).json({ message: 'Produit ou valeur invalide' });
+    const [result] = await pool.query('UPDATE products SET cache_commercial = ? WHERE id = ? AND COALESCE(is_deleted, 0) = 0', [req.body.hidden ? 1 : 0, id]);
+    if (!result.affectedRows) return res.status(404).json({ message: 'Produit introuvable' });
+    res.json({ id, cache_commercial: req.body.hidden ? 1 : 0 });
+  } catch (error) { next(error); }
 });
 
 router.patch('/:id/verification', async (req, res, next) => {
@@ -1746,7 +1791,7 @@ router.get('/with-snapshots', async (req, res, next) => {
       const [rows] = await pool.query(
         `SELECT p.id, p.reference_2, p.designation, p.old_designation, p.prix_achat, p.prix_vente, p.prix_vente_2, p.cout_revient,
                 p.sale_price_corrected_at AS product_sale_price_corrected_at,
-                p.cout_revient_pourcentage, p.prix_gros, p.prix_gros_pourcentage,
+                p.cout_revient_pourcentage, p.prix_gros, p.prix_gros_pourcentage, p.prix_commercial, p.prix_commercial_2,
                 p.prix_vente_pourcentage, p.quantite, p.est_service, p.rappel_non_calcule, p.non_stockable, p.image_url,
                 p.kg, p.base_unit, p.has_variants, p.is_obligatoire_variant,
                 p.remise_client, p.remise_artisan, p.remise_promoteur
@@ -1757,6 +1802,7 @@ router.get('/with-snapshots', async (req, res, next) => {
         ...r,
         reference: String(r.id),
         reference_2: r.reference_2 ?? null,
+        ...commercialPrices({}, r, { role: 'PDG' }),
         snapshot_id: null,
         snapshot_quantite: null,
         snapshot_prix_achat: null,
@@ -1815,6 +1861,8 @@ router.get('/with-snapshots', async (req, res, next) => {
         p.remise_client,
         p.remise_artisan,
         p.remise_promoteur,
+        COALESCE(pv.prix_commercial, p.prix_commercial) AS prix_commercial,
+        COALESCE(pv.prix_commercial_2, p.prix_commercial_2) AS prix_commercial_2,
         p.prix_vente AS product_prix_vente,
         p.prix_vente_2 AS product_prix_vente_2,
         p.sale_price_corrected_at AS product_sale_price_corrected_at,
@@ -1840,13 +1888,14 @@ router.get('/with-snapshots', async (req, res, next) => {
     const [allProducts] = await pool.query(`
       SELECT p.id, p.reference_2, p.designation, p.old_designation, p.prix_achat, p.prix_vente, p.prix_vente_2, p.cout_revient,
              p.sale_price_corrected_at AS product_sale_price_corrected_at,
-             p.cout_revient_pourcentage, p.prix_gros, p.prix_gros_pourcentage,
+             p.cout_revient_pourcentage, p.prix_gros, p.prix_gros_pourcentage, p.prix_commercial, p.prix_commercial_2,
              p.prix_vente_pourcentage, p.quantite, p.est_service, p.rappel_non_calcule, p.non_stockable, p.image_url,
              p.kg, p.base_unit, p.has_variants, p.is_obligatoire_variant,
              p.remise_client, p.remise_artisan, p.remise_promoteur,
              (SELECT JSON_ARRAYAGG(JSON_OBJECT(
                'id', pv2.id, 'variant_name', pv2.variant_name, 'color_name', pv2.color_name,
                'prix_achat', pv2.prix_achat, 'cout_revient', pv2.cout_revient,
+               'prix_commercial', pv2.prix_commercial, 'prix_commercial_2', pv2.prix_commercial_2,
                'prix_vente', pv2.prix_vente, 'prix_vente_2', pv2.prix_vente_2, 'prix_vente_3', pv2.prix_vente_3,
                'stock_quantity', pv2.stock_quantity
              )) FROM product_variants pv2 WHERE pv2.product_id = p.id AND COALESCE(pv2.is_deleted, 0) = 0) AS variants,
@@ -1922,6 +1971,7 @@ router.get('/with-snapshots', async (req, res, next) => {
         product_sale_price_corrected_at: snap.product_sale_price_corrected_at ?? null,
         snapshot_cout_revient: snap.snapshot_cout_revient !== null ? Number(snap.snapshot_cout_revient) : null,
         snapshot_cout_revient_pourcentage: snap.snapshot_cout_revient_pourcentage !== null ? Number(snap.snapshot_cout_revient_pourcentage) : null,
+        ...commercialPrices({}, snap, { role: 'PDG' }),
         snapshot_prix_gros: snap.snapshot_prix_gros !== null ? Number(snap.snapshot_prix_gros) : null,
         snapshot_prix_gros_pourcentage: snap.snapshot_prix_gros_pourcentage !== null ? Number(snap.snapshot_prix_gros_pourcentage) : null,
         snapshot_prix_vente_pourcentage: snap.snapshot_prix_vente_pourcentage !== null ? Number(snap.snapshot_prix_vente_pourcentage) : null,
@@ -1986,6 +2036,7 @@ router.get('/with-snapshots', async (req, res, next) => {
         cout_revient: Number(p.cout_revient || 0),
         cout_revient_pourcentage: Number(p.cout_revient_pourcentage || 0),
         prix_gros: Number(p.prix_gros || 0),
+        ...commercialPrices({}, p, { role: 'PDG' }),
         prix_gros_pourcentage: Number(p.prix_gros_pourcentage || 0),
         prix_vente_pourcentage: Number(p.prix_vente_pourcentage || 0),
         quantite: Number(p.quantite),
@@ -2023,20 +2074,20 @@ router.get('/', async (req, res, next) => {
         WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = p.id) as snapshot_quantite_total,
       (SELECT ps2.prix_achat
          FROM product_snapshot ps2
-        WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+        WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
           AND ps2.quantite > 0
           AND COALESCE(ps2.prix_achat, 0) > 0
         ORDER BY ps2.created_at ASC, ps2.id ASC
         LIMIT 1) as snapshot_prix_achat_old,
        (SELECT ps2.prix_vente
           FROM product_snapshot ps2
-         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+         WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_old,
        (SELECT ps2.prix_vente_2
           FROM product_snapshot ps2
-         WHERE ${stockSnapshotEligibilitySql('ps2')} AND ps2.product_id = p.id
+         WHERE ${stockSnapshotPriceEligibilitySql('ps2')} AND ps2.product_id = p.id
            AND COALESCE(ps2.prix_vente_2, 0) > 0
          ORDER BY (ps2.quantite > 0) DESC, ps2.created_at ASC, ps2.id ASC
          LIMIT 1) as snapshot_prix_vente_2_old,
@@ -2058,6 +2109,8 @@ router.get('/', async (req, res, next) => {
         'cout_revient', pv.cout_revient,
         'cout_revient_pourcentage', pv.cout_revient_pourcentage,
         'prix_gros', pv.prix_gros,
+        'prix_commercial', pv.prix_commercial,
+        'prix_commercial_2', pv.prix_commercial_2,
         'prix_gros_pourcentage', pv.prix_gros_pourcentage,
         'prix_vente_pourcentage', pv.prix_vente_pourcentage,
         'prix_vente', pv.prix_vente,
@@ -2073,20 +2126,20 @@ router.get('/', async (req, res, next) => {
           WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.variant_id = pv.id),
         'snapshot_prix_achat_old', (SELECT ps3.prix_achat
            FROM product_snapshot ps3
-          WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+          WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
             AND ps3.quantite > 0
             AND COALESCE(ps3.prix_achat, 0) > 0
           ORDER BY ps3.created_at ASC, ps3.id ASC
           LIMIT 1),
          'snapshot_prix_vente_old', (SELECT ps3.prix_vente
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1),
          'snapshot_prix_vente_2_old', (SELECT ps3.prix_vente_2
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente_2, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1)
@@ -2126,6 +2179,8 @@ router.get('/', async (req, res, next) => {
         'cout_revient', pv.cout_revient,
         'cout_revient_pourcentage', pv.cout_revient_pourcentage,
         'prix_gros', pv.prix_gros,
+        'prix_commercial', pv.prix_commercial,
+        'prix_commercial_2', pv.prix_commercial_2,
         'prix_gros_pourcentage', pv.prix_gros_pourcentage,
         'prix_vente_pourcentage', pv.prix_vente_pourcentage,
         'prix_vente', pv.prix_vente,
@@ -2191,6 +2246,7 @@ router.get('/', async (req, res, next) => {
         cout_revient: Number(r.cout_revient),
         prix_gros_pourcentage: Number(r.prix_gros_pourcentage),
         prix_gros: Number(r.prix_gros),
+        ...commercialPrices({}, r, { role: 'PDG' }),
         prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
         prix_vente: Number(r.prix_vente),
          prix_vente_2: Number(r.prix_vente_2 ?? 0),
@@ -2237,7 +2293,7 @@ router.get('/', async (req, res, next) => {
                   ps.prix_achat, ps.prix_vente, ps.prix_vente_2, ps.cout_revient, ps.prix_gros,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id IN (?)
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id IN (?)
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [allProductIds]
         );
@@ -3149,7 +3205,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
                   ps.prix_vente_pourcentage,
                   ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
            ORDER BY ps.created_at DESC, ps.id DESC`,
           [id]
@@ -3173,7 +3229,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         const [oldRows] = await pool.query(
           `SELECT ps.id, ps.prix_achat, ps.prix_vente, ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
              AND ps.quantite > 0
            ORDER BY ps.created_at ASC, ps.id ASC
@@ -3183,7 +3239,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         const [newRows] = await pool.query(
           `SELECT ps.id, ps.prix_achat, ps.prix_vente, ps.quantite, ps.bon_commande_id, ps.created_at
            FROM product_snapshot ps
-           WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.product_id = ?
+           WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.product_id = ?
              AND ps.variant_id IS NULL
              AND ps.quantite > 0
            ORDER BY ps.created_at DESC, ps.id DESC
@@ -3235,7 +3291,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
                     ps.prix_vente_pourcentage,
                     ps.quantite, ps.bon_commande_id, ps.created_at
              FROM product_snapshot ps
-             WHERE ${stockSnapshotEligibilitySql('ps')} AND ps.variant_id IN (?)
+             WHERE ${stockSnapshotPriceEligibilitySql('ps')} AND ps.variant_id IN (?)
              ORDER BY ps.variant_id ASC, ps.created_at ASC, ps.id ASC`,
             [variantIds]
           );
@@ -3332,6 +3388,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
       cout_revient: Number(r.cout_revient),
       prix_gros_pourcentage: Number(r.prix_gros_pourcentage),
       prix_gros: Number(r.prix_gros),
+        ...commercialPrices({}, r, { role: 'PDG' }),
       prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
       prix_vente: Number(r.prix_vente),
       prix_vente_2: Number(r.prix_vente_2 ?? 0),
@@ -3367,6 +3424,7 @@ router.get('/:id(\\d+)', async (req, res, next) => {
         cout_revient: Number(v.cout_revient),
         cout_revient_pourcentage: Number(v.cout_revient_pourcentage),
         prix_gros: Number(v.prix_gros),
+        ...commercialPrices({}, v, { role: 'PDG' }),
         prix_gros_pourcentage: Number(v.prix_gros_pourcentage),
         prix_vente_pourcentage: Number(v.prix_vente_pourcentage),
         prix_vente: Number(v.prix_vente),
@@ -3401,6 +3459,8 @@ router.post('/', upload.fields([
   try {
     await validateProductUploadFiles(req.files);
     await ensureProductsColumns();
+    const newCommercialPrices = commercialPrices(req.body, {}, req.user);
+    validateCommercialVariantPrices(req.body?.variants, req.user);
     const {
       designation,
       reference_2,
@@ -3446,7 +3506,7 @@ router.post('/', upload.fields([
     const fiche_technique_zh = req.body?.fiche_technique_zh ?? null;
 
     const requestedPrixAchat = Number(prix_achat ?? 0);
-    const pgp = Number(prix_gros_pourcentage ?? 15);
+    const pgp = req.user?.role === 'PDG' ? Number(prix_gros_pourcentage ?? 15) : 15;
     const pvp = Number(prix_vente_pourcentage ?? 0);
 
     const isService = est_service === 'true' || est_service === true || est_service === '1' || est_service === 1;
@@ -3515,9 +3575,11 @@ router.post('/', upload.fields([
 
     const [result] = await pool.query(
       `INSERT INTO products
-      (designation, reference_2, designation_ar, designation_en, designation_zh, categorie_id, brand_id, quantite, kg, prix_achat, cout_revient_pourcentage, cout_revient, prix_gros_pourcentage, prix_gros, prix_vente_pourcentage, prix_vente, prix_vente_2, remise_client, remise_artisan, remise_promoteur, est_service, rappel_non_calcule, non_stockable, image_url, fiche_technique, fiche_technique_ar, fiche_technique_en, fiche_technique_zh, description, description_ar, description_en, description_zh, pourcentage_promo, ecom_published, stock_partage_ecom, stock_partage_ecom_qty, has_variants, is_obligatoire_variant, base_unit, categorie_base, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (prix_commercial, prix_commercial_2, designation, reference_2, designation_ar, designation_en, designation_zh, categorie_id, brand_id, quantite, kg, prix_achat, cout_revient_pourcentage, cout_revient, prix_gros_pourcentage, prix_gros, prix_vente_pourcentage, prix_vente, prix_vente_2, remise_client, remise_artisan, remise_promoteur, est_service, rappel_non_calcule, non_stockable, image_url, fiche_technique, fiche_technique_ar, fiche_technique_en, fiche_technique_zh, description, description_ar, description_en, description_zh, pourcentage_promo, ecom_published, stock_partage_ecom, stock_partage_ecom_qty, has_variants, is_obligatoire_variant, base_unit, categorie_base, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        newCommercialPrices.prix_commercial,
+        newCommercialPrices.prix_commercial_2,
         (designation && String(designation).trim()) || 'Sans désignation',
         normalizedReference2,
         designation_ar || null,
@@ -3601,6 +3663,7 @@ router.post('/', upload.fields([
         }
 
         for (const v of parsed) {
+          const commercial = commercialPrices(v, {}, req.user);
           const variantPrixVentePourcentage = lockVariantPrixVente ? 0 : Number(v.prix_vente_pourcentage ?? 0);
           const variantPrixVente = lockVariantPrixVente
             ? Number(lockedVariantPrixVente ?? 0)
@@ -3608,19 +3671,19 @@ router.post('/', upload.fields([
           const variantPrixVente2 = Number(v.prix_vente_2 ?? 0);
           const variantPrices = resolveVariantPrices({ ...v, prix_vente: variantPrixVente, prix_vente_2: variantPrixVente2 }, {
             prix_achat: pa, cout_revient_pourcentage: crp, prix_gros_pourcentage: pgp,
-          }, { isService });
+          }, { isService, canEditWholesale: req.user?.role === 'PDG' });
           await pool.query(
             `INSERT INTO product_variants (
                   product_id,
                   variant_name, variant_name_ar, variant_name_en, variant_name_zh, color_name,
                   variant_type, reference,
                   prix_achat, cout_revient, cout_revient_pourcentage,
-                  prix_gros, prix_gros_pourcentage,
+                  prix_gros, prix_gros_pourcentage, prix_commercial, prix_commercial_2,
                   prix_vente_pourcentage, prix_vente, prix_vente_2,
                   remise_client, remise_artisan, remise_promoteur, stock_quantity,
                   created_at, updated_at
                 )
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
             [
               id,
               v.variant_name,
@@ -3635,6 +3698,8 @@ router.post('/', upload.fields([
               variantPrices.cout_revient_pourcentage,
               variantPrices.prix_gros,
               variantPrices.prix_gros_pourcentage,
+              commercial.prix_commercial,
+              commercial.prix_commercial_2,
               variantPrixVentePourcentage,
               variantPrixVente,
               variantPrixVente2,
@@ -3698,6 +3763,7 @@ router.post('/', upload.fields([
       cout_revient: Number(r.cout_revient),
       prix_gros_pourcentage: Number(r.prix_gros_pourcentage),
       prix_gros: Number(r.prix_gros),
+        ...commercialPrices({}, r, { role: 'PDG' }),
       prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
       prix_vente: Number(r.prix_vente),
       prix_vente_2: Number(r.prix_vente_2 ?? 0),
@@ -3732,6 +3798,7 @@ router.post('/', upload.fields([
         cout_revient: Number(v.cout_revient),
         cout_revient_pourcentage: Number(v.cout_revient_pourcentage),
         prix_gros: Number(v.prix_gros),
+        ...commercialPrices({}, v, { role: 'PDG' }),
         prix_gros_pourcentage: Number(v.prix_gros_pourcentage),
         prix_vente_pourcentage: Number(v.prix_vente_pourcentage),
         prix_vente: Number(v.prix_vente),
@@ -3754,6 +3821,29 @@ router.post('/', upload.fields([
   } catch (err) { next(err); }
 });
 
+// Quantity changes from legacy forms share the Stock page's atomic lot correction.
+async function correctFormStock(productId, variantId, target, before, user) {
+  if (Math.abs(Number(target) - Number(before)) < 1e-10) return;
+  if (!['PDG', 'ManagerPlus'].includes(user?.role)) {
+    throw new StockAdjustmentError(403, 'Seuls le PDG et ManagerPlus peuvent corriger le stock');
+  }
+  const connection = await pool.getConnection();
+  try {
+    await ensureStockAdjustmentLog(connection);
+    await connection.beginTransaction();
+    const [[row]] = variantId
+      ? await connection.query('SELECT stock_quantity quantity FROM product_variants WHERE id=? AND product_id=? FOR UPDATE', [variantId, productId])
+      : await connection.query('SELECT quantite quantity FROM products WHERE id=? FOR UPDATE', [productId]);
+    if (!row || Math.abs(Number(row.quantity) - Number(before)) > 1e-9) {
+      throw new StockAdjustmentError(409, 'Le stock a changé. Rechargez le produit avant de corriger sa quantité.');
+    }
+    await adjustStockToTarget(connection, { productId, variantId, quantite: target,
+      motif: 'Correction depuis la fiche produit', employeeId: user?.id ?? null });
+    await connection.commit();
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
+}
+
 // Update a product (basic fields + optional image/gallery). Variants/units are synced if provided.
 router.put('/:id', upload.fields([
   { name: 'image', maxCount: 1 },
@@ -3770,6 +3860,8 @@ router.put('/:id', upload.fields([
     const [existRows] = await pool.query('SELECT * FROM products WHERE id = ?', [id]);
     if (!existRows.length) return res.status(404).json({ message: 'Produit introuvable' });
     const existing = existRows[0];
+    const newCommercialPrices = commercialPrices(req.body, existing, req.user);
+    validateCommercialVariantPrices(req.body?.variants, req.user);
     const canEditCoutRevient = req.user?.role === 'PDG';
 
     const {
@@ -3894,12 +3986,12 @@ router.put('/:id', upload.fields([
     const crp = isService ? 0 : (canEditCoutRevient && cout_revient_pourcentage !== undefined && cout_revient_pourcentage !== null && cout_revient_pourcentage !== ''
       ? Math.max(0,Number(cout_revient_pourcentage))
       : Math.max(0,Number(existing.cout_revient_pourcentage ?? 0)));
-    const pgp = (prix_gros_pourcentage !== undefined && prix_gros_pourcentage !== null && prix_gros_pourcentage !== '') ? Number(prix_gros_pourcentage) : Number(existing.prix_gros_pourcentage ?? 0);
+    const pgp = (req.user?.role === 'PDG' && prix_gros_pourcentage !== undefined && prix_gros_pourcentage !== null && prix_gros_pourcentage !== '') ? Number(prix_gros_pourcentage) : Number(existing.prix_gros_pourcentage ?? 0);
     const pvp = (prix_vente_pourcentage !== undefined && prix_vente_pourcentage !== null && prix_vente_pourcentage !== '') ? Number(prix_vente_pourcentage) : Number(existing.prix_vente_pourcentage ?? 0);
     const cr = isService ? 0 : (canEditCoutRevient || !(Number(existing.cout_revient) > 0))
       ? pa * (1 + crp / 100)
       : normalizePurchaseCost(pa,existing.cout_revient,crp).cost;
-    const pg = pa * (1 + pgp / 100);
+    const pg = req.user?.role === 'PDG' ? pa * (1 + pgp / 100) : Number(existing.prix_gros ?? 0);
     const pvExplicit = (prix_vente !== undefined && prix_vente !== null && prix_vente !== '') ? Number(prix_vente) : null;
     const pv = (pvExplicit !== null && Number.isFinite(pvExplicit)) ? pvExplicit : pa * (1 + pvp / 100);
     const pv2 = (prix_vente_2 !== undefined && prix_vente_2 !== null && prix_vente_2 !== '') ? Number(prix_vente_2) : Number(existing.prix_vente_2 ?? 0);
@@ -3959,13 +4051,14 @@ router.put('/:id', upload.fields([
 
     // Compute other fields
     const payload = {
+      ...newCommercialPrices,
       designation: (designation !== undefined) ? ((String(designation).trim()) || 'Sans désignation') : existing.designation,
       reference_2: reference_2 !== undefined ? normalizeOptionalReference2(reference_2) : existing.reference_2,
       designation_ar: (designation_ar !== undefined) ? designation_ar : existing.designation_ar,
       designation_en: (designation_en !== undefined) ? designation_en : existing.designation_en,
       designation_zh: (designation_zh !== undefined) ? designation_zh : existing.designation_zh,
       brand_id: (brand_id !== undefined && brand_id !== null && brand_id !== '') ? Number(brand_id) : existing.brand_id,
-      quantite: newQuantite,
+      ...(isService || isNonStockable ? { quantite: newQuantite } : {}),
       kg: (kg === undefined || kg === null || kg === '') ? existing.kg : Number(kg),
       prix_achat: pa,
       cout_revient_pourcentage: crp,
@@ -4009,6 +4102,9 @@ router.put('/:id', upload.fields([
     values.push(id);
     await pool.query(`UPDATE products SET ${setClause} WHERE id = ?`, values);
     if (categoryIds !== undefined) await saveProductCategories(pool, id, categoryIds);
+    if (!isService && !isNonStockable && !isHasVariants && quantite !== undefined && quantite !== null && quantite !== '') {
+      await correctFormStock(id, null, newQuantite, existing.quantite, req.user);
+    }
 
     // A product can be converted to a service without resending its variants.
     // Clear every historical cost source immediately so later calculations
@@ -4037,7 +4133,7 @@ router.put('/:id', upload.fields([
       try { parsed = typeof variantsJson === 'string' ? JSON.parse(variantsJson) : variantsJson; } catch { }
       if (Array.isArray(parsed)) {
         const [existingVariantRows] = await pool.query(
-          'SELECT id, prix_achat, cout_revient, cout_revient_pourcentage FROM product_variants WHERE product_id = ?',
+          'SELECT id, stock_quantity, prix_achat, cout_revient, cout_revient_pourcentage, prix_gros, prix_gros_pourcentage, prix_commercial, prix_commercial_2 FROM product_variants WHERE product_id = ?',
           [id]
         );
         const existingVariantsById = new Map(
@@ -4091,7 +4187,8 @@ router.put('/:id', upload.fields([
             const variantPrixVente2 = Number(v?.prix_vente_2 ?? 0);
             const variantPrices = resolveVariantPrices({ ...v, prix_vente: variantPrixVente, prix_vente_2: variantPrixVente2 }, {
               prix_achat: pa, cout_revient_pourcentage: crp, prix_gros_pourcentage: pgp,
-            }, { isService, existing: existingVariant, canEditCost: canEditCoutRevient });
+            }, { isService, existing: existingVariant, canEditCost: canEditCoutRevient, canEditWholesale: req.user?.role === 'PDG' });
+            const commercial = commercialPrices(v, existingVariant, req.user);
             const payloadVals = [
               v?.variant_name,
               v?.variant_name_ar || null,
@@ -4105,13 +4202,15 @@ router.put('/:id', upload.fields([
               variantPrices.cout_revient_pourcentage,
               variantPrices.prix_gros,
               variantPrices.prix_gros_pourcentage,
+              commercial.prix_commercial,
+              commercial.prix_commercial_2,
               variantPrixVentePourcentage,
               variantPrixVente,
               variantPrixVente2,
               Number(v?.remise_client ?? 0),
               Number(v?.remise_artisan ?? 0),
               Number(v?.remise_promoteur ?? 0),
-              Number(v?.stock_quantity ?? 0),
+              existingVariant ? Number(existingVariant.stock_quantity) : Number(v?.stock_quantity ?? 0),
             ];
 
             if (variantId && Number.isFinite(variantId)) {
@@ -4120,14 +4219,18 @@ router.put('/:id', upload.fields([
                  SET variant_name = ?, variant_name_ar = ?, variant_name_en = ?, variant_name_zh = ?, color_name = ?,
                      variant_type = ?, reference = ?,
                      prix_achat = ?, cout_revient = ?, cout_revient_pourcentage = ?,
-                     prix_gros = ?, prix_gros_pourcentage = ?,
+                     prix_gros = ?, prix_gros_pourcentage = ?, prix_commercial = ?, prix_commercial_2 = ?,
                      prix_vente_pourcentage = ?, prix_vente = ?, prix_vente_2 = ?,
-                     remise_client = ?, remise_artisan = ?, remise_promoteur = ?, stock_quantity = ?,
+                     remise_client = ?, remise_artisan = ?, remise_promoteur = ?,
                      is_deleted = 0,
                      updated_at = ?
                  WHERE id = ? AND product_id = ?`,
-                [...payloadVals, now, variantId, id]
+                [...payloadVals.slice(0, -1), now, variantId, id]
               );
+
+              if (updated?.affectedRows > 0 && existingVariant && !isService && !isNonStockable && v?.stock_quantity !== undefined) {
+                await correctFormStock(id, variantId, v.stock_quantity, existingVariant.stock_quantity, req.user);
+              }
 
               // If the provided ID doesn't belong to this product, fall back to insert.
               if (!(updated && updated.affectedRows > 0)) {
@@ -4137,11 +4240,11 @@ router.put('/:id', upload.fields([
                     variant_name, variant_name_ar, variant_name_en, variant_name_zh, color_name,
                     variant_type, reference,
                     prix_achat, cout_revient, cout_revient_pourcentage,
-                    prix_gros, prix_gros_pourcentage,
+                    prix_gros, prix_gros_pourcentage, prix_commercial, prix_commercial_2,
                     prix_vente_pourcentage, prix_vente, prix_vente_2,
                     remise_client, remise_artisan, remise_promoteur, stock_quantity,
                     is_deleted, created_at, updated_at
-                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)` ,
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)` ,
                   [id, ...payloadVals, now, now]
                 );
               }
@@ -4152,11 +4255,11 @@ router.put('/:id', upload.fields([
                   variant_name, variant_name_ar, variant_name_en, variant_name_zh, color_name,
                   variant_type, reference,
                   prix_achat, cout_revient, cout_revient_pourcentage,
-                  prix_gros, prix_gros_pourcentage,
+                  prix_gros, prix_gros_pourcentage, prix_commercial, prix_commercial_2,
                   prix_vente_pourcentage, prix_vente, prix_vente_2,
                   remise_client, remise_artisan, remise_promoteur, stock_quantity,
                   is_deleted, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)` ,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)` ,
                 [id, ...payloadVals, now, now]
               );
             }
@@ -4300,6 +4403,7 @@ router.put('/:id', upload.fields([
       cout_revient: Number(r.cout_revient),
       prix_gros_pourcentage: Number(r.prix_gros_pourcentage),
       prix_gros: Number(r.prix_gros),
+        ...commercialPrices({}, r, { role: 'PDG' }),
       prix_vente_pourcentage: Number(r.prix_vente_pourcentage),
       prix_vente: Number(r.prix_vente),
       prix_vente_2: Number(r.prix_vente_2 ?? 0),
@@ -4332,6 +4436,7 @@ router.put('/:id', upload.fields([
         cout_revient: Number(v.cout_revient),
         cout_revient_pourcentage: Number(v.cout_revient_pourcentage),
         prix_gros: Number(v.prix_gros),
+        ...commercialPrices({}, v, { role: 'PDG' }),
         prix_gros_pourcentage: Number(v.prix_gros_pourcentage),
         prix_vente_pourcentage: Number(v.prix_vente_pourcentage),
         prix_vente: Number(v.prix_vente),
@@ -4351,18 +4456,26 @@ router.put('/:id', upload.fields([
         is_default: !!u.is_default
       }))
     });
-  } catch (err) { next(err); }
+  } catch (err) { if (err instanceof StockAdjustmentError) return res.status(err.status).json({ message: err.message }); next(err); }
 });
 
 // Specific stock update endpoint
 router.patch('/:id/stock', async (req, res, next) => {
+  let connection;
+  if (!['PDG', 'ManagerPlus'].includes(req.user?.role)) return res.status(403).json({ message: 'Seuls le PDG et ManagerPlus peuvent corriger le stock' });
   try {
     const id = Number(req.params.id);
     const { quantite, updated_by } = req.body;
     const [exists] = await pool.query('SELECT id FROM products WHERE id = ?', [id]);
     if (exists.length === 0) return res.status(404).json({ message: 'Produit introuvable' });
-    const now = new Date();
-    await pool.query('UPDATE products SET quantite = ?, updated_by = ?, updated_at = ? WHERE id = ?', [Number(quantite), updated_by ?? null, now, id]);
+    connection = await pool.getConnection();
+    await ensureStockAdjustmentLog(connection);
+    await connection.beginTransaction();
+    await adjustStockToTarget(connection, { productId: id, quantite,
+      motif: req.body?.motif || 'Correction depuis la fiche produit', employeeId: req.user?.id ?? null,
+      expectedCurrent: req.body?.expected_current });
+    await connection.commit();
+    revalidateProductIds([id]);
     const [rows] = await pool.query(`
       SELECT p.*, 
       (SELECT JSON_ARRAYAGG(JSON_OBJECT(
@@ -4379,7 +4492,11 @@ router.patch('/:id/stock', async (req, res, next) => {
     const gallery = typeof r.gallery === 'string' ? JSON.parse(r.gallery) : (r.gallery || []);
     const categories = (await loadProductCategories(pool, [id])).get(id) || [];
     res.json({ ...r, categories, gallery, reference: String(r.id) });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (connection) await connection.rollback().catch(() => {});
+    if (err instanceof StockAdjustmentError) return res.status(err.status).json({ message: err.message });
+    next(err);
+  } finally { connection?.release(); }
 });
 
 // Manual stock correction from the Stock page (PDG / ManagerPlus). The body says
@@ -4787,6 +4904,9 @@ router.patch('/snapshots', async (req, res, next) => {
     const { snapshots } = req.body || {};
     if (!Array.isArray(snapshots) || snapshots.length === 0) {
       return res.status(400).json({ message: 'snapshots array requis' });
+    }
+    if (req.user?.role !== 'PDG' && snapshots.some(snapshot => snapshot?.prix_gros !== undefined || snapshot?.prix_gros_pourcentage !== undefined)) {
+      return res.status(403).json({ message: 'La modification des prix gros est réservée au PDG.' });
     }
     await ensurePurchaseHistoryPricePermissionSchema();
     const [permissionRows] = await pool.query(

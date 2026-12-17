@@ -8,10 +8,11 @@ const fail = (message, statusCode = 409, code = 'PURCHASE_REVIEW_CONFLICT', revi
   throw Object.assign(new Error(message), { statusCode, code, review_id });
 };
 
-export function validateReviewPrices(prices, purchasePrice) {
+export function validateReviewPrices(prices, purchasePrice, { allowWholesaleEdit = true, wholesalePrice = 0, wholesalePercentage = 0 } = {}) {
   if (!prices || typeof prices !== 'object' || Array.isArray(prices)) fail('Prix proposés requis.', 400, 'INVALID_REVIEW_PRICES');
   const result = {};
   for (const field of REVIEW_PRICE_FIELDS) {
+    if (field === 'wholesale_price' && !allowWholesaleEdit) { result[field] = Number(wholesalePrice || 0); continue; }
     const raw = prices[field];
     if (raw == null || typeof raw === 'boolean' || (typeof raw !== 'string' && typeof raw !== 'number') || String(raw).trim() === '') fail('Tous les prix doivent être renseignés.', 400, 'INVALID_REVIEW_PRICES');
     const n = Number(raw);
@@ -19,6 +20,7 @@ export function validateReviewPrices(prices, purchasePrice) {
     result[field] = Number(n.toFixed(6));
   }
   for (const [field, target] of [['sale_price', 'sale_percentage'], ['cost_price', 'cost_percentage'], ['wholesale_price', 'wholesale_percentage']]) {
+    if (field === 'wholesale_price' && !allowWholesaleEdit) { result[target] = Number(wholesalePercentage || 0); continue; }
     const pct = Number(((result[field] / Number(purchasePrice) - 1) * 100).toFixed(2));
     if (!Number.isFinite(pct) || Math.abs(pct) > 999.99) fail('Un prix proposé dépasse le pourcentage accepté pour ce lot (999,99 %).', 400, 'INVALID_REVIEW_PRICES');
     result[target] = pct;
@@ -188,7 +190,7 @@ export function validateReviewSelection(items, apply = false) {
   return items;
 }
 
-export async function decidePurchasePriceReviews(db, items, actorId, apply) {
+export async function decidePurchasePriceReviews(db, items, actorId, apply, { allowWholesaleEdit = true } = {}) {
   validateReviewSelection(items,apply);
   const ids=items.map(item=>item.id).sort((a,b)=>a-b);
   const [hints]=await db.query('SELECT DISTINCT bon_commande_id FROM purchase_price_reviews WHERE id IN (?) ORDER BY bon_commande_id',[ids]);
@@ -209,7 +211,8 @@ export async function decidePurchasePriceReviews(db, items, actorId, apply) {
     if (!current) fail('Ce produit ou cette variante n’est plus disponible.',409,'PURCHASE_REVIEW_CONFLICT',row.id);
     // A deliberate retry must match the catalogue displayed in the conflict dialog.
     // A further concurrent edit still fails, even after the first acknowledgement.
-    const expectedCatalog = requested.catalog_prices ?? parseReviewJson(row.catalog_prices);
+    let expectedCatalog = requested.catalog_prices ?? parseReviewJson(row.catalog_prices);
+    if (!allowWholesaleEdit) expectedCatalog = { ...expectedCatalog, prix_gros: current.catalog.prix_gros };
     if (!sameCatalogPrices(current.catalog,expectedCatalog)) {
       throw Object.assign(new Error('La fiche produit a changé. Vérifiez les prix actuels avant de confirmer vos nouveaux montants.'), {
         statusCode:409,code:'CATALOG_PRICE_CONFLICT',review_id:Number(row.id),current_catalog_prices:current.catalog,
@@ -220,9 +223,13 @@ export async function decidePurchasePriceReviews(db, items, actorId, apply) {
     if (!source.length || source.some(s=>!sameBuyPrice(s.prix_achat,row.purchase_price))) fail('Le prix d’achat de ce bon a changé depuis la proposition. Actualisez la liste.',409,'PURCHASE_REVIEW_CONFLICT',row.id);
     const newer=await loadNewerDifferentPurchase(db,row.product_id,row.variant_id,row.bon_commande_id,row.purchase_price,true);
     if (newer) fail(`Un achat plus récent (CMD${String(newer.bon_commande_id).padStart(2,'0')}, ${Number(newer.prix_achat)} DH) remplace ce prix. Ignorez cette proposition ou traitez la plus récente.`,409,'PURCHASE_REVIEW_CONFLICT',row.id);
-    const prices=validateReviewPrices(requested.prices,row.purchase_price);
-    const values=[row.purchase_price,prices.sale_price,prices.sale_price_2,prices.cost_price,prices.wholesale_price,prices.sale_percentage,prices.cost_percentage,prices.wholesale_percentage];
-    const set='prix_achat=?,prix_vente=?,prix_vente_2=?,cout_revient=?,prix_gros=?,prix_vente_pourcentage=?,cout_revient_pourcentage=?,prix_gros_pourcentage=?';
+    const prices=validateReviewPrices(requested.prices,row.purchase_price,{ allowWholesaleEdit, wholesalePrice:current.reference.prix_gros, wholesalePercentage:current.reference.prix_gros_pourcentage });
+    const values=allowWholesaleEdit
+      ? [row.purchase_price,prices.sale_price,prices.sale_price_2,prices.cost_price,prices.wholesale_price,prices.sale_percentage,prices.cost_percentage,prices.wholesale_percentage]
+      : [row.purchase_price,prices.sale_price,prices.sale_price_2,prices.cost_price,prices.sale_percentage,prices.cost_percentage];
+    const set=allowWholesaleEdit
+      ? 'prix_achat=?,prix_vente=?,prix_vente_2=?,cout_revient=?,prix_gros=?,prix_vente_pourcentage=?,cout_revient_pourcentage=?,prix_gros_pourcentage=?'
+      : 'prix_achat=?,prix_vente=?,prix_vente_2=?,cout_revient=?,prix_vente_pourcentage=?,cout_revient_pourcentage=?';
     if (row.variant_id) await db.query(`UPDATE product_variants SET ${set} WHERE id=? AND product_id=?`,[...values,row.variant_id,row.product_id]);
     else await db.query(`UPDATE products SET ${set},updated_by=? WHERE id=?`,[...values,actorId,row.product_id]);
     await db.query(`UPDATE product_snapshot SET ${set} WHERE bon_commande_id=? AND product_id=? AND variant_id <=> ? AND en_validation=1`,[...values,row.bon_commande_id,row.product_id,row.variant_id]);
