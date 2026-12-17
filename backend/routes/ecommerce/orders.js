@@ -40,7 +40,8 @@ ensureRemiseSchema();
 const router = Router();
 
 const MAX_ORDER_ITEMS = 50;
-const MAX_ITEM_QUANTITY = 20;
+// No per-item limit for customers (owner decision, Dec 2026): only a sanity cap against absurd numbers.
+const MAX_ITEM_QUANTITY = 100000;
 
 function createIpRateLimiter({ windowMs, max, errorType }) {
   const buckets = new Map();

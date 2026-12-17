@@ -17,7 +17,8 @@ router.use('/catalog-pages', createCatalogPagesRouter(pool));
 
 // UI-only limit to avoid leaking real stock while keeping good UX.
 // Real stock is enforced on cart/checkout.
-const PURCHASE_LIMIT = 20;
+// No per-item limit for customers (owner decision, Dec 2026): only a sanity cap against absurd numbers.
+const PURCHASE_LIMIT = 100000;
 
 const UTILITY_TYPES = ['Professionel', 'Maison'];
 
