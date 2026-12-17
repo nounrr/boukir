@@ -195,7 +195,8 @@ export function buildCmiPaymentForm({
     encoding: 'UTF-8',
     // BillToName et email sont obligatoires ; les noms en arabe deviennent vides après nettoyage.
     BillToName: sanitizeCmiText(customerName, 255) || 'Client',
-    email: cleanText(customerEmail, 64),
+    // The customer's e-mail is optional on the shop; CMI requires one: the shop's address stands in for it.
+    email: cleanText(customerEmail, 64) || cleanText(process.env.STORE_EMAIL || 'boukir.diamond23@gmail.com', 64),
     tel: cleanText(customerPhone, 32).replace(/[^0-9+]/g, ''),
     BillToStreet1: sanitizeCmiText(address, 255),
     BillToCity: sanitizeCmiText(city, 64),

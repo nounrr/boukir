@@ -886,7 +886,8 @@ router.post('/', checkoutRateLimit, async (req, res, next) => {
       });
     }
 
-    const {
+    // `let`: the e-mail is normalised below (optional, lower case).
+    let {
       // Customer info (required for both guest and authenticated)
       customer_name,
       customer_email,
@@ -1032,12 +1033,20 @@ router.post('/', checkoutRateLimit, async (req, res, next) => {
     }
 
     // Validate required fields
-    if (!customer_name || !customer_email || !effectiveShippingLine1 || !effectiveShippingCity) {
+    // The phone is what the shop uses to reach the customer: it is required. The e-mail is optional (owner
+    // decision, Dec 2026); without one the order keeps an empty e-mail and no e-mail is sent.
+    const phoneDigits = String(customer_phone ?? '').replace(/\D/g, '');
+    if (!customer_name || phoneDigits.length < 9 || !effectiveShippingLine1 || !effectiveShippingCity) {
       await connection.rollback();
       return res.status(400).json({
-        message: 'Informations requises manquantes',
-        required: ['customer_name', 'customer_email', 'shipping_address_line1', 'shipping_city'],
+        message: phoneDigits.length < 9 ? 'Numéro de téléphone requis' : 'Informations requises manquantes',
+        required: ['customer_name', 'customer_phone', 'shipping_address_line1', 'shipping_city'],
       });
+    }
+    customer_email = String(customer_email ?? '').trim().toLowerCase();
+    if (customer_email && !/^\S+@\S+\.\S+$/.test(customer_email)) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Adresse e-mail invalide' });
     }
 
     let orderItems = [];
