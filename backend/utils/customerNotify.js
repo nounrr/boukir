@@ -31,6 +31,19 @@ export function orderStatusMessage({ number, status, locale }) {
   return status === 'delivered' ? { title: copy.dt, body: copy.db } : { title: copy.t, body: copy.b };
 }
 
+/** Message sent when the shop changes an order (products, quantities, delivery, total). */
+export function orderEditedMessage({ number, total, locale }) {
+  const lang = pickLang(locale);
+  const tot = money(total);
+  return {
+    fr: { title: 'Commande mise à jour', body: `La boutique a mis à jour la commande ${number}. Nouveau total : ${tot}.` },
+    en: { title: 'Order updated', body: `The shop updated order ${number}. New total: ${tot}.` },
+    es: { title: 'Pedido actualizado', body: `La tienda actualizó el pedido ${number}. Nuevo total: ${tot}.` },
+    ar: { title: 'تم تحديث الطلب', body: `قام المتجر بتحديث الطلب ${number}. المجموع الجديد: ${tot}.` },
+    zh: { title: '订单已更新', body: `店铺已更新订单 ${number}。新总额：${tot}。` },
+  }[lang];
+}
+
 /** Message sent when a discount is credited to the customer's balance. */
 export function remiseCreditedMessage({ amount, total, locale }) {
   const lang = pickLang(locale);

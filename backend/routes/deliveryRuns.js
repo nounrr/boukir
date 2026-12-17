@@ -3,6 +3,7 @@ import { Router } from 'express';
 import pool from '../db/pool.js';
 import { verifyCurrentUserWithSchedule } from '../middleware/auth.js';
 import { notifyDeparture } from '../utils/deliveryAlerts.js';
+import { contactLocale, notifyCustomer, orderStatusMessage } from '../utils/customerNotify.js';
 import { deliveryCatalog, deliveryError, ensureDeliverySchema, lockDeliveryBon, parseDeliveryBons, parseDeliveryResults, positiveId } from '../utils/deliveryRuns.js';
 import { bonLocations, ensureTrackingSchema, parseCoordinates, parseDeliveryMode, resolveMapsLink, runTracking, saveBonLocation } from '../utils/deliveryTracking.js';
 
@@ -209,6 +210,8 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
   router.post('/runs/:id/finish', route(async (req, res) => {
     const id = positiveId(req.params.id);
     const catalog = await deliveryCatalog(db);
+    // Online orders delivered by this run: their customers are told once the run is saved.
+    const deliveredOrders = [];
     await transaction(async connection => {
       const [[run]] = await connection.query('SELECT * FROM delivery_runs WHERE id = ? FOR UPDATE', [id]);
       if (!run) throw deliveryError('Livraison introuvable.', 404);
@@ -223,6 +226,7 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
         const config = catalog.find(c => c.type === item.bon_type);
         if (result.outcome === 'delivered' && item.bon_type === 'Ecommerce') {
           await completeEcommerceDelivery(connection, item.bon_id, req.user.id);
+          deliveredOrders.push(item.bon_id);
         } else if (result.outcome === 'delivered' && config?.cols.has('livre')) {
           await connection.query(`UPDATE ${config.table} SET livre = 1 WHERE id = ?`, [item.bon_id]);
         }
@@ -230,6 +234,15 @@ export function createDeliveryRouter(db = pool, authenticate = verifyCurrentUser
       await connection.query("UPDATE delivery_runs SET status = 'completed', ended_at = CURRENT_TIMESTAMP, completed_by = ? WHERE id = ?", [req.user.id, id]);
     });
     res.json({ success: true });
+    // « Commande livrée » on the customer's phone, even with the app closed (after answering, never blocking).
+    for (const orderId of deliveredOrders) {
+      void (async () => {
+        const [[order]] = await db.query('SELECT user_id, order_number FROM ecommerce_orders WHERE id = ?', [orderId]);
+        if (!order?.user_id) return;
+        const locale = await contactLocale(order.user_id);
+        await notifyCustomer(order.user_id, { kind: 'delivered', ...orderStatusMessage({ number: order.order_number || `#${orderId}`, status: 'delivered', locale }), href: `/orders/${orderId}`, data: { order_id: orderId, status: 'delivered' } });
+      })().catch((error) => console.warn('Delivered notification failed:', error?.message || error));
+    }
   }));
 
   const filters = query => {

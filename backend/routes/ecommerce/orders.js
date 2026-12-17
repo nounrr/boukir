@@ -13,7 +13,7 @@ import {
 } from '../../utils/ensureRemiseSchema.js';
 import { phone9Sql } from '../../utils/soldeCumule.js';
 import { getEcommerceCredit, projectEcommerceCredit } from '../../utils/ecommerceCredit.js';
-import { calculateEcommerceShipping } from '../../utils/ecommerceShipping.js';
+import { calculateEcommerceShipping, getDistanceRatePerKm } from '../../utils/ecommerceShipping.js';
 import { getStoreLocation, haversineDistanceKm, readShippingLocation } from '../../utils/geo.js';
 import { isCmiConfigured } from '../../utils/cmiPayment.js';
 import { cmiOrderToken, createCmiPaymentForOrder } from './cmiPayments.js';
@@ -813,6 +813,16 @@ router.post('/quote', quoteRateLimit, async (req, res, next) => {
       summary: {
         items_count: validatedItems.length,
         shipping_label: shippingLabel,
+      },
+      // Why the delivery costs what it costs, for the customer (never the margin itself): free, flat rate, or
+      // priced by distance (km × the rate of the distance's tier).
+      shipping: {
+        reason: shippingCalc?.reason ?? null,
+        free: shippingCost <= 0.000001,
+        flat_rate: 30,
+        distance_km: distanceKm,
+        rate_per_km: /distance_priced$/.test(String(shippingCalc?.reason || '')) ? getDistanceRatePerKm(distanceKm) : null,
+        total_kg: Number(shippingCalc?.totalKg || 0) || null,
       },
     });
   } catch (err) {
@@ -2800,29 +2810,33 @@ router.get('/:id', async (req, res, next) => {
       return res.status(401).json({ message: 'Authentification requise' });
     }
 
-    // Get order items
+    // Get order items, with the product's picture (the variant's, else the product's, else its first gallery photo).
     const [items] = await pool.query(`
       SELECT 
-        id,
-        product_id,
-        variant_id,
-        unit_id,
-        product_name,
-        product_name_ar,
-        variant_name,
-        variant_type,
-        unit_name,
-        unit_price,
-        quantity,
-        subtotal,
-        discount_percentage,
-        discount_amount,
-        is_indisponible,
-        remise_percent_applied,
-        remise_amount
-      FROM ecommerce_order_items
-      WHERE order_id = ?
-      ORDER BY id
+        oi.id,
+        oi.product_id,
+        oi.variant_id,
+        oi.unit_id,
+        oi.product_name,
+        oi.product_name_ar,
+        oi.variant_name,
+        oi.variant_type,
+        oi.unit_name,
+        oi.unit_price,
+        oi.quantity,
+        oi.subtotal,
+        oi.discount_percentage,
+        oi.discount_amount,
+        oi.is_indisponible,
+        oi.remise_percent_applied,
+        oi.remise_amount,
+        COALESCE(NULLIF(TRIM(pv.image_url), ''), NULLIF(TRIM(p.image_url), ''),
+          (SELECT pi.image_url FROM product_images pi WHERE pi.product_id = oi.product_id ORDER BY pi.position ASC, pi.id ASC LIMIT 1)) AS image_url
+      FROM ecommerce_order_items oi
+      LEFT JOIN products p ON oi.product_id = p.id
+      LEFT JOIN product_variants pv ON oi.variant_id = pv.id
+      WHERE oi.order_id = ?
+      ORDER BY oi.id
     `, [orderId]);
 
     // Get status history
@@ -2938,7 +2952,8 @@ router.get('/:id', async (req, res, next) => {
           discount_amount: Number(item.discount_amount),
           is_indisponible: Number(item.is_indisponible || 0),
           remise_percent_applied: Number(item.remise_percent_applied || 0),
-          remise_amount: Number(item.remise_amount || 0)
+          remise_amount: Number(item.remise_amount || 0),
+          image_url: item.image_url || null,
         })),
         
         // Status history

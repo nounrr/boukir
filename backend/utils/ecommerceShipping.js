@@ -43,7 +43,8 @@ function roundMoney(value) {
   return Math.round(toNumber(value, 0) * 100) / 100;
 }
 
-function getDistanceRatePerKm(distanceKm) {
+/** The per-km rate of a distance (tiers: < 2 km 25 DH, < 4 km 20 DH, < 6 km 17 DH, beyond 12 DH). */
+export function getDistanceRatePerKm(distanceKm) {
   const km = toNumber(distanceKm, NaN);
   if (!Number.isFinite(km) || km < 0) return null;
 
