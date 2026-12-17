@@ -57,6 +57,39 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+// The coupons a signed-in customer can use now (created in the back-office): active, started, not expired, not
+// used up. The app lists them at checkout so the customer applies one with a tap, without typing a code.
+// GET /api/ecommerce/promo/available
+router.get('/available', rateLimit, async (req, res, next) => {
+  try {
+    if (!req.user?.id) return res.status(401).json({ message: 'Authentification requise' });
+    const [rows] = await pool.query(
+      `SELECT code, description, type, value, max_discount_amount, min_order_amount, end_date
+       FROM ecommerce_promo_codes
+       WHERE active = 1 AND deleted_at IS NULL
+         AND (start_date IS NULL OR start_date <= NOW())
+         AND (end_date IS NULL OR end_date >= NOW())
+         AND (max_redemptions IS NULL OR max_redemptions <= 0 OR COALESCE(redeemed_count, 0) < max_redemptions)
+       ORDER BY COALESCE(min_order_amount, 0) ASC, value DESC
+       LIMIT 20`
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      coupons: rows.map((r) => ({
+        code: r.code,
+        description: r.description || null,
+        type: r.type === 'percentage' ? 'percentage' : 'fixed',
+        value: Number(r.value || 0),
+        max_discount_amount: r.max_discount_amount == null ? null : Number(r.max_discount_amount),
+        min_order_amount: r.min_order_amount == null ? null : Number(r.min_order_amount),
+        end_date: r.end_date || null,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Public endpoint: validate a promo code against subtotal
 // POST /api/ecommerce/promo/validate
 router.post('/validate', rateLimit, async (req, res, next) => {
