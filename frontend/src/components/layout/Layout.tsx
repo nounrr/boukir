@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { PanelLeftOpen } from 'lucide-react';
+import { useMatch } from 'react-router-dom';
 import Header from './Header';
 import Sidebar from './Sidebar';
 import MobileBottomNav from './MobileBottomNav';
@@ -26,6 +27,7 @@ const writeFlag = (key: string, value: boolean) => {
 };
 
 const Layout: React.FC<LayoutProps> = ({ children, manualAccessCheck, tabletCompact = false }) => {
+  const billing = useMatch('/gestion-factures');
   // Menu latéral : ouvert (large), réduit (icônes) ou masqué. Le choix est mémorisé.
   const [sidebarOpen, setSidebarOpen] = useState(() => readFlag('layout.sidebarOpen', true));
   const [sidebarHidden, setSidebarHidden] = useState(() => readFlag('layout.sidebarHidden', false));
@@ -72,12 +74,12 @@ const Layout: React.FC<LayoutProps> = ({ children, manualAccessCheck, tabletComp
             <span className="text-[10px] font-bold [writing-mode:vertical-rl] rotate-180">Menu</span>
           </button>
         )}
-        <main className={`apple-ui flex-1 p-4 pb-24 md:p-6 transition-all duration-300 overflow-x-auto ${margin} ${tabletCompact ? 'lg:pb-6' : 'md:pb-6'}`}>
+        <main className={`apple-ui flex-1 transition-all duration-300 overflow-x-auto ${margin} ${billing ? 'min-w-0' : `p-4 pb-24 md:p-6 ${tabletCompact ? 'lg:pb-6' : 'md:pb-6'}`}`}>
           {children}
         </main>
       </div>
-      <StockQuickSearch />
-      <PlafondQuickAuthorization />
+      {!billing && <StockQuickSearch />}
+      {!billing && <PlafondQuickAuthorization />}
       <MobileBottomNav tabletCompact={tabletCompact} />
     </div>
     </ServiceRequestActivityProvider>

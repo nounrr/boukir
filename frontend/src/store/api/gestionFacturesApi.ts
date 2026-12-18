@@ -40,7 +40,7 @@ const root = '/gestion-factures';
 const companyRoot = (id: number) => `${root}/societes/${id}`;
 export const gestionFacturesApi = api.enhanceEndpoints({ addTagTypes: ['GestionFactures'] }).injectEndpoints({
   endpoints: b => ({
-    getGestionFacturesAccess: b.query<{ allowed: boolean }, void>({ query: () => `${root}/access`, providesTags: ['Auth'] }),
+    getGestionFacturesAccess: b.query<{ allowed: boolean }, void>({ query: () => '/facturation/access', providesTags: ['Auth'] }),
     getInvoiceCompanies: b.query<InvoiceCompany[], void>({ query: () => `${root}/societes`, providesTags: ['GestionFactures'] }),
     saveInvoiceCompany: b.mutation<{ id: number }, { id?: number; body: Omit<InvoiceCompany, 'id'> }>({ query: ({ id, body }) => ({ url: id ? `${root}/societes/${id}` : `${root}/societes`, method: id ? 'PUT' : 'POST', body }), invalidatesTags: ['GestionFactures'] }),
     getInvoiceContacts: b.query<InvoiceContact[], { companyId: number; type: string; q?: string }>({ query: ({ companyId, ...params }) => ({ url: `${companyRoot(companyId)}/contacts`, params }), providesTags: ['GestionFactures'] }),

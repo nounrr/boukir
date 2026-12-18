@@ -16,6 +16,7 @@ import { ensurePurchasePriceReviewSchema } from './db/ensurePurchasePriceReviewS
 import purchasePriceReviewsRouter from './routes/purchasePriceReviews.js';
 import { ensureClientTaoufikSchema } from './db/ensureClientTaoufikSchema.js';
 import facturesRouter from './routes/factures.js';
+import { invoiceWorkspace, resolveInvoiceSession } from './routes/invoiceWorkspace.js';
 import gestionFacturesRouter from './routes/gestionFactures.js';
 import { ensureFactureSchema } from './utils/factures.js';
 import express from 'express';
@@ -327,6 +328,8 @@ const ECOMMERCE_PUBLIC_PREFIXES = [
 ];
 
 // Public read-only resources (no token required for GET)
+app.post('/api/facturation/verify', resolveInvoiceSession);
+
 const PUBLIC_READONLY_PREFIXES = [
   '/api/categories',
   '/api/brands',
@@ -549,6 +552,9 @@ app.use('/api/pdg-board', pdgBoardRouter);
 app.use('/api/projets', projetsRouter);
 app.use('/api/commercial-management', commercialManagementRouter);
 app.use('/api/factures', facturesRouter);
+app.get('/api/facturation/access', invoiceWorkspace);
+app.post('/api/facturation/session', invoiceWorkspace);
+app.post('/api/facturation/verify', invoiceWorkspace);
 app.use('/api/gestion-factures', gestionFacturesRouter);
 
 app.use('/api/audit', auditRouter);

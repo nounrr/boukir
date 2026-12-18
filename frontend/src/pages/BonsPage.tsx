@@ -708,6 +708,7 @@ const BonsPage = () => {
   });
   const menuRef = useRef<HTMLDivElement>(null);
   const tabsNavRef = useRef<HTMLElement>(null);
+  const [tabSearch, setTabSearch] = useState('');
 
   // Calculer la largeur minimale basée sur le contenu de la colonne
   // (column measurement helper removed - unused)
@@ -2313,6 +2314,31 @@ const BonsPage = () => {
     return base;
   }, [canSeeEcommerce, isChefChauffeur, isPdg, isCommercialUser]);
 
+  const tabWords = normalizeHumanName(tabSearch).split(/[\s-]+/).filter(Boolean);
+  const visibleTabs = tabs.filter(({ label }) =>
+    tabWords.every(word => normalizeHumanName(label).includes(word))
+  );
+  const selectBonTab = (key: BonTabKey) => {
+    setTabSearch('');
+    changeCurrentTab(key);
+  };
+
+  useEffect(() => {
+    const nav = tabsNavRef.current;
+    if (!nav) return;
+    if (tabSearch) {
+      nav.scrollLeft = 0;
+      return;
+    }
+    const active = nav.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (active) {
+      const offset = active.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+      if (offset < 0 || offset + active.offsetWidth > nav.clientWidth) {
+        nav.scrollLeft += offset - (nav.clientWidth - active.offsetWidth) / 2;
+      }
+    }
+  }, [tabSearch, currentTab]);
+
   const toMySQLDateTime = (d: Date = new Date()) => d.toISOString().slice(0, 19).replace('T', ' ');
 
   const openComptantPaymentsModal = (bon: any) => {
@@ -3002,7 +3028,25 @@ const BonsPage = () => {
         </div>
 
         {/* Tabs Slider */}
-        <div className="border-b border-gray-200 mb-6 relative flex items-center">
+        <div className="border-b border-gray-200 mb-6 relative flex flex-wrap items-center">
+          <label className="relative my-1 w-full sm:mr-2 sm:w-52">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              type="search"
+              aria-label="Rechercher un type de bon"
+              placeholder="Rechercher un type…"
+              className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-9 pr-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              value={tabSearch}
+              onChange={e => setTabSearch(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Escape') setTabSearch('');
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (visibleTabs.length) selectBonTab(visibleTabs[0].key as BonTabKey);
+                }
+              }}
+            />
+          </label>
           {/* Left Arrow */}
           <button
             type="button"
@@ -3019,7 +3063,8 @@ const BonsPage = () => {
           {/* Scrollable tabs container */}
           <nav
             ref={tabsNavRef}
-            className="-mb-px flex space-x-2 overflow-x-auto scrollbar-hide scroll-smooth flex-1 px-1"
+            aria-label="Types de bons"
+            className="-mb-px flex min-w-0 space-x-2 overflow-x-auto scrollbar-hide scroll-smooth flex-1 px-1"
             style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
             onWheel={(e) => {
               // Convert vertical mouse wheel to horizontal scroll
@@ -3029,7 +3074,8 @@ const BonsPage = () => {
               }
             }}
           >
-            {tabs.map((tab) => {
+            {!visibleTabs.length && <span role="status" className="py-2 text-sm text-gray-500">Aucun type trouvé</span>}
+            {visibleTabs.map((tab) => {
               const tabKey = tab.key as BonTabKey;
               const tabColor = BON_TAB_COLORS[tabKey];
               const isActive = currentTab === tabKey;
@@ -3037,7 +3083,7 @@ const BonsPage = () => {
               return (
                 <button
                   key={tabKey}
-                  onClick={() => changeCurrentTab(tabKey)}
+                  onClick={() => selectBonTab(tabKey)}
                   aria-pressed={isActive}
                   className={`ap-tab my-1 px-3 py-2 font-medium text-sm whitespace-nowrap flex-shrink-0 ${
                     isActive ? `ap-tab-active ${tabColor.active}` : tabColor.inactive
