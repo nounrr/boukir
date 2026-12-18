@@ -23,7 +23,8 @@ async function hasProductSnapshotTable(db) {
 
 // UI-only limit; prevents abuse and keeps UX consistent.
 // Real stock is still enforced by stock checks.
-const PURCHASE_LIMIT = 20;
+// No per-item limit for customers (owner decision, Dec 2026): only a sanity cap against absurd numbers.
+const PURCHASE_LIMIT = 100000;
 
 function getUserId(req) {
   const rawUserId = req.user?.id ?? req.user?.user_id ?? req.user?.userId;

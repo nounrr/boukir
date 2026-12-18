@@ -197,6 +197,13 @@ export function createEcommerceOrderEditHandler(pool, stock) {
       await connection.query("INSERT INTO ecommerce_order_status_history (order_id, old_status, new_status, changed_by_type, notes, created_at) VALUES (?, ?, ?, 'admin', ?, NOW())", [id, order.status, order.status, `Bon modifié depuis le backoffice par employé #${req.user.id}`]);
       await connection.commit();
       res.json({ message: 'Bon e-commerce modifié.', order_id: id, total_amount: total });
+      // The customer sees the change on their phone (app open or closed); never blocks the answer.
+      if (order.user_id) {
+        void import('./customerNotify.js').then(async ({ contactLocale, notifyCustomer, orderEditedMessage }) => {
+          const locale = await contactLocale(order.user_id);
+          await notifyCustomer(order.user_id, { kind: 'order', ...orderEditedMessage({ number: order.order_number || `#${id}`, total, locale }), href: `/orders/${id}`, data: { order_id: id } });
+        }).catch((error) => console.warn('Order edit notification failed:', error?.message || error));
+      }
     } catch (error) {
       if (connection) await connection.rollback();
       if (error.code === 'INSUFFICIENT_SNAPSHOT_STOCK') { error.status = 409; error.message = 'Stock insuffisant pour la quantité demandée.'; }

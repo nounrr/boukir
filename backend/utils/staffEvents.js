@@ -48,6 +48,12 @@ const AREAS = [
   ['/api/notifications', 'contacts'],
   ['/api/users/auth/register', 'contacts'],
   ['/api/users/auth/request-artisan', 'contacts'],
+  // Customers who sign up or sign in with Google / Facebook, activate their account or edit their profile:
+  // the team's client lists reload by themselves.
+  ['/api/users/auth/google', 'contacts'],
+  ['/api/users/auth/facebook', 'contacts'],
+  ['/api/users/auth/activate', 'contacts'],
+  ['/api/users/auth/me', 'contacts'],
   ['/api/employees', 'team'],
   ['/api/employe', 'team'],
   ['/api/absences', 'team'],

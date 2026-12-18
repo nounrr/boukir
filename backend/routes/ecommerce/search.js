@@ -8,7 +8,8 @@ import { ensureCategoryColumns } from '../../utils/ensureCategorySchema.js';
 const router = Router();
 
 // UI-only limit; do not leak real stock quantities.
-const PURCHASE_LIMIT = 20;
+// No per-item limit for customers (owner decision, Dec 2026): only a sanity cap against absurd numbers.
+const PURCHASE_LIMIT = 100000;
 
 // Avoid schema drift/race: make sure category image + translation fields exist.
 router.use(async (_req, _res, next) => {
