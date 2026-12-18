@@ -39,7 +39,7 @@ export function createGestionFacturesRouter(db = pool, ensure = ensureGestionFac
       const allowed = canManageInvoices(employee);
       res.set('Cache-Control', 'no-store');
       if (req.path === '/access' && req.method === 'GET') return res.json({ allowed });
-      if (!allowed) fail('Accès à Gestion factures non autorisé.', 403);
+      if (!allowed) fail('Accès à la facturation non autorisé.', 403);
       next();
     })().catch(next);
   });

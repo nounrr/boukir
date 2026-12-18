@@ -44,9 +44,9 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
     permissions: [{ key: 'view', column: 'acces_factures', label: 'Accéder à la page Factures', description: 'Consulter, joindre et modifier les factures clients.' }],
   },
   {
-    key: 'gestion_factures', label: 'Gestion factures', page: 'Gestion factures', href: '/gestion-factures',
+    key: 'gestion_factures', label: 'Facturation', page: 'Facturation', href: '/gestion-factures',
     description: 'Sociétés de facturation, tiers, documents, PDF et statistiques. La validation et l’annulation des factures et avoirs modifient le stock existant.',
-    permissions: [{ key: 'manage', column: 'acces_gestion_factures', label: 'Gérer la facturation des sociétés', description: 'Créer les sociétés et tiers, éditer, valider et annuler les factures et avoirs ; gérer les devis et bons de livraison.' }],
+    permissions: [{ key: 'manage', column: 'acces_gestion_factures', label: 'Accéder à la facturation', description: 'Créer les sociétés et tiers, éditer, valider et annuler les factures et avoirs ; gérer les devis et bons de livraison.' }],
   },
   {
     key: 'projets', label: 'Projets', page: 'Projets', href: '/projets',
