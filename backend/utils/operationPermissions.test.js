@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { enforceOperationPermissions, normalizeOperationPermissions, operationForRequest, OPERATION_PERMISSIONS } from './operationPermissions.js';
+import { hasFullBonEdit, enforceOperationPermissions, normalizeOperationPermissions, operationForRequest, OPERATION_PERMISSIONS } from './operationPermissions.js';
 import { normalizePagePermissions, parsePagePermissionUpdate, PAGE_PERMISSION_COLUMNS } from './pagePermissionsRegistry.js';
 
 test('operation rights preserve existing access and allow explicit revocation, with PDG and client rules', () => {
-  assert.equal(OPERATION_PERMISSIONS.length, 24);
-  assert.equal(new Set(OPERATION_PERMISSIONS.map(p => p.column)).size, 24);
-  assert.ok(Object.values(normalizeOperationPermissions({ role: 'Employé' })).every(Boolean));
+  assert.equal(OPERATION_PERMISSIONS.length, 25);
+  assert.equal(new Set(OPERATION_PERMISSIONS.map(p => p.column)).size, 25);
+  const { bon_edition_complete, ...existing } = normalizeOperationPermissions({ role: 'Employé' });
+  assert.equal(bon_edition_complete, false);
+  assert.ok(Object.values(existing).every(Boolean));
   const employee = { role: 'Employé', autor_charge_regler: 0, autor_import_produits: '0' };
   assert.equal(normalizeOperationPermissions(employee).charge_regler, false);
   assert.equal(normalizeOperationPermissions(employee).import_produits, false);
@@ -15,6 +17,30 @@ test('operation rights preserve existing access and allow explicit revocation, w
   assert.equal(normalizeOperationPermissions({ role: 'PDG', autor_charge_regler: 0 }).charge_regler, true);
   assert.ok(Object.values(normalizeOperationPermissions({ role: 'PDG', type_compte: 'Client' })).every(v => !v));
   assert.ok(Object.values(normalizeOperationPermissions(null)).every(v => !v));
+});
+
+test('full edit is opt-in, independent of charges and respects revocation', () => {
+  const user = { role: 'Employé', autor_bon_edition_complete: 1, autor_charge_modifier: 0 };
+  assert.equal(hasFullBonEdit(user), true);
+  assert.equal(hasFullBonEdit({ ...user, autor_bon_modifier: 0 }), false);
+  assert.equal(hasFullBonEdit({ ...user, role: 'Commercial' }), false);
+  assert.equal(hasFullBonEdit({ ...user, type_compte: 'Client' }), false);
+  assert.equal(normalizeOperationPermissions(user).charge_modifier, false);
+  assert.equal(normalizePagePermissions(user).bon_actions.bon_edition_complete, true);
+  assert.deepEqual(parsePagePermissionUpdate({ permissions: { 'bon_actions.bon_edition_complete': true } }, user).columns,
+    [{ column: 'autor_bon_edition_complete', value: true }]);
+});
+
+test('document PUT requires the grant for employees and leaves other operations independent', () => {
+  const check = (path, grant, method = 'PUT') => enforceOperationPermissions({
+    path, method, user: { role: 'Employé', autor_bon_edition_complete: grant, autor_charge_modifier: 0 }
+  }, { status: code => ({ json: () => code }) }, () => 200);
+  for (const route of ['commandes', 'sorties', 'comptant', 'devis', 'avoirs_client', 'avoirs_comptant', 'avoirs_fournisseur', 'bons_vehicule']) {
+    assert.equal(check(`/api/${route}/4`, 1), 200);
+    assert.equal(check(`/api/${route}/4`, 0), 403);
+  }
+  assert.equal(check('/api/charges/4', 1), 403);
+  assert.equal(check('/api/comptant/4/paiements/1', 0), 200);
 });
 
 test('operation routing separates payment deletion, charge settlement, stock changes and imports', () => {

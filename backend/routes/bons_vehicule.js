@@ -1,3 +1,4 @@
+import { hasFullBonEdit } from '../utils/operationPermissions.js';
 import {saveBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
@@ -183,7 +184,8 @@ router.put('/:id', async (req, res) => {
 
     const { id } = req.params;
     const userRole = req.user?.role;
-    const isChefChauffeur = userRole === 'ChefChauffeur';
+    const delegated = hasFullBonEdit(req.user) && !['PDG', 'Manager', 'ManagerPlus'].includes(userRole);
+    const isChefChauffeur = userRole === 'ChefChauffeur' && !delegated;
 
     let { date_creation, vehicule_id, lieu_chargement, adresse_livraison, montant_total, statut, items = [] } = req.body || {};
     let phone = req.body?.phone ?? null;
@@ -197,7 +199,8 @@ router.put('/:id', async (req, res) => {
 
     const oldBon = exists[0];
     const oldStatut = oldBon.statut;
-    if (isChefChauffeur && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
+    if (delegated) statut = oldStatut;
+    if ((delegated || isChefChauffeur) && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
       await connection.rollback();
       return res.status(403).json({ message: 'Accès refusé: modification interdite sur un bon validé/annulé' });
     }

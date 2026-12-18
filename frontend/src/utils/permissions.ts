@@ -33,9 +33,14 @@ export const canDeleteItems = (user: User | null): boolean => {
   return user?.role === 'PDG'; // Seuls les PDG peuvent supprimer des éléments
 };
 
-export const canModifyBons = (user: User | null): boolean => {
-  const result = user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus';
-  return result; // PDG, Manager et ManagerPlus peuvent modifier les bons
+export const hasFullBonEdit = (user: User | null | undefined): boolean =>
+  !!user?.role && user.role !== 'Commercial' && user.operation_permissions?.bon_modifier !== false &&
+  user.operation_permissions?.bon_edition_complete === true;
+
+export const canModifyBons = (user: User | null, type?: string | null): boolean => {
+  const manager = user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus';
+  if (type === 'Charge' || type === 'AvoirCharge') return manager && user?.operation_permissions?.charge_modifier !== false;
+  return user?.role === 'PDG' || (user?.operation_permissions?.bon_modifier !== false && (manager || hasFullBonEdit(user)));
 };
 
 export const canModifyPayments = (user: User | null): boolean => {

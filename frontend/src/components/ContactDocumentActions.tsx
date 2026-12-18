@@ -36,7 +36,7 @@ export default function ContactDocumentActions({ document, type }: {
   const [loadBon, { isFetching }] = useLazyGetBonForEditingQuery();
   const [bon, setBon] = useState<any>(null);
   const bonType = (TYPES[type as keyof typeof TYPES] ?? type) as EditableType;
-  const canEdit = editableTypes.has(bonType) && canModifyBons(user) && !isLocked(document.statut);
+  const canEdit = editableTypes.has(bonType) && canModifyBons(user, bonType) && !isLocked(document.statut);
   const normalClient = useMatch('/clients/:id');
   const copyClient = useMatch('/clients-copy/:id');
   const clientId = Number(normalClient?.params.id ?? copyClient?.params.id);

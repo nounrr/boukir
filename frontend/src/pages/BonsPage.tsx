@@ -2965,9 +2965,9 @@ const BonsPage = () => {
                 );
               })()}
               <span className={`text-xs px-2 py-1 rounded ${
-                canModifyBons(currentUser) || isChefChauffeur || isEmployee26CommandeOverride ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'
+                canModifyBons(currentUser, effectiveCurrentTab) || isChefChauffeur || isEmployee26CommandeOverride ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'
               }`}>
-                {canModifyBons(currentUser) || isEmployee26CommandeOverride
+                {canModifyBons(currentUser, effectiveCurrentTab) || isEmployee26CommandeOverride
                   ? '✅ Peut modifier les bons'
                   : isChefChauffeur
                     ? '📝 Quantité/Statut seulement'
@@ -4095,7 +4095,7 @@ const BonsPage = () => {
                             
                             const isEcom = effectiveCurrentTab === 'Ecommerce' || bon?.type === 'Ecommerce';
                             if (isEcom && !['pending', 'confirmed', 'processing'].includes(getEcommerceStatusValue(bon))) return null;
-                            const canOpenEditModal = isEcom ? canManageEcommerce : (canEditOwnCommercialBon(currentUser, bon) || canModifyBons(currentUser) || isEmployee26CommandeOverride || isChefChauffeur);
+                            const canOpenEditModal = isEcom ? canManageEcommerce : (canEditOwnCommercialBon(currentUser, bon) || canModifyBons(currentUser, effectiveCurrentTab) || isEmployee26CommandeOverride || isChefChauffeur);
                             return canOpenEditModal ? (
                               <button
                                 onClick={() => {

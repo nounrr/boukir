@@ -13,5 +13,6 @@ export function canPerformOperation(user: User | null | undefined, permission: s
   if (!user?.role) return false;
   if (user.role === 'Commercial' && COMMERCIAL_READ_ONLY.has(permission)) return false;
   if (user.role === 'PDG') return true;
+  if (permission === 'bon_edition_complete') return user.role !== 'Commercial' && user.operation_permissions?.bon_modifier !== false && user.operation_permissions?.[permission] === true;
   return user.operation_permissions?.[permission] !== false;
 }

@@ -4,7 +4,7 @@ import { normalizePermissionFlag } from './clientCollaborationPermissions.js';
 const group = (key, label, href, permissions) => ({
   key, label, page: label, href,
   description: 'Droits sur les opérations. Les restrictions de rôle et les validations propres à chaque fonction restent applicables.',
-  permissions: permissions.map(([key, label, description]) => ({ key, label, description, column: `autor_${key}`, defaultEnabled: true })),
+  permissions: permissions.map(([key, label, description]) => ({ key, label, description, column: `autor_${key}`, defaultEnabled: key !== 'bon_edition_complete' })),
 });
 
 // Initially enabled to preserve existing access. The PDG can revoke each action independently.
@@ -42,6 +42,7 @@ export const OPERATION_PERMISSION_GROUPS = Object.freeze([
   group('bon_actions', 'Bons · opérations', '/bons', [
     ['bon_creer', 'Créer des bons', 'Créer les commandes, sorties, comptants, devis et avoirs.'],
     ['bon_modifier', 'Modifier les bons', 'Modifier les bons, leurs statuts et leurs règlements comptants.'],
+    ['bon_edition_complete', 'Modifier tous les bons hors charges et vendre sous le PV3', 'Autorise la modification des bons ouverts malgré le rôle et les prix sous le minimum à la création et en modification. Nécessite Modifier les bons. Hors charges et avoirs sur charges.'],
     ['bon_supprimer', 'Supprimer les bons', 'Supprimer les bons et les règlements comptants.'],
   ]),
   group('payment_actions', 'Caisse · opérations', '/caisse', [
@@ -59,7 +60,7 @@ export const OPERATION_PERMISSION_COLUMNS = Object.freeze(OPERATION_PERMISSIONS.
 const COMMERCIAL_READ_ONLY = new Set([
   'produit_creer', 'produit_modifier', 'produit_archiver', 'stock_corriger', 'categories_gerer', 'marques_gerer',
   'photos_gerer', 'noms_corriger', 'images_ameliorer', 'depot_transferer', 'depot_annuler', 'import_produits',
-  'bon_modifier', 'bon_supprimer', 'charge_modifier', 'charge_supprimer', 'charge_paiement_supprimer',
+  'bon_modifier', 'bon_edition_complete', 'bon_supprimer', 'charge_modifier', 'charge_supprimer', 'charge_paiement_supprimer',
   'paiement_modifier', 'paiement_supprimer',
 ]);
 
@@ -77,11 +78,17 @@ export function ensureOperationPermissionSchema(db = pool) {
     const existing = new Set(columns.map(c => c.Field));
     const missing = OPERATION_PERMISSION_COLUMNS.filter(column => !existing.has(column));
     for (const column of missing) {
-      try { await db.query(`ALTER TABLE employees ADD COLUMN ${column} TINYINT(1) NOT NULL DEFAULT 1`); }
+      const enabled = OPERATION_PERMISSIONS.find(p => p.column === column).defaultEnabled;
+      try { await db.query(`ALTER TABLE employees ADD COLUMN ${column} TINYINT(1) NOT NULL DEFAULT ${enabled ? 1 : 0}`); }
       catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
     }
   })().catch(error => { schemaReady = null; throw error; });
   return schemaReady;
+}
+
+export function hasFullBonEdit(user) {
+  const rights = normalizeOperationPermissions(user);
+  return rights.bon_modifier && rights.bon_edition_complete;
 }
 
 export function operationForRequest(method, path) {
@@ -120,6 +127,14 @@ export function operationForRequest(method, path) {
 export function enforceOperationPermissions(req, res, next) {
   const permission = operationForRequest(req.method, req.path);
   if (!permission) return next();
-  if (normalizeOperationPermissions(req.user)[permission]) return next();
+  const rights = normalizeOperationPermissions(req.user);
+  if (rights[permission]) {
+    // Full-document updates are separate from status, payment and cash actions.
+    const documentEdit = req.method === 'PUT' &&
+      /^\/api\/(commandes|sorties|comptant|devis|avoirs_client|avoirs_fournisseur|avoirs_comptant|bons_vehicule)\/[^/]+\/?$/i.test(req.path);
+    if (!documentEdit || ['PDG', 'ManagerPlus', 'Manager', 'ChefChauffeur'].includes(req.user.role) ||
+        rights.bon_edition_complete) return next();
+    return res.status(403).json({ message: 'Modification de bon non autorisée.', permission: 'bon_edition_complete' });
+  }
   return res.status(403).json({ message: 'Cette opération n’est pas autorisée. Le PDG peut modifier ce droit dans Autorisations.', permission });
 }

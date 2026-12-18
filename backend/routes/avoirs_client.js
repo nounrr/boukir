@@ -1,3 +1,4 @@
+import { hasFullBonEdit } from '../utils/operationPermissions.js';
 import { assertCommercialCancellation } from '../utils/commercialCancellation.js';
 import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { allocateDuplicateReturnItems } from '../utils/duplicateSaleStock.js';
@@ -302,7 +303,8 @@ router.put('/:id', async (req, res) => {
 
     const { id } = req.params;
     const userRole = req.user?.role;
-    const isChefChauffeur = userRole === 'ChefChauffeur';
+    const delegated = hasFullBonEdit(req.user) && !['PDG', 'Manager', 'ManagerPlus'].includes(userRole);
+    const isChefChauffeur = userRole === 'ChefChauffeur' && !delegated;
 
     let {
       date_creation,
@@ -326,7 +328,8 @@ router.put('/:id', async (req, res) => {
     const oldBon = exists[0];
     const oldStatut = oldBon.statut;
 
-    if (isChefChauffeur && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
+    if (delegated) statut = oldStatut;
+    if ((delegated || isChefChauffeur) && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
       await connection.rollback();
       return res.status(403).json({ message: 'Accès refusé: modification interdite sur un avoir validé/annulé' });
     }

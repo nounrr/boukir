@@ -1,3 +1,4 @@
+import { hasFullBonEdit } from '../utils/operationPermissions.js';
 import { assertCommercialCancellation } from '../utils/commercialCancellation.js';
 import { commercialBonInput } from '../utils/commercialBonInput.js';
 import { assertCommercialBonEditable } from '../utils/commercialSales.js';
@@ -376,7 +377,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
     items = await attachLatestStockLots(connection, items);
 
-    const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, type: 'Sortie' });
+    const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: 'Sortie' });
     if (minimumPriceError) {
       await connection.rollback();
       return res.status(400).json(minimumPriceError);
@@ -507,7 +508,8 @@ router.put('/:id', async (req, res) => {
 
     const { id } = req.params;
     const userRole = req.user?.role;
-    const isChefChauffeur = userRole === 'ChefChauffeur';
+    const delegated = hasFullBonEdit(req.user) && !['PDG', 'Manager', 'ManagerPlus'].includes(userRole);
+    const isChefChauffeur = userRole === 'ChefChauffeur' && !delegated;
 
     const [exists] = await connection.execute('SELECT date_creation, client_id, fournisseur_id, vendre_au_fournisseur, vehicule_id, phone, lieu_chargement, adresse_livraison, montant_total, statut, isNotCalculated, remise_is_client, remise_id, is_commercial, commercial_id, commercial_projet_id, commercial_price_tier FROM bons_sortie WHERE id = ? FOR UPDATE', [id]);
     if (!Array.isArray(exists) || exists.length === 0) {
@@ -551,7 +553,8 @@ router.put('/:id', async (req, res) => {
 
 
 
-    if (isChefChauffeur && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
+    if (delegated) statut = oldStatut;
+    if ((delegated || isChefChauffeur) && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
       await connection.rollback();
       return res.status(403).json({ message: 'Accès refusé: modification interdite sur un bon validé/annulé' });
     }

@@ -1,3 +1,4 @@
+import { hasFullBonEdit } from '../utils/operationPermissions.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
@@ -188,7 +189,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
 
     console.log('📦 POST devis payload:', { date_creation, client_id: cId, client_nom: cNom, montant_total, st, lieu });
 
-    const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, type: 'Devis' });
+    const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: 'Devis' });
     if (minimumPriceError) {
       await connection.rollback();
       return res.status(400).json(minimumPriceError);
@@ -257,7 +258,7 @@ router.put('/:id', async (req, res) => {
     const lieuBody = req.body?.lieu_chargement;
     const lieu = (typeof lieuBody === 'string' && lieuBody.trim() !== '') ? lieuBody.trim() : null;
 
-    const [exists] = await connection.execute('SELECT id FROM devis WHERE id = ?', [id]);
+    const [exists] = await connection.execute('SELECT id, statut FROM devis WHERE id = ? FOR UPDATE', [id]);
     if (exists.length === 0) {
       await connection.rollback();
       return res.status(404).json({ message: 'Devis non trouvé' });
@@ -265,7 +266,12 @@ router.put('/:id', async (req, res) => {
 
     const cId = client_id ?? null;
     const cNom = client_nom ? client_nom.trim() : null;
-    const st  = statut ?? null;
+    const delegated = hasFullBonEdit(req.user) && !['PDG', 'Manager', 'ManagerPlus'].includes(req.user?.role);
+    if (delegated && ['Validé', 'Annulé'].includes(exists[0].statut)) {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Devis verrouillé.' });
+    }
+    const st = delegated ? exists[0].statut : statut ?? null;
     const blockedClient = await findBlockedClient(connection, cId);
     if (blockedClient) {
       await connection.rollback();
@@ -435,7 +441,7 @@ router.post('/:id/transform', async (req, res) => {
       return res.status(400).json(itemError);
     }
     if (req.user?.role === 'Employé' && ['sortie', 'comptant'].includes(target)) {
-      const minimumPriceError = await validateEmployeeSalePrices(connection, sourceItems, { role: req.user.role, type: target === 'sortie' ? 'Sortie' : 'Comptant' });
+      const minimumPriceError = await validateEmployeeSalePrices(connection, sourceItems, { role: req.user.role, allowLowPrice: hasFullBonEdit(req.user), type: target === 'sortie' ? 'Sortie' : 'Comptant' });
       if (minimumPriceError) {
         await connection.rollback();
         return res.status(400).json(minimumPriceError);

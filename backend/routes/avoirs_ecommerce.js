@@ -1,3 +1,4 @@
+import { hasFullBonEdit } from '../utils/operationPermissions.js';
 import {saveBonFreeLines,validateFreeEcommerceCredit} from '../utils/bonFreeLines.js';
 import express from 'express';
 import pool from '../db/pool.js';
@@ -633,7 +634,8 @@ router.put('/:id', async (req, res) => {
     const { id } = req.params;
     const userRole = req.user?.role;
     const hasFullAccess = await loadEcommerceBonsFullAccess(req.user);
-    const isChefChauffeur = userRole === 'ChefChauffeur' && !hasFullAccess;
+    const delegated = hasFullBonEdit(req.user) && !['PDG', 'Manager', 'ManagerPlus'].includes(userRole);
+    const isChefChauffeur = userRole === 'ChefChauffeur' && !delegated && !hasFullAccess;
 
     let {
       ecommerce_order_id,
@@ -657,7 +659,8 @@ router.put('/:id', async (req, res) => {
     const oldBon = exists[0];
     const oldStatut = oldBon.statut;
 
-    if (isChefChauffeur && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
+    if (delegated) statut = oldStatut;
+    if ((delegated || isChefChauffeur) && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
       await connection.rollback();
       return res.status(403).json({ message: 'Accès refusé: modification interdite sur un avoir validé/annulé' });
     }

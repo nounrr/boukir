@@ -1,3 +1,4 @@
+import { hasFullBonEdit } from '../utils/operationPermissions.js';
 import {saveBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
@@ -801,8 +802,9 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
 // PUT /commandes/:id - Mettre à jour un bon de commande
 router.put('/:id', verifyToken, async (req, res) => {
   const userRole = req.user?.role;
-  const isChefChauffeur = userRole === 'ChefChauffeur';
-  if (!canManageBon('Commande', userRole) && !isChefChauffeur) {
+  const delegated = hasFullBonEdit(req.user) && !['PDG', 'Manager', 'ManagerPlus'].includes(userRole);
+  const isChefChauffeur = userRole === 'ChefChauffeur' && !delegated;
+  if (!canManageBon('Commande', userRole) && !isChefChauffeur && !delegated) {
     return res.status(403).json({ message: 'Accès refusé' });
   }
   const connection = await pool.getConnection();
@@ -838,7 +840,11 @@ router.put('/:id', verifyToken, async (req, res) => {
     const oldBon = oldBonRows[0];
     const oldStatut = oldBon.statut;
 
-    if (isChefChauffeur && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
+    if (delegated) {
+      statut = oldStatut;
+      inclusEnCaisse = oldBon.inclus_en_caisse ? 1 : 0;
+    }
+    if ((delegated || isChefChauffeur) && (String(oldStatut) === 'Validé' || String(oldStatut) === 'Annulé')) {
       await connection.rollback();
       return res.status(403).json({ message: 'Accès refusé: modification interdite sur un bon validé/annulé' });
     }

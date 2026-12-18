@@ -93,7 +93,7 @@ export default function BonBarcodeScanner({ onClose, onSaved }: { onClose: () =>
       pushScan({ code: parsed.code, ok: false, message: `${parsed.type} : modification non disponible par scan` });
       return;
     }
-    if (!canModifyBons(user)) {
+    if (!canModifyBons(user, parsed.type)) {
       pushScan({ code: parsed.code, ok: false, message: 'Vous n’avez pas le droit de modifier les bons' });
       return;
     }

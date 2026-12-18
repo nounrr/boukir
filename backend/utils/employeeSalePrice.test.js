@@ -16,6 +16,16 @@ function database({ products = [{ id: 1, cout_revient: 100, prix_achat: 80 }], v
   } };
 }
 
+test('delegated sales may go below the minimum but retain line validation', async () => {
+  for (const type of ['Sortie', 'Comptant', 'Devis']) {
+    const options = { ...employee, type, allowLowPrice: true };
+    assert.equal(await validateEmployeeSalePrices(database(), [line(1)], options), null);
+    for (const invalid of [line(0), line(-1), line(1, { unit_id: 99 })]) {
+      assert.ok(await validateEmployeeSalePrices(database(), [invalid], options));
+    }
+  }
+});
+
 test('frontend and backend enforce 3%, rounding the minimum up to the cent', () => {
   for (const [price, cost, expected] of [[102.99, 100, false], [103, 100, true], [104, 100, true],
     [41.71, 40.5, false], [41.715, 40.5, false], [41.72, 40.5, true], [1.03, 1, true],

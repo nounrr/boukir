@@ -11,7 +11,7 @@ export function meetsEmployeeSalePrice(price, cost) {
 }
 
 // Resolve costs and conversion factors from the database, never from the request.
-export async function validateEmployeeSalePrices(connection, rawItems, { role, type }) {
+export async function validateEmployeeSalePrices(connection, rawItems, { role, type, allowLowPrice = false }) {
   if (!['Employé', 'Commercial'].includes(role) || !SALE_TYPES.has(type)) return null;
   const items = Array.isArray(rawItems) ? rawItems : [];
   if (!items.length) return null;
@@ -68,7 +68,7 @@ export async function validateEmployeeSalePrices(connection, rawItems, { role, t
       || Number(snapshot?.cout_revient) || Number(snapshot?.prix_achat) || 0;
     const baseCost = Number(product.est_service) === 1 ? 0
       : (averageMap.get(key(productId, item.variant_id)) ?? fallbackCost);
-    if (!Number.isFinite(factor) || factor <= 0 || !meetsEmployeeSalePrice(item.prix_unitaire, baseCost * factor)) {
+    if (!Number.isFinite(factor) || factor <= 0 || !meetsEmployeeSalePrice(item.prix_unitaire, allowLowPrice ? 0 : baseCost * factor)) {
       invalidRows.push(index + 1);
     }
   }

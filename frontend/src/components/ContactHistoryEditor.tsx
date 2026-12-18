@@ -53,7 +53,7 @@ export function ContactHistoryEditor({ children, inline = false }: { children: R
   const close = () => { setEditing(null); opener.current?.focus(); };
   const open = async (request: Request) => {
     const type = resolveHistoryDocumentType(request.type);
-    if (inFlight.current || !type || !canModifyBons(user)) return;
+    if (inFlight.current || !type || !canModifyBons(user, type)) return;
     if (isHistoryDocumentLocked(request.document.statut)) {
       showError('Impossible de modifier un bon validé ou annulé.');
       return;
@@ -84,7 +84,7 @@ export function ContactHistoryEditor({ children, inline = false }: { children: R
   const saved = () => { close(); showSuccess('Bon modifié. Les montants et les soldes sont actualisés.'); };
   const save = async (request: Request, value: number) => {
     const type = resolveHistoryDocumentType(request.type);
-    if (!type || !canModifyBons(user)) throw new Error('Modification non autorisée.');
+    if (!type || !canModifyBons(user, type)) throw new Error('Modification non autorisée.');
     if (inFlight.current) throw new Error('Un enregistrement est déjà en cours.');
     inFlight.current = true;
     try {
@@ -118,7 +118,7 @@ export function EditableHistoryValue({ document, type, items, field, children }:
   const submitting = useRef(false);
   useEffect(() => { if (editing) { input.current?.focus(); input.current?.select(); } }, [editing]);
   const label = field === 'quantite' ? 'la quantité' : 'le prix unitaire';
-  const editable = editor && canModifyBons(user) && resolveHistoryDocumentType(type) && !isHistoryDocumentLocked(document.statut);
+  const editable = editor && canModifyBons(user, resolveHistoryDocumentType(type)) && resolveHistoryDocumentType(type) && !isHistoryDocumentLocked(document.statut);
   const start = () => {
     if (!editor) return;
     if (!editor.inline) { editor.open({ document, type, items, field }); return; }

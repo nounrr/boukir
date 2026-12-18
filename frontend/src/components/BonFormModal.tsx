@@ -2,6 +2,7 @@ import CommercialBonFields from './CommercialBonFields';
 import CommercialClientForm from './CommercialClientForm';
 import ChargeAttachmentField from './ChargeAttachmentField';
 import { useGetCommercialClientsQuery } from '../store/api/commercialManagementApi';
+import { hasFullBonEdit } from '../utils/permissions';
 import { calculateSalePrice3 } from '../../../shared/salePrice3.js';
 import { confirmBonExceptionAuthorization } from '../utils/confirmBonExceptionAuthorization';
 import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCreditAuthorization';
@@ -1299,7 +1300,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   });
   const plafondAuthorizationsRemaining = Number(myBonAuthorizations?.bon_plafond_autorisations || 0);
   const blockedAuthorizationsRemaining = Number(myBonAuthorizations?.bon_client_bloque_autorisations || 0);
-  const isQtyOnlyEdit = isChefChauffeur && isEditMode;
+  const isQtyOnlyEdit = isChefChauffeur && isEditMode && !hasFullBonEdit(user);
   // Container ref to detect when Enter is pressed within the products area
   const itemsContainerRef = useRef<HTMLDivElement>(null);
   
@@ -3474,7 +3475,7 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       }
     }
 
-    if (!isEditMode && ['Employé', 'Commercial'].includes(user?.role || '') && ['Sortie', 'Comptant', 'Devis'].includes(values.type)) {
+    if (!isEditMode && !hasFullBonEdit(user) && ['Employé', 'Commercial'].includes(user?.role || '') && ['Sortie', 'Comptant', 'Devis'].includes(values.type)) {
       const invalidRows: number[] = [];
       (values.items || []).forEach((item: any, index: number) => {
         const raw = unitPriceRaw[index] !== undefined && unitPriceRaw[index] !== ''
