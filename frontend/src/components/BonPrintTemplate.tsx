@@ -188,7 +188,14 @@ const BonPrintTemplate: React.FC<BonPrintTemplateProps> = ({
     return [];
   };
 
+  const findProductById = (id: any) => {
+    if (!id) return undefined;
+    const sid = String(id);
+    return (products || []).find((p: any) => String(p?.id) === sid);
+  };
+
   const rawItems = parseItemsArray(bon.items);
+  const ecommerce = bon.type === 'Ecommerce' ? (bon.ecommerce_raw || bon) : null;
 
   // Merge items with same product + variant + prix_unitaire into a single line
   const mergeItems = (src: any[]): any[] => {
@@ -210,18 +217,20 @@ const BonPrintTemplate: React.FC<BonPrintTemplateProps> = ({
     }
     return result;
   };
-  const items = projectContext ? rawItems : mergeItems(rawItems);
+  const items = ecommerce ? [
+    ...rawItems.map((row: any) => ({
+      ...row, designation: row.designation || row.designation_custom || row.product_name || row.produit?.designation || findProductById(row.product_id)?.designation || 'Article',
+      designation_ar: row.designation_ar || row.product_name_ar || row.produit?.designation_ar,
+      quantite: row.quantite ?? row.quantity, prix_unitaire: row.prix_unitaire ?? row.unit_price,
+    })),
+    { line_mode: 'detail', designation: ecommerce.delivery_method === 'pickup' ? 'Retrait sur place' : 'Livraison',
+      quantite: 1, prix_unitaire: ecommerce.delivery_method === 'pickup' ? 0 : Number(ecommerce.shipping_cost || 0) },
+  ] : projectContext ? rawItems : mergeItems(rawItems);
 
   const sousTotal = items.reduce(
     (sum: number, item: any) => sum + (parseFloat(item.quantite || 0) * parseFloat(item.prix_unitaire || 0)),
     0
   );
-
-  const findProductById = (id: any) => {
-    if (!id) return undefined;
-    const sid = String(id);
-    return (products || []).find((p: any) => String(p?.id) === sid);
-  };
 
   const parseMoney = (value: any): number => {
     if (value == null) return 0;
@@ -551,6 +560,7 @@ const BonPrintTemplate: React.FC<BonPrintTemplateProps> = ({
                 if (t === 'Sortie' && Number(bon?.is_commercial) === 1) return 'BON COMMERCIAL';
                 if (t === 'AvoirCharge') return 'AVOIR CHARGE';
                 if (t === 'Charge') return 'BON CHARGE';
+                if (t === 'Ecommerce') return 'BON E-COMMERCE';
                 return 'BON DEVIS';
               })()} {projectContext?.reference ?? getBonNumeroDisplay(bon)}
             </h2>

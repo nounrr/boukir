@@ -1209,6 +1209,15 @@ const isClientCreditNoteType = (type: unknown) =>
 
 /* --------------------------------- Composant -------------------------------- */
 interface BonFormModalProps {
+  ecommerceMode?: {
+    title: string;
+    header: React.ReactNode;
+    lockedItems: boolean;
+    locked: boolean;
+    deliveryRow: React.ReactNode;
+    summary: (items: any[]) => React.ReactNode;
+    onSubmit: (items: any[]) => Promise<void>;
+  };
   isOpen: boolean;
   onClose: () => void;
   currentTab: 'Commande' | 'Sortie' | 'Comptant' | 'Charge' | 'AvoirCharge' | 'Avoir' | 'AvoirComptant' | 'AvoirFournisseur' | 'AvoirEcommerce' | 'Devis' | 'Vehicule' | 'Ecommerce';
@@ -1274,6 +1283,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   commercialMode = false,
   defaultCommercialClientId,
   defaultCommercialId,
+  ecommerceMode,
   projectMode,
 }) => {
 
@@ -2539,7 +2549,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
       const preMergeMap = new Map<string, any>();
       const preMergedRaw: any[] = [];
       for (const it of (rawItems || [])) {
-        if (isProjectMode) {
+        if (isProjectMode || ecommerceMode) {
           preMergedRaw.push({ ...it });
           continue;
         }
@@ -2648,7 +2658,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
             const baseCR = Number((productFound as any)?.cout_revient) || 0;
             cout_revient = baseCR ? scaleDecimal(baseCR, convFactor) : cout_revient;
           }
-          if (!isProjectMode && !isCommercialMode && (!prix_unitaire || prix_unitaire === 0)) {
+          if (!ecommerceMode && !isProjectMode && !isCommercialMode && (!prix_unitaire || prix_unitaire === 0)) {
             prix_unitaire = Number((productFound as any)?.prix_vente) || prix_unitaire;
           }
         }
@@ -2681,7 +2691,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
         // Preserve variant/unit selection in edit mode
         const variant_id = toIdString(it.variant_id ?? it.variantId ?? it.variant?.id);
         const unit_id = toIdString(it.unit_id ?? it.unitId ?? it.unit?.id);
-        if (!isProjectMode && !isCommercialMode && initialValues?.type !== 'Commande' && variant_id && productFound?.variants?.length) {
+        if (!ecommerceMode && !isProjectMode && !isCommercialMode && initialValues?.type !== 'Commande' && variant_id && productFound?.variants?.length) {
           const catalogVariant = (productFound.variants as any[]).find((v: any) => String(v.id) === String(variant_id));
           if (catalogVariant) {
             const variantPrixVente = Number(catalogVariant.prix_vente ?? (productFound as any)?.prix_vente ?? prix_unitaire) || 0;
@@ -2746,7 +2756,7 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
       const mergedItems: any[] = [];
       const mergeMap = new Map<string, any>();
       for (const item of normalizedItems) {
-        if (!item.product_id) {
+        if (ecommerceMode || !item.product_id) {
           mergedItems.push({ ...item, merged_snapshot_ids: Array.isArray(item._merged_snapshot_ids) ? item._merged_snapshot_ids : (item.product_snapshot_id ? [item.product_snapshot_id] : []) });
           continue;
         }
@@ -3322,6 +3332,13 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
     }
   };
 
+const ecommerceLines = (items: any[]) => items.map((row, i) => ({
+  ...row,
+  quantite: Number(normalizeDecimal(qtyRaw[i] ?? String(row.quantite ?? ''))),
+  prix_unitaire: Number(normalizeDecimal(unitPriceRaw[i] ?? String(row.prix_unitaire ?? ''))),
+  missingPrice: (unitPriceRaw[i] ?? row.prix_unitaire) === '',
+})).filter(row => row.product_id || row.product_reference || row.designation);
+
 const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) => {
   if (submitInProgressRef.current || selectingClient.current) {
     return;
@@ -3329,6 +3346,10 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
   submitInProgressRef.current = true;
   setIsSavingBon(true);
   try {
+    if (ecommerceMode) {
+      if (!ecommerceMode.locked) await ecommerceMode.onSubmit(ecommerceLines(values.items));
+      return;
+    }
     const selectedClientId = values.client_id ? Number(values.client_id) : null;
     const selectedClient = selectedClientId
       ? await loadClientForExistingBon(selectedClientId)
@@ -4962,7 +4983,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
         {/* Header */}
         <div className="bg-blue-600 px-4 sm:px-6 py-3 rounded-t-lg flex items-center justify-between sticky top-0 z-10">
           <h2 className="text-base sm:text-lg font-semibold text-white truncate">
-            {projectMode ? projectMode.title : <>{isEditMode ? 'Modifier' : 'Créer'} un {isCommercialMode ? 'bon commercial' : currentTab}</>}
+            {ecommerceMode ? ecommerceMode.title : projectMode ? projectMode.title : <>{isEditMode ? 'Modifier' : 'Créer'} un {isCommercialMode ? 'bon commercial' : currentTab}</>}
           </h2>
           <button
             onClick={onClose}
@@ -4977,7 +4998,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
         <Formik
           initialValues={initialFormValues}
           enableReinitialize={true}
-          validationSchema={isProjectMode ? projectBonValidationSchema : bonValidationSchema}
+          validationSchema={ecommerceMode ? undefined : isProjectMode ? projectBonValidationSchema : bonValidationSchema}
           onSubmit={handleSubmit}
           innerRef={formikRef}
         >
@@ -4986,6 +5007,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
               className="space-y-4"
               onKeyDown={(e) => handleFormKeyDown(e)}
             >
+              {ecommerceMode ? ecommerceMode.header : <>
               {isQtyOnlyEdit && (
                 <div className="rounded-md border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-900">
                   Chef Chauffeur: modification limitée — vous pouvez changer uniquement les quantités.
@@ -5697,7 +5719,9 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                 </div>
               )}
 
+              </>}
               {/* Produits */}
+              <fieldset className="min-w-0" disabled={!!ecommerceMode && (ecommerceMode.lockedItems || isSavingBon)}>
               <div className="mt-6" ref={itemsContainerRef}>
                 <div className="flex justify-between items-center mb-4">
                   <h3 className="text-md font-medium">Produits</h3>
@@ -5731,7 +5755,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                     >
                       <Plus size={16} className="mr-1" /> Ajouter ligne
                     </button>
-                    {(
+                    {!ecommerceMode && (
                       <button
                         type="button"
                         disabled={isQtyOnlyEdit}
@@ -6053,7 +6077,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                   const allPv2Applied = pv2EligibleEntries.length > 0
                     && pv2EligibleEntries.every(({ row, index }: any) => isRowPv2Applied(row, index));
                   const detailedChargeEntries = values.items.map((row: any, index: number) => ({ row, index })).filter(({row}:any)=>row?.line_mode==='detail');
-                  const emptyColSpan = (showBonPrices ? 9 : 7) + (showRemiseColumn ? 1 : 0) + (showProfitColumn ? 1 : 0) + (showCommandeSpecialColumns ? 3 : 0) + (showSnapshotBarreColumn ? 1 : 0) + (isPDG ? 3 : 0);
+                  const emptyColSpan = (showBonPrices ? 9 : 7) + (showRemiseColumn ? 1 : 0) + (showProfitColumn ? 1 : 0) + (showCommandeSpecialColumns ? 3 : 0) + (showSnapshotBarreColumn ? 1 : 0) + (isPDG && !ecommerceMode ? 3 : 0);
 
                   return (
                     <>
@@ -6139,7 +6163,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                 Profit
                               </th>
                             )}
-                            {isPDG && (
+                            {isPDG && !ecommerceMode && (
                               <>
                                 <th className="w-[110px] bg-amber-50 px-2 py-2 text-left text-xs font-medium uppercase tracking-wider text-amber-700" title="Prix catalogue indépendant du prix du bon">
                                   Prix vente 1 produit
@@ -7802,7 +7826,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
 </td>
                                 )}
 
-                                {isPDG && (
+                                {isPDG && !ecommerceMode && (
                                   <>
                                     <td className="w-[110px] bg-amber-50/60 px-1 py-2">
                                       <input
@@ -7854,6 +7878,11 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                 {/* Actions */}
 <td className="px-1 py-2 w-[76px]">
   <div className="flex items-center gap-2">
+  {ecommerceMode && <label className="flex items-center gap-1 text-xs">
+    <input type="checkbox" checked={!!values.items[index].is_indisponible}
+      onChange={event => setFieldValue(`items.${index}.is_indisponible`, event.target.checked)} />
+    Indisponible
+  </label>}
   {values.type === 'Commande' && (
     <button
       type="button"
@@ -7946,12 +7975,15 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                             })
                           )}
                               </tbody>
+                              {ecommerceMode && <tfoot><tr className="bg-blue-50">
+                                <td colSpan={emptyColSpan} className="px-4 py-3">{ecommerceMode.deliveryRow}</td>
+                              </tr></tfoot>}
                             </table>
                           )}
                         </FieldArray>
                       </div>
 
-                      {(
+                      {!ecommerceMode && (
                         <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4">
                           <div className="mb-3 flex items-center justify-between gap-3">
                             <h4 className="text-sm font-semibold text-amber-900">Lignes détaillées · sans mouvement de stock</h4>
@@ -8167,6 +8199,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                   </table>
                 </div>)}
 
+                {ecommerceMode ? ecommerceMode.summary(ecommerceLines(values.items)) : <>
                 {/* Récapitulatif */}
                 <div className="mt-4 bg-gray-50 p-4 rounded-md">
                  {/* Total poids (kg) */}
@@ -8259,7 +8292,9 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
   </span>
 </div>)}
                 </div>
+              </>}
               </div>
+              </fieldset>
 
               {/* Footer actions - Position normale en bas du contenu */}
               <div className="border-t bg-gray-50 px-4 sm:px-6 py-4 mt-6 flex flex-wrap gap-3 justify-between items-center">
@@ -8271,7 +8306,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                   >
                     Annuler
                   </button>
-                  {initialValues && !isProjectMode && (
+                  {initialValues && !isProjectMode && !ecommerceMode && (
                     <button
                       type="button"
                       onClick={() => setIsPrintModalOpen(true)}
@@ -8348,7 +8383,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                   </button>
                   <button
                     type="submit"
-                    disabled={isSavingBon || isSubmitting || (isChefChauffeur && !isEditMode)}
+                    disabled={ecommerceMode?.locked || isSavingBon || isSubmitting || (isChefChauffeur && !isEditMode)}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {(() => {

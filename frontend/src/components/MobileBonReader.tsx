@@ -26,6 +26,11 @@ const MobileBonReader: React.FC<Props> = ({ bon, client, fournisseur, products, 
   let items: any[] = [];
   try { items = Array.isArray(bon?.items) ? bon.items : JSON.parse(bon?.items || '[]'); } catch { items = []; }
   if (!Array.isArray(items)) items = [];
+  if (bon?.type === 'Ecommerce') {
+    const order = bon.ecommerce_raw || bon;
+    const pickup = order.delivery_method === 'pickup';
+    items = [...items, { designation: pickup ? 'Retrait sur place' : 'Livraison', quantite: 1, prix_unitaire: pickup ? 0 : Number(order.shipping_cost || 0) }];
+  }
   const total = Number(bon?.montant_total) || items.reduce((sum, item) => sum + (Number(item.quantite) || 0) * (Number(item.prix_unitaire) || 0), 0);
   const contact = client || fournisseur;
   return <section className="space-y-3" aria-label="Lecture du bon sur téléphone">
