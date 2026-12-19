@@ -33,7 +33,7 @@ export function createGestionFacturesRouter(db = pool, ensure = ensureGestionFac
   router.use(verifyToken);
   router.use((req, res, next) => {
     (async () => {
-      if (!req.user?.role || req.user.type_compte != null || req.user.role === 'Commercial') fail('Accès réservé aux employés autorisés.', 403);
+      if (!req.user?.role || req.user.type_compte != null || req.user.role === 'Commercial' || req.user.is_commercial_account) fail('Accès réservé aux employés autorisés.', 403);
       await ensure();
       const [[employee]] = await db.query('SELECT role,acces_gestion_factures FROM employees WHERE id=? AND deleted_at IS NULL', [req.user.id]);
       const allowed = canManageInvoices(employee);

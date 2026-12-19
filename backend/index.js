@@ -39,7 +39,7 @@ import { enforceWeeklyPasswordChange } from './middleware/passwordPolicy.js';
 import { notifyCashRegisterChanges } from './middleware/cashRegisterRealtime.js';
 import { notifyStaffChanges } from './middleware/staffRealtime.js';
 import staffPushTokensRouter from './routes/staffPushTokens.js';
-import jwt from 'jsonwebtoken';
+import { sessionAllowsPath, verifySession } from './middleware/loginSecurity.js';
 
 import employeesRouter from './routes/employees.js';
 import authRouter from './routes/auth.js';
@@ -271,6 +271,7 @@ app.use('/api/inventory-count/public', inventoryCountPublicRouter);
 
 // Optional authentication middleware (for public routes that benefit from auth data)
 const optionalAuth = (req, res, next) => {
+  if (req.user?._currentUserValidated) return next();
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
 
@@ -279,7 +280,8 @@ const optionalAuth = (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, getJwtSecret());
+    const decoded = verifySession(token, getJwtSecret());
+    if (decoded.type_compte == null) return next();
     req.user = decoded;
 
     // Update context if available
@@ -351,6 +353,9 @@ app.use((req, res, next) => {
     });
   }
 
+  if (/^\/api\/(?:auth|users\/auth|facturation)(?:\/|$)/i.test(req.path)) {
+    res.set('Cache-Control', 'no-store');
+  }
   if (PUBLIC_PATHS.has(req.path)) return next();
 
   // Autoriser l'accès public aux fichiers statiques uploadés
@@ -382,6 +387,9 @@ app.use((req, res, next) => {
   }
 
   verifyCurrentUserWithSchedule(req, res, () => {
+    if (!sessionAllowsPath(req.user, req.path)) {
+      return res.status(403).json({ message: 'Accès refusé' });
+    }
     const store = requestContext.getStore();
     if (store && req.user?.id) {
       store.userId = req.user.id;

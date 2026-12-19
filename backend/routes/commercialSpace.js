@@ -5,6 +5,7 @@ import { commercialClientInput, ensureCommercialSalesSchema } from '../utils/com
 import { ensureCommercialPriceSchema } from '../utils/commercialPrices.js';
 import { commercialCatalog, commercialBonInput } from '../utils/commercialBonInput.js';
 import { canEditCommercialBon } from '../utils/commercialSales.js';
+import { ensureCommercialDepositSchema, listCommercialDeposits } from '../utils/commercialDeposits.js';
 export { commercialCatalog, commercialBonInput } from '../utils/commercialBonInput.js';
 
 const invalid = message => Object.assign(new Error(message), { status: 400 });
@@ -64,6 +65,12 @@ export function createCommercialSpaceRouter(db = pool, saleRouter = sortiesRoute
   router.put('/clients/:id', saveClient(true));
   router.get('/bons', async (req, res, next) => {
     try { const [rows] = await db.query(`SELECT ${bonFields} FROM bons_sortie b LEFT JOIN contacts c ON c.id = b.client_id WHERE ${ownBons} ORDER BY b.date_creation DESC, b.id DESC`, [req.user.id]); res.json(rows.map(bon => ({ ...bon, can_edit: canEditCommercialBon(bon) }))); } catch (error) { next(error); }
+  });
+  router.get('/mises-a-disposition', async (req, res, next) => {
+    try {
+      await ensureCommercialDepositSchema(db);
+      res.json(await listCommercialDeposits(db, { commercialId: Number(req.user.id) }));
+    } catch (error) { next(error); }
   });
   router.get('/bons/:id', async (req, res, next) => {
     try {

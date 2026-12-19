@@ -1,6 +1,7 @@
 import { OPERATION_PERMISSION_COLUMNS, ensureOperationPermissionSchema, normalizeOperationPermissions } from '../utils/operationPermissions.js';
 import { createHmac } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import { verifySession } from './loginSecurity.js';
 import pool, { requestContext } from '../db/pool.js';
 import { checkUserAccess } from './accessSchedule.js';
 import { normalizeClientCollaborationPermissions } from '../utils/clientCollaborationPermissions.js';
@@ -36,7 +37,7 @@ export function verifyToken(req, res, next) {
   if (!token) return res.status(401).json({ message: 'Token manquant' });
   try {
     const countId = req.countSession ? String(req.countSession.id) : undefined;
-    const payload = jwt.verify(token, countId ? inventoryCountSecret() : getJwtSecret());
+    const payload = verifySession(token, countId ? inventoryCountSecret() : getJwtSecret());
     if (payload.inventory_count_id !== countId) return res.status(401).json({ message: 'Session non autorisée pour cette page' });
     req.user = payload;
     // Met à jour le contexte d'audit si présent
@@ -142,6 +143,8 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
           `SELECT id, type_compte
            FROM contacts
            WHERE id = ?
+             AND is_active = 1
+             AND auth_provider <> 'none'
              AND deleted_at IS NULL
              AND COALESCE(is_blocked, 0) = 0
              AND (locked_until IS NULL OR locked_until <= NOW())

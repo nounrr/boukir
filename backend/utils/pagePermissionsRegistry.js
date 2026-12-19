@@ -45,8 +45,8 @@ export const PAGE_PERMISSION_GROUPS = Object.freeze([
   },
   {
     key: 'gestion_factures', label: 'Facturation', page: 'Facturation', href: '/gestion-factures',
-    description: 'Sociétés de facturation, tiers, documents, PDF et statistiques. La validation et l’annulation des factures et avoirs modifient le stock existant.',
-    permissions: [{ key: 'manage', column: 'acces_gestion_factures', label: 'Accéder à la facturation', description: 'Créer les sociétés et tiers, éditer, valider et annuler les factures et avoirs ; gérer les devis et bons de livraison.' }],
+    description: 'Espace de facturation avec son propre catalogue, ses stocks, ses clients, ses bons et sa caisse.',
+    permissions: [{ key: 'manage', column: 'acces_gestion_factures', label: 'Accéder à la facturation', description: 'Gérer le stock, les bons, les règlements et les factures dans la base dédiée.' }],
   },
   {
     key: 'projets', label: 'Projets', page: 'Projets', href: '/projets',

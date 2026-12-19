@@ -2,6 +2,7 @@ import { commercialClientInput, validateCommercialOwner, ensureCommercialSalesSc
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import { commercialProjectInput, ensureCommercialManagementSchema } from '../utils/commercialManagement.js';
+import { commercialDepositCatalog, commercialDepositId, commercialDepositInput, ensureCommercialDepositSchema, listCommercialDeposits } from '../utils/commercialDeposits.js';
 
 export function createCommercialManagementRouter(db = pool) {
   const router = Router();
@@ -56,6 +57,48 @@ export function createCommercialManagementRouter(db = pool) {
   };
   router.post('/clients', saveClient(false));
   router.put('/clients/:id', saveClient(true));
+  router.get('/mises-a-disposition/catalog', async (req, res, next) => {
+    try {
+      const page = req.query.page == null ? 1 : commercialDepositId(req.query.page);
+      if (page > 100000) return res.status(400).json({ message: 'Page invalide.' });
+      res.set('Cache-Control', 'no-store');
+      res.json(await commercialDepositCatalog(db, { search: req.query.search, page }));
+    } catch (error) { next(error); }
+  });
+  router.get('/mises-a-disposition', async (req, res, next) => {
+    try {
+      const commercialId = req.query.commercial_id == null || req.query.commercial_id === ''
+        ? undefined : commercialDepositId(req.query.commercial_id);
+      await ensureCommercialDepositSchema(db);
+      res.set('Cache-Control', 'no-store');
+      res.json(await listCommercialDeposits(db, { commercialId }));
+    } catch (error) { next(error); }
+  });
+  router.post('/mises-a-disposition', async (req, res, next) => {
+    let connection;
+    try {
+      await ensureCommercialDepositSchema(db);
+      connection = await db.getConnection();
+      await connection.beginTransaction();
+      const input = await commercialDepositInput(connection, req.body);
+      await validateCommercialOwner(connection, input.commercial_id);
+      const [result] = await connection.query(`INSERT INTO commercial_mises_disposition
+        (commercial_id, date_remise, note, created_by) VALUES (?, ?, ?, ?)`,
+        [input.commercial_id, input.date_remise, input.note, req.user.id]);
+      for (const item of input.items) {
+        await connection.query(`INSERT INTO commercial_mise_disposition_items
+          (remise_id, product_id, variant_id, unit_id, designation, variant_name, unit_name, quantite)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [result.insertId, item.product_id, item.variant_id, item.unit_id, item.designation, item.variant_name, item.unit_name, item.quantite]);
+      }
+      const [bon] = await listCommercialDeposits(connection, { id: result.insertId });
+      await connection.commit();
+      res.status(201).json(bon);
+    } catch (error) {
+      if (connection) await connection.rollback();
+      next(error);
+    } finally { connection?.release(); }
+  });
   const projectRows = async (connection, id) => {
     const [projects] = await connection.query(`SELECT * FROM commercial_projets ${id ? 'WHERE id = ?' : ''} ORDER BY updated_at DESC, id DESC`, id ? [id] : []);
     if (!projects.length) return [];

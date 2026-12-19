@@ -93,7 +93,10 @@ const CompanyFooter: React.FC<{
       <div className={`border-t border-gray-300 text-center ${isA5 ? 'text-[8px]' : 'text-[10px]'} text-gray-600 pt-2 leading-snug`}>
         <p>{data.address}</p>
         <p><strong className="text-[12px]">{data.phones}</strong> | {data.email}</p>
-        {data.extra && <p><strong className="text-[12px]">{data.extra}</strong></p>}
+        <p dir="ltr" className="text-[12px]">
+          {data.extra && <><strong>{data.extra}</strong> | </>}
+          <strong className="whitespace-nowrap">Service de facturation : +212 677-608611</strong>
+        </p>
       </div>
     </div>
   );

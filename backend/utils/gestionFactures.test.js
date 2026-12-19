@@ -10,7 +10,8 @@ test('invoice management has a dedicated revocable permission, independent of ar
   assert.equal(canManageInvoices({ role: 'PDG' }), true);
   assert.equal(canManageInvoices({ role: 'Employé', acces_factures: 1 }), false);
   assert.equal(canManageInvoices({ role: 'Employé', acces_gestion_factures: 1 }), true);
-  assert.equal(canManageInvoices({ role: 'Commercial', acces_gestion_factures: 1 }), false);
+  assert.equal(canManageInvoices({ role: 'Commercial', acces_gestion_factures: 1 }), true);
+  assert.equal(canManageInvoices({ role: 'Commercial', acces_gestion_factures: 0 }), false);
   assert.equal(canManageInvoices({ role: 'PDG', type_compte: 'Client' }), false);
   assert.ok(getPagePermissionCatalog().some(group => group.key === 'gestion_factures'));
   assert.deepEqual(parsePagePermissionUpdate({ permissions: { 'gestion_factures.manage': true } }, { role: 'Employé' }).columns, [{ column: 'acces_gestion_factures', value: true }]);

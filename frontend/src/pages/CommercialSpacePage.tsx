@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ElementType, ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, BriefcaseBusiness, Check, ChevronLeft, ChevronRight, FileText, FolderKanban, Home, KeyRound, LogOut, Package, Pencil, Plus, Search, Tags, Trash2, Users } from 'lucide-react';
+import { ArrowRight, BriefcaseBusiness, Check, ChevronLeft, ChevronRight, ClipboardList, FileText, FolderKanban, Home, KeyRound, LogOut, Package, Pencil, Plus, Search, Tags, Trash2, Users } from 'lucide-react';
 import { useAppDispatch, useAuth } from '../hooks/redux';
 import { logout } from '../store/slices/authSlice';
 import { api } from '../store/api/apiSlice';
@@ -11,13 +11,14 @@ import {
   useGetSpaceDashboardQuery, useGetSpaceProjectsQuery, useUpdateSpaceClientMutation, useUpdateSpaceBonMutation,
 } from '../store/api/commercialSpaceApi';
 import type { SpaceClient, SpaceClientInput, SpaceProduct, SpaceBonDetail } from '../store/api/commercialSpaceApi';
+import CommercialDepositsPanel from '../components/CommercialDepositsPanel';
 import { EmptyState, ErrorBanner, Modal, Spinner, errorMessage, formatDay, formatMoney, formatQty, inputClass, labelClass, secondaryButton } from '../components/projets/shared';
 
 const actionClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:cursor-not-allowed disabled:opacity-50';
 const panelClass = 'overflow-hidden rounded-xl border border-slate-200 bg-white';
 const tabs = [
   { key: 'home', label: 'Accueil', icon: Home }, { key: 'clients', label: 'Mes clients', icon: Users },
-  { key: 'bons', label: 'Mes bons', icon: FileText }, { key: 'stock', label: 'Stock', icon: Package },
+  { key: 'bons', label: 'Mes bons', icon: FileText }, { key: 'mises-a-disposition', label: 'Produits confiés', icon: ClipboardList }, { key: 'stock', label: 'Stock', icon: Package },
   { key: 'brands', label: 'Marques', icon: Tags }, { key: 'categories', label: 'Catégories', icon: FolderKanban },
   { key: 'projects', label: 'Mes projets', icon: BriefcaseBusiness },
 ] as const;
@@ -206,6 +207,6 @@ export default function CommercialSpacePage() {
   const [tab, setTab] = useState<Tab>(() => new URLSearchParams(window.location.search).get('tab') === 'bons' ? 'bons' : 'home');
   return <div className="min-h-screen bg-slate-50 text-slate-800"><header className="border-b border-indigo-900 bg-indigo-950 text-white"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-lg border border-indigo-700 bg-indigo-900"><BriefcaseBusiness className="h-5 w-5" /></span><div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-indigo-200">Boukir · Espace commercial</p><h1 className="mt-0.5 text-base font-semibold">{user?.nom_complet || 'Mon espace'}</h1></div></div><div className="flex items-center gap-1"><Link to="/profits-commerciaux" className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium text-indigo-100 hover:bg-indigo-900">Mes profits</Link><Link to="/dashboard" className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium text-indigo-100 hover:bg-indigo-900">Application</Link><Link to="/change-password" aria-label="Modifier mon mot de passe" className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium text-indigo-100 hover:bg-indigo-900"><KeyRound className="h-4 w-4" /><span className="hidden sm:inline">Mot de passe</span></Link><button type="button" onClick={() => { dispatch(logout()); dispatch(api.util.resetApiState()); navigate('/login', { replace: true }); }} className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium text-indigo-100 hover:bg-indigo-900"><LogOut className="h-4 w-4" /> Déconnexion</button></div></div></header>
     <nav aria-label="Navigation commerciale" className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 sm:px-6">{tabs.map(({ key, label, icon: Icon }) => <button key={key} type="button" aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)} className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-4 text-sm font-semibold transition ${tab === key ? 'border-indigo-700 text-indigo-800' : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-900'}`}><Icon className="h-4 w-4" />{label}</button>)}</div></nav>
-    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">{tab === 'home' ? <HomePanel go={setTab} /> : tab === 'clients' ? <ClientsPanel /> : tab === 'bons' ? <BonsPanel /> : tab === 'stock' ? <CatalogPanel /> : tab === 'brands' || tab === 'categories' ? <DirectoryPanel key={tab} kind={tab} /> : <ProjectsPanel />}</main>
+    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">{tab === 'home' ? <HomePanel go={setTab} /> : tab === 'clients' ? <ClientsPanel /> : tab === 'bons' ? <BonsPanel /> : tab === 'mises-a-disposition' ? <CommercialDepositsPanel mode="personal" /> : tab === 'stock' ? <CatalogPanel /> : tab === 'brands' || tab === 'categories' ? <DirectoryPanel key={tab} kind={tab} /> : <ProjectsPanel />}</main>
   </div>;
 }
