@@ -1,4 +1,4 @@
-import { hasFullBonEdit } from '../utils/operationPermissions.js';
+import { canChangeValidatedBonStatus, canReopenValidatedBon, hasFullBonEdit } from '../utils/operationPermissions.js';
 import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import { validateBonItems } from '../utils/bonItems.js';
 import {saveBonFreeLines} from '../utils/bonFreeLines.js';
@@ -479,6 +479,10 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Avoir fournisseur non trouvé' });
     }
     const oldStatut = oldRows[0].statut;
+    if (!canChangeValidatedBonStatus(req.user, oldStatut, statut)) {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Vous ne pouvez pas changer le statut de ce bon validé.' });
+    }
 
     if (isChefChauffeur) {
       const allowed = new Set(['En attente', 'Annulé']);
@@ -497,7 +501,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       await connection.rollback();
       return res.status(403).json({ message: 'Rôle Manager ou PDG requis pour valider' });
     }
-    if (!isChefChauffeur && !canManageBon('AvoirFournisseur', userRole)) {
+    if (!isChefChauffeur && !canManageBon('AvoirFournisseur', userRole) && !canReopenValidatedBon(req.user, oldStatut, statut)) {
       await connection.rollback();
       return res.status(403).json({ message: 'Accès refusé' });
     }

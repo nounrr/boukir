@@ -40,6 +40,7 @@ export const hasFullBonEdit = (user: User | null | undefined): boolean =>
 export const canModifyBons = (user: User | null, type?: string | null): boolean => {
   const manager = user?.role === 'PDG' || user?.role === 'Manager' || user?.role === 'ManagerPlus';
   if (type === 'Charge' || type === 'AvoirCharge') return manager && user?.operation_permissions?.charge_modifier !== false;
+  if (type === 'Commande' && user?.role === 'Employé' && user.operation_permissions?.commande_creer_modifier === true && user.operation_permissions?.bon_modifier !== false) return true;
   return user?.role === 'PDG' || (user?.operation_permissions?.bon_modifier !== false && (manager || hasFullBonEdit(user)));
 };
 

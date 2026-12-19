@@ -1,4 +1,4 @@
-import { hasFullBonEdit } from '../utils/operationPermissions.js';
+import { canChangeValidatedBonStatus, hasFullBonEdit } from '../utils/operationPermissions.js';
 import {saveBonFreeLines,validateFreeEcommerceCredit} from '../utils/bonFreeLines.js';
 import express from 'express';
 import pool from '../db/pool.js';
@@ -864,6 +864,10 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Avoir ecommerce non trouvé' });
     }
     const oldStatut = oldRows[0].statut;
+    if (!canChangeValidatedBonStatus(req.user, oldStatut, statut)) {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Vous ne pouvez pas changer le statut de ce bon validé.' });
+    }
 
     if (isChefChauffeur) {
       const allowed = new Set(['En attente', 'Annulé']);

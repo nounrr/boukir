@@ -1,4 +1,4 @@
-import { hasFullBonEdit } from '../utils/operationPermissions.js';
+import { canChangeValidatedBonStatus, canReopenValidatedBon, hasDelegatedCommandeCreate, hasDelegatedCommandeEdit, hasFullBonEdit } from '../utils/operationPermissions.js';
 import {saveBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
@@ -219,7 +219,7 @@ router.get('/:id', verifyToken, forbidRoles('ChefChauffeur'), async (req, res) =
 // POST /commandes - Créer un nouveau bon de commande
 router.post('/price-increase-preview', verifyToken, async (req, res, next) => {
   try {
-    if (!canManageBon('Commande', req.user?.role)) return res.status(403).json({ message: 'Accès refusé' });
+    if (!canManageBon('Commande', req.user?.role) && !hasDelegatedCommandeCreate(req.user) && !hasDelegatedCommandeEdit(req.user)) return res.status(403).json({ message: 'Accès refusé' });
     res.json(await getPurchaseIncrease(pool, req.body || {}));
   } catch (error) { next(error); }
 });
@@ -230,7 +230,7 @@ router.post('/', verifyToken, async (req, res) => {
     await connection.beginTransaction();
 
     // Permissions: Manager & PDG peuvent créer des commandes
-    if (!canManageBon('Commande', req.user?.role)) {
+    if (!canManageBon('Commande', req.user?.role) && !hasDelegatedCommandeCreate(req.user)) {
       await connection.rollback();
       return res.status(403).json({ message: 'Accès refusé' });
     }
@@ -247,6 +247,10 @@ router.post('/', verifyToken, async (req, res) => {
     created_by,
     livraisons
     } = req.body || {}; // 👈 évite le crash si req.body est undefined
+    if (hasDelegatedCommandeCreate(req.user) && !['Brouillon', 'En attente'].includes(statut)) {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Une nouvelle commande doit rester en brouillon ou en attente.' });
+    }
     const phone = req.body?.phone ?? null;
     // Un bon de commande est toujours calcule normalement.
     const isNotCalculated = null;
@@ -260,7 +264,8 @@ router.post('/', verifyToken, async (req, res) => {
     const missing = [];
     if (!date_creation) missing.push('date_creation');
     if (montant_total === undefined || montant_total === null || montant_total === '') missing.push('montant_total');
-    if (!created_by) missing.push('created_by');
+    const createdBy = hasDelegatedCommandeCreate(req.user) ? req.user.id : created_by;
+    if (!createdBy) missing.push('created_by');
     if (missing.length) {
       await connection.rollback();
       return res.status(400).json({ message: 'Champs requis manquants', missing });
@@ -282,7 +287,7 @@ router.post('/', verifyToken, async (req, res) => {
         date_creation, fournisseur_id, phone, vehicule_id,
         lieu_chargement, adresse_livraison, montant_total, statut, created_by, isNotCalculated, inclus_en_caisse
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, [date_creation, fId, phone, vId, lieu, adresse_livraison ?? null, effectiveMontantTotal, st, created_by, isNotCalculated, inclusEnCaisse]);
+    `, [date_creation, fId, phone, vId, lieu, adresse_livraison ?? null, effectiveMontantTotal, st, createdBy, isNotCalculated, inclusEnCaisse]);
 
     const commandeId = commandeResult.insertId;
 
@@ -371,6 +376,10 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Commande non trouvée' });
     }
     const oldStatut = oldRows[0].statut;
+    if (!canChangeValidatedBonStatus(req.user, oldStatut, statut)) {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Vous ne pouvez pas changer le statut de ce bon validé.' });
+    }
 
     // Detect optional schema feature: product_snapshot.en_validation
     // Avoid information_schema (privileges can be restricted). We just probe the column.
@@ -408,7 +417,8 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     }
 
     // General modification rights check
-    if (!isChefChauffeur && !canManageBon('Commande', userRole)) {
+    const delegatedWaiting = hasDelegatedCommandeEdit(req.user) && oldStatut === 'Brouillon' && statut === 'En attente';
+    if (!isChefChauffeur && !canManageBon('Commande', userRole) && !canReopenValidatedBon(req.user, oldStatut, statut) && !delegatedWaiting) {
       await connection.rollback();
       return res.status(403).json({ message: 'Accès refusé' });
     }
@@ -802,7 +812,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
 // PUT /commandes/:id - Mettre à jour un bon de commande
 router.put('/:id', verifyToken, async (req, res) => {
   const userRole = req.user?.role;
-  const delegated = hasFullBonEdit(req.user) && !['PDG', 'Manager', 'ManagerPlus'].includes(userRole);
+  const delegated = (hasFullBonEdit(req.user) || hasDelegatedCommandeEdit(req.user)) && !['PDG', 'Manager', 'ManagerPlus'].includes(userRole);
   const isChefChauffeur = userRole === 'ChefChauffeur' && !delegated;
   if (!canManageBon('Commande', userRole) && !isChefChauffeur && !delegated) {
     return res.status(403).json({ message: 'Accès refusé' });

@@ -1300,7 +1300,8 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   const commercialClients = useGetCommercialClientsQuery(undefined, { skip: !isOpen || !isCommercialMode || !isPDG });
   const [commercialClientModal, setCommercialClientModal] = useState(false);
   const showInternalPrices = useCanViewInternalPrices();
-  const showBonPrices = isProjectMode || showInternalPrices || !['Commande', 'AvoirFournisseur', 'Charge', 'AvoirCharge'].includes(currentTab);
+  const canEnterCommandePrices = currentTab === 'Commande' && user?.role === 'Employé' && user.operation_permissions?.commande_creer_modifier === true;
+  const showBonPrices = isProjectMode || showInternalPrices || canEnterCommandePrices || !['Commande', 'AvoirFournisseur', 'Charge', 'AvoirCharge'].includes(currentTab);
   const formatPrixAchatOption = (value: any) => showInternalPrices ? formatPurchasePrice(value) : '';
   const isChefChauffeur = user?.role === 'ChefChauffeur';
   const { data: myBonAuthorizations, refetch: refetchMyBonAuthorizations } = useGetMyBonAuthorizationsQueryServer(undefined, {

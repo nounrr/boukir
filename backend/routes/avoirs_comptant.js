@@ -1,4 +1,4 @@
-import { hasFullBonEdit } from '../utils/operationPermissions.js';
+import { canChangeValidatedBonStatus, hasFullBonEdit } from '../utils/operationPermissions.js';
 import { ensureCommercialProfitSchema, loadCommercialProfitPrices, saveCommercialProfitPrices, commercialProfitOwner } from '../utils/commercialProfit.js';
 import { allocateDuplicateReturnItems } from '../utils/duplicateSaleStock.js';
 import { validateBonItems } from '../utils/bonItems.js';
@@ -437,6 +437,10 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Avoir comptant non trouvé' });
     }
     const oldStatut = oldRows[0].statut;
+    if (!canChangeValidatedBonStatus(req.user, oldStatut, statut)) {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Vous ne pouvez pas changer le statut de ce bon validé.' });
+    }
 
     if (isChefChauffeur) {
       const allowed = new Set(['En attente', 'Annulé']);

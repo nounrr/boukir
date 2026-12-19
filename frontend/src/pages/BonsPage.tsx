@@ -391,6 +391,8 @@ const BonsPage = () => {
   };
   // Employé ID 26: accès complet sur le tab Commande (créer, modifier, changer statut)
   const isEmployee26CommandeOverride = isEmployee && currentUser?.id === 26 && currentTab === 'Commande';
+  const canReopenValidated = currentUser?.role === 'Employé' && canPerformOperation(currentUser, 'bon_reouvrir');
+  const canCancelBon = canPerformOperation(currentUser, 'bon_annuler');
   // ManagerPlus role value (not needed here currently)
   
   // Feature flag: show WhatsApp button only for PDG and Manager+
@@ -811,6 +813,10 @@ const BonsPage = () => {
 
   // Changer le statut d'un bon (Commande / Sortie / Comptant)
   const handleChangeStatus = async (bon: any, statut: 'Validé' | 'En attente' | 'Annulé' | 'Accepté' | 'Envoyé' | 'Refusé') => {
+    if (statut === 'Annulé' && !canCancelBon) {
+      showError('Vous ne pouvez pas annuler les bons.');
+      return;
+    }
     if (statut === 'Validé' && (bon?.type === 'Charge' || effectiveCurrentTab === 'Charge') && currentUser?.role !== 'PDG') {
       showError('Seul le PDG peut valider un bon charge.');
       return;
@@ -842,7 +848,7 @@ const BonsPage = () => {
       // Employé: uniquement Annuler ou En attente, mais pas sur les bons déjà validés
       // Exception: employé ID 26 a accès complet sur Commande
       if (isEmployee && !isEmployee26CommandeOverride) {
-        if (bon.statut === 'Validé') {
+        if (bon.statut === 'Validé' && !(canReopenValidated && statut === 'En attente')) {
           showError("Permission refusée: l'employé ne peut pas modifier un bon déjà validé.");
           return;
         }
@@ -1006,6 +1012,10 @@ const BonsPage = () => {
     try {
       if (!canChangeEcommerceStatus) {
         showError('Permission refusée: vous ne pouvez pas changer le statut e-commerce.');
+        return;
+      }
+      if (status === 'cancelled' && !canCancelBon) {
+        showError('Vous ne pouvez pas annuler les bons.');
         return;
       }
       await updateEcommerceOrderStatus({ id: bon.id, status }).unwrap();
@@ -4267,7 +4277,7 @@ const BonsPage = () => {
                                     return (
                                       <div className="flex gap-1">
                                         {actions.map(({ status, title, cls, Icon }) => {
-                                          if (!ecommerceNextStatuses[current]?.includes(String(status))) return null;
+                                          if (!ecommerceNextStatuses[current]?.includes(String(status)) || (status === 'cancelled' && !canCancelBon)) return null;
                                           return (
                                             <button
                                               key={String(status)}
@@ -4379,6 +4389,16 @@ const BonsPage = () => {
                                       );
                                     }
                                     if (isEmployee && !isEmployee26CommandeOverride) {
+                                      if (canReopenValidated && !canCancelBon) {
+                                        const type = String(bon.type || effectiveCurrentTab);
+                                        if (['Devis', 'Ecommerce'].includes(type) || bon.statut === 'En attente' || bon.statut === 'Annulé') return null;
+                                        return <button
+                                          type="button"
+                                          onClick={() => { handleChangeStatus(bon, 'En attente'); setOpenMenuBonId(null); }}
+                                          className="p-2 text-yellow-600 hover:bg-yellow-50 hover:text-yellow-800 rounded"
+                                          title="Remettre en attente"
+                                        ><Clock size={16} /></button>;
+                                      }
                                       return (
                                         <>
                                           {(effectiveCurrentTab === 'Commande' || effectiveCurrentTab === 'Sortie' || effectiveCurrentTab === 'Comptant' || effectiveCurrentTab === 'Devis') && bon.statut !== 'Validé' && (
@@ -5330,7 +5350,7 @@ const BonsPage = () => {
                             Valider
                           </button>
                         )}
-                        <button
+                        {canCancelBon && <button
                           onClick={() => {
                             void handleChangeStatus(selectedBon, 'Annulé');
                             setIsViewModalOpen(false);
@@ -5338,11 +5358,16 @@ const BonsPage = () => {
                           className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md"
                         >
                           Annuler
-                        </button>
+                        </button>}
                       </>
                     )}
                     {selectedBon.statut === 'Validé' && (
                       <>
+                        {canReopenValidated && <button
+                          type="button"
+                          onClick={() => { void handleChangeStatus(selectedBon, 'En attente'); setIsViewModalOpen(false); }}
+                          className="px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white rounded-md"
+                        >Remettre en attente</button>}
                         {(selectedBon.type !== 'Avoir' && selectedBon.type !== 'AvoirFournisseur') && (!isEmployee || isEmployee26CommandeOverride) && (
                           <button
                             onClick={() => {

@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasFullBonEdit, enforceOperationPermissions, normalizeOperationPermissions, operationForRequest, OPERATION_PERMISSIONS } from './operationPermissions.js';
+import { canChangeValidatedBonStatus, canReopenValidatedBon, hasDelegatedCommandeCreate, hasDelegatedCommandeEdit, hasFullBonEdit, enforceOperationPermissions, normalizeOperationPermissions, operationForRequest, OPERATION_PERMISSIONS } from './operationPermissions.js';
 import { normalizePagePermissions, parsePagePermissionUpdate, PAGE_PERMISSION_COLUMNS } from './pagePermissionsRegistry.js';
 
 test('operation rights preserve existing access and allow explicit revocation, with PDG and client rules', () => {
-  assert.equal(OPERATION_PERMISSIONS.length, 25);
-  assert.equal(new Set(OPERATION_PERMISSIONS.map(p => p.column)).size, 25);
-  const { bon_edition_complete, ...existing } = normalizeOperationPermissions({ role: 'Employé' });
+  assert.equal(OPERATION_PERMISSIONS.length, 28);
+  assert.equal(new Set(OPERATION_PERMISSIONS.map(p => p.column)).size, 28);
+  const { bon_edition_complete, commande_creer_modifier, bon_reouvrir, ...existing } = normalizeOperationPermissions({ role: 'Employé' });
   assert.equal(bon_edition_complete, false);
+  assert.equal(commande_creer_modifier, false);
+  assert.equal(bon_reouvrir, false);
   assert.ok(Object.values(existing).every(Boolean));
   const employee = { role: 'Employé', autor_charge_regler: 0, autor_import_produits: '0' };
   assert.equal(normalizeOperationPermissions(employee).charge_regler, false);
@@ -17,6 +19,29 @@ test('operation rights preserve existing access and allow explicit revocation, w
   assert.equal(normalizeOperationPermissions({ role: 'PDG', autor_charge_regler: 0 }).charge_regler, true);
   assert.ok(Object.values(normalizeOperationPermissions({ role: 'PDG', type_compte: 'Client' })).every(v => !v));
   assert.ok(Object.values(normalizeOperationPermissions(null)).every(v => !v));
+});
+
+test('delegated command rights and reopening are independent of cancellation', () => {
+  const employee = { role: 'Employé', autor_commande_creer_modifier: 1, autor_bon_reouvrir: 1, autor_bon_annuler: 0 };
+  const request = (path, body, method = 'PATCH', user = employee) => enforceOperationPermissions(
+    { path, body, method, user }, { status: code => ({ json: () => code }) }, () => 200);
+  assert.equal(hasDelegatedCommandeCreate(employee), true);
+  assert.equal(hasDelegatedCommandeEdit(employee), true);
+  assert.equal(hasDelegatedCommandeCreate({ ...employee, autor_bon_creer: 0 }), false);
+  assert.equal(hasDelegatedCommandeEdit({ ...employee, autor_bon_modifier: 0 }), false);
+  assert.equal(hasDelegatedCommandeCreate({ ...employee, role: 'Commercial' }), false);
+  assert.equal(request('/api/commandes/4', {}, 'PUT'), 200);
+  assert.equal(request('/api/sorties/4', {}, 'PUT'), 403);
+  assert.equal(canReopenValidatedBon(employee, 'Validé', 'En attente'), true);
+  assert.equal(canChangeValidatedBonStatus(employee, 'Validé', 'En attente'), true);
+  assert.equal(canChangeValidatedBonStatus(employee, 'Validé', 'Annulé'), false);
+  assert.equal(canChangeValidatedBonStatus({ role: 'Employé' }, 'Validé', 'En attente'), false);
+  for (const route of ['commandes','sorties','comptant','charges','avoirs_client','avoirs_fournisseur']) {
+    assert.equal(request(`/api/${route}/5/statut`, { statut: 'Annulé' }), 403);
+    assert.equal(request(`/api/${route}/5/statut`, { statut: 'En attente' }), 200);
+  }
+  assert.equal(request('/api/ecommerce/orders/5/status', { status: 'cancelled' }, 'PUT'), 403);
+  assert.equal(request('/api/commandes/5/statut', { statut: 'Annulé' }, 'PATCH', { role: 'PDG', autor_bon_annuler: 0 }), 200);
 });
 
 test('full edit is opt-in, independent of charges and respects revocation', () => {

@@ -4,7 +4,7 @@ import { normalizePermissionFlag } from './clientCollaborationPermissions.js';
 const group = (key, label, href, permissions) => ({
   key, label, page: label, href,
   description: 'Droits sur les opérations. Les restrictions de rôle et les validations propres à chaque fonction restent applicables.',
-  permissions: permissions.map(([key, label, description]) => ({ key, label, description, column: `autor_${key}`, defaultEnabled: key !== 'bon_edition_complete' })),
+  permissions: permissions.map(([key, label, description]) => ({ key, label, description, column: `autor_${key}`, defaultEnabled: !['bon_edition_complete', 'commande_creer_modifier', 'bon_reouvrir'].includes(key) })),
 });
 
 // Initially enabled to preserve existing access. The PDG can revoke each action independently.
@@ -43,6 +43,9 @@ export const OPERATION_PERMISSION_GROUPS = Object.freeze([
     ['bon_creer', 'Créer des bons', 'Créer les commandes, sorties, comptants, devis et avoirs.'],
     ['bon_modifier', 'Modifier les bons', 'Modifier les bons, leurs statuts et leurs règlements comptants.'],
     ['bon_edition_complete', 'Modifier tous les bons hors charges et vendre sous le PV3', 'Autorise la modification des bons ouverts malgré le rôle et les prix sous le minimum à la création et en modification. Nécessite Modifier les bons. Hors charges et avoirs sur charges.'],
+    ['commande_creer_modifier', 'Créer et modifier les commandes', 'Autorise la création et la modification des commandes ouvertes par un employé.'],
+    ['bon_reouvrir', 'Remettre un bon validé en attente', 'Autorise le passage de Validé à En attente, sans accorder le droit de validation.'],
+    ['bon_annuler', 'Annuler les bons', 'Autorise l’annulation des bons et commandes e-commerce.'],
     ['bon_supprimer', 'Supprimer les bons', 'Supprimer les bons et les règlements comptants.'],
   ]),
   group('payment_actions', 'Caisse · opérations', '/caisse', [
@@ -60,7 +63,7 @@ export const OPERATION_PERMISSION_COLUMNS = Object.freeze(OPERATION_PERMISSIONS.
 const COMMERCIAL_READ_ONLY = new Set([
   'produit_creer', 'produit_modifier', 'produit_archiver', 'stock_corriger', 'categories_gerer', 'marques_gerer',
   'photos_gerer', 'noms_corriger', 'images_ameliorer', 'depot_transferer', 'depot_annuler', 'import_produits',
-  'bon_modifier', 'bon_edition_complete', 'bon_supprimer', 'charge_modifier', 'charge_supprimer', 'charge_paiement_supprimer',
+  'bon_modifier', 'bon_edition_complete', 'commande_creer_modifier', 'bon_reouvrir', 'bon_supprimer', 'charge_modifier', 'charge_supprimer', 'charge_paiement_supprimer',
   'paiement_modifier', 'paiement_supprimer',
 ]);
 
@@ -89,6 +92,26 @@ export function ensureOperationPermissionSchema(db = pool) {
 export function hasFullBonEdit(user) {
   const rights = normalizeOperationPermissions(user);
   return rights.bon_modifier && rights.bon_edition_complete;
+}
+
+export function hasDelegatedCommandeEdit(user) {
+  const rights = normalizeOperationPermissions(user);
+  return user?.role === 'Employé' && rights.commande_creer_modifier && rights.bon_modifier;
+}
+
+export function hasDelegatedCommandeCreate(user) {
+  const rights = normalizeOperationPermissions(user);
+  return user?.role === 'Employé' && rights.commande_creer_modifier && rights.bon_creer;
+}
+
+export function canReopenValidatedBon(user, oldStatus, newStatus) {
+  const rights = normalizeOperationPermissions(user);
+  return rights.bon_reouvrir && (rights.bon_modifier || rights.charge_modifier) && oldStatus === 'Validé' && newStatus === 'En attente';
+}
+
+export function canChangeValidatedBonStatus(user, oldStatus, newStatus) {
+  if (user?.role !== 'Employé' || oldStatus !== 'Validé' || newStatus === oldStatus) return true;
+  return canReopenValidatedBon(user, oldStatus, newStatus);
 }
 
 export function operationForRequest(method, path) {
@@ -126,14 +149,19 @@ export function operationForRequest(method, path) {
 
 export function enforceOperationPermissions(req, res, next) {
   const permission = operationForRequest(req.method, req.path);
-  if (!permission) return next();
   const rights = normalizeOperationPermissions(req.user);
+  const status = String(req.body?.statut ?? req.body?.status ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  const bonMutation = /^\/api\/(?:bons|commandes|sorties|comptant|devis|charges|avoirs_client|avoirs_fournisseur|avoirs_comptant|avoirs_ecommerce|bons_vehicule|ecommerce\/orders)(?:\/|$)/i.test(req.path);
+  if (req.user?.role && req.method !== 'GET' && bonMutation && ['annule', 'cancelled', 'canceled'].includes(status) && !rights.bon_annuler) {
+    return res.status(403).json({ message: 'L’annulation des bons n’est pas autorisée pour ce compte.', permission: 'bon_annuler' });
+  }
+  if (!permission) return next();
   if (rights[permission]) {
     // Full-document updates are separate from status, payment and cash actions.
     const documentEdit = req.method === 'PUT' &&
       /^\/api\/(commandes|sorties|comptant|devis|avoirs_client|avoirs_fournisseur|avoirs_comptant|bons_vehicule)\/[^/]+\/?$/i.test(req.path);
     if (!documentEdit || ['PDG', 'ManagerPlus', 'Manager', 'ChefChauffeur'].includes(req.user.role) ||
-        rights.bon_edition_complete) return next();
+        rights.bon_edition_complete || (/^\/api\/commandes\//i.test(req.path) && rights.commande_creer_modifier)) return next();
     return res.status(403).json({ message: 'Modification de bon non autorisée.', permission: 'bon_edition_complete' });
   }
   return res.status(403).json({ message: 'Cette opération n’est pas autorisée. Le PDG peut modifier ce droit dans Autorisations.', permission });

@@ -1,3 +1,4 @@
+import { canChangeValidatedBonStatus } from '../utils/operationPermissions.js';
 import { assertCommercialCancellation } from '../utils/commercialCancellation.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
@@ -766,6 +767,10 @@ router.patch('/:id/statut', async (req, res) => {
       return res.status(404).json({ message: 'Bon charge non trouvé' });
     }
     const oldStatut = oldRows[0].statut;
+    if (!canChangeValidatedBonStatus(req.user, oldStatut, statut)) {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Vous ne pouvez pas changer le statut de ce bon validé.' });
+    }
     assertCommercialCancellation(req.user, oldRows[0], statut, 'Charge');
     if (operationType === 'charge' && statut === 'Validé' && oldStatut !== 'Validé' && req.user?.role !== 'PDG') {
       await connection.rollback();
