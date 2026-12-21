@@ -7,7 +7,7 @@ import { forbidRoles, verifyToken } from '../middleware/auth.js';
 import { canManageBon, canValidate } from '../utils/permissions.js';
 import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
 import { preserveDuplicateOpeningStock } from '../utils/duplicateSaleStock.js';
-import { buildCommandeStockDeltaMaps, updateRemainingCommandeSnapshots } from '../utils/commandeStock.js';
+import { purchaseAfterCountSql, buildCommandeStockDeltaMaps, updateRemainingCommandeSnapshots } from '../utils/commandeStock.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import { syncPurchasePriceReviews, ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
 import { getPurchaseIncrease } from '../utils/purchasePriceIncrease.js';
@@ -581,7 +581,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
                 ON ps.bon_commande_id = ci.bon_commande_id
                AND ps.product_id = ci.product_id
                AND ((ps.variant_id IS NULL AND ci.variant_id IS NULL) OR ps.variant_id = ci.variant_id)
-              WHERE ci.bon_commande_id = ? AND ps.id IS NULL`,
+              WHERE ci.bon_commande_id = ? AND ${purchaseAfterCountSql} AND ps.id IS NULL`,
             [id]
           );
         } else {
@@ -615,7 +615,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
               JOIN bons_commande bc ON bc.id = ci.bon_commande_id
               JOIN products p ON p.id = ci.product_id
               LEFT JOIN product_variants pv ON pv.id = ci.variant_id
-              WHERE ci.bon_commande_id = ?`,
+              WHERE ci.bon_commande_id = ? AND ${purchaseAfterCountSql}`,
             [id]
           );
         }
@@ -650,7 +650,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
             JOIN bons_commande bc ON bc.id = ci.bon_commande_id
             JOIN products p ON p.id = ci.product_id
             LEFT JOIN product_variants pv ON pv.id = ci.variant_id
-            WHERE ci.bon_commande_id = ?`,
+            WHERE ci.bon_commande_id = ? AND ${purchaseAfterCountSql}`,
           [id]
         );
       }
@@ -1094,7 +1094,7 @@ router.put('/:id', verifyToken, async (req, res) => {
             ON ps.bon_commande_id = ci.bon_commande_id
            AND ps.product_id = ci.product_id
            AND ((ps.variant_id IS NULL AND ci.variant_id IS NULL) OR ps.variant_id = ci.variant_id)
-          WHERE ci.bon_commande_id = ? AND ps.id IS NULL`,
+          WHERE ci.bon_commande_id = ? AND ${purchaseAfterCountSql} AND ps.id IS NULL`,
         [snapshotEnValidationValue, id]
       );
 

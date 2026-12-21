@@ -1834,6 +1834,10 @@ router.get('/with-snapshots', async (req, res, next) => {
         ps.prix_gros_pourcentage AS snapshot_prix_gros_pourcentage,
         ps.prix_vente_pourcentage AS snapshot_prix_vente_pourcentage,
         ps.quantite AS snapshot_quantite,
+        (SELECT SUM(net.quantite) FROM product_snapshot net
+          WHERE net.product_id = ps.product_id
+            AND (ps.variant_id IS NULL OR net.variant_id = ps.variant_id)
+            AND ${stockSnapshotEligibilitySql('net')}) AS snapshot_quantite_total,
         COALESCE(
           (SELECT SUM(ci.quantite)
            FROM commande_items ci
@@ -1886,7 +1890,9 @@ router.get('/with-snapshots', async (req, res, next) => {
 
     // Also get all products (for items that don't have snapshots, or services)
     const [allProducts] = await pool.query(`
-      SELECT p.id, p.reference_2, p.designation, p.old_designation, p.prix_achat, p.prix_vente, p.prix_vente_2, p.cout_revient,
+      SELECT (SELECT SUM(net.quantite) FROM product_snapshot net
+              WHERE net.product_id = p.id AND ${stockSnapshotEligibilitySql('net')}) AS snapshot_quantite_total,
+             p.id, p.reference_2, p.designation, p.old_designation, p.prix_achat, p.prix_vente, p.prix_vente_2, p.cout_revient,
              p.sale_price_corrected_at AS product_sale_price_corrected_at,
              p.cout_revient_pourcentage, p.prix_gros, p.prix_gros_pourcentage, p.prix_commercial, p.prix_commercial_2,
              p.prix_vente_pourcentage, p.quantite, p.est_service, p.rappel_non_calcule, p.non_stockable, p.image_url,
@@ -1963,6 +1969,7 @@ router.get('/with-snapshots', async (req, res, next) => {
         snapshot_id: snap.snapshot_id,
         snapshot_en_validation: Number(snap.snapshot_en_validation ?? 1),
         snapshot_quantite: Number(snap.snapshot_quantite),
+        snapshot_quantite_total: Number(snap.snapshot_quantite_total),
         snapshot_commande_quantite: Number(snap.snapshot_commande_quantite ?? 0) || 0,
         snapshot_prix_achat: snap.snapshot_prix_achat !== null ? Number(snap.snapshot_prix_achat) : null,
         snapshot_prix_vente: snap.snapshot_prix_vente !== null ? Number(snap.snapshot_prix_vente) : null,
@@ -2022,6 +2029,7 @@ router.get('/with-snapshots', async (req, res, next) => {
         variant_name: null,
         snapshot_id: null,
         snapshot_quantite: null,
+        snapshot_quantite_total: p.snapshot_quantite_total == null ? null : Number(p.snapshot_quantite_total),
         snapshot_prix_achat: null,
         snapshot_prix_vente: null,
         snapshot_prix_vente_2: null,

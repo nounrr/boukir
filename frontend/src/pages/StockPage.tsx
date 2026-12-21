@@ -1,3 +1,4 @@
+import { getSnapshotAwareQuantite } from '../utils/displayStock';
 import { canPerformOperation } from '../utils/operationPermissions';
 import { resolveStockDisplayPrices } from '../../../shared/stockDisplayPrices.js';
 import { getStockVariantCostFields } from '../utils/stockVariantCosts';
@@ -314,29 +315,6 @@ const StockPage: React.FC = () => {
     if (!Number.isFinite(p) || prixAchat <= 0) return '0';
     const pct = ((p / prixAchat) - 1) * 100;
     return parseFloat(pct.toFixed(2)).toString();
-  };
-
-  const getSnapshotAwareQuantite = (p: any) => {
-    const hasRequiredVariants =
-      !p?.isVariantRow &&
-      (p?.has_variants === true || p?.has_variants === 1) &&
-      (p?.is_obligatoire_variant === true || p?.is_obligatoire_variant === 1 || p?.isObligatoireVariant === true);
-
-    if (hasRequiredVariants && Array.isArray(p?.variants) && p.variants.length > 0) {
-      return p.variants.reduce((sum: number, variant: any) => {
-        const snapshotQty = variant?.snapshot_quantite_total;
-        const qty = snapshotQty === null || snapshotQty === undefined
-          ? Number(variant?.stock_quantity || 0)
-          : Number(snapshotQty);
-        return sum + (Number.isFinite(qty) ? qty : Number(variant?.stock_quantity || 0));
-      }, 0);
-    }
-
-    // Prefer snapshot totals when backend provides them
-    const v = p?.snapshot_quantite_total;
-    if (v === null || v === undefined) return Number(p?.quantite || 0);
-    const n = Number(v);
-    return Number.isFinite(n) ? n : Number(p?.quantite || 0);
   };
 
   const getSnapshotDisplayPrices = resolveStockDisplayPrices;

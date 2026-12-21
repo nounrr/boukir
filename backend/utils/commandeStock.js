@@ -1,5 +1,14 @@
 import { buildStockDeltaMaps, mergeStockDeltaMaps } from './stock.js';
 
+// A recreated lot has a new id even if the purchase was absorbed by a count.
+// Apply the same per-variant cutoff as buildCommandeStockDeltaMaps.
+export const purchaseAfterCountSql = `NOT EXISTS (
+  SELECT 1 FROM inventory_count_stock_baselines b
+  JOIN inventory_count_stock_runs r ON r.id = b.run_id
+  WHERE b.product_id = ci.product_id AND b.variant_id <=> NULLIF(ci.variant_id, 0)
+    AND bc.created_at <= r.applied_at
+)`;
+
 // Commande quantities are entered in the selected unit; stock is stored in base units.
 export async function buildCommandeStockDeltaMaps(connection, items = [], multiplier = 1, { bonId } = {}) {
   // A physical count replaces the effects of older purchases. Editing,

@@ -3,7 +3,7 @@ import { assertCommercialCancellation } from '../utils/commercialCancellation.js
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
 import express from 'express';
 import pool from '../db/pool.js';
-import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
+import { toBaseStockItems, applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../utils/stock.js';
 import { blockedClientPayload, findBlockedClient } from '../utils/contactBlock.js';
 import { priceChargeProductItemsAtCost } from '../utils/chargeItemCost.js';
 
@@ -256,36 +256,6 @@ const parseItems = (items) => {
     .filter((it) => it.designation_custom && it.quantite > 0);
 };
 
-const normalizeItemsForStock = async (connection, items = []) => {
-  const normalized = Array.isArray(items) ? items.map((item) => ({ ...item })) : [];
-  const unitIds = Array.from(
-    new Set(
-      normalized
-        .map((item) => Number(item?.unit_id))
-        .filter((unitId) => Number.isFinite(unitId) && unitId > 0)
-    )
-  );
-
-  const unitFactorMap = new Map();
-  if (unitIds.length > 0) {
-    const [rows] = await connection.execute(
-      'SELECT id, conversion_factor FROM product_units WHERE id IN (?)',
-      [unitIds]
-    );
-    for (const row of rows || []) {
-      unitFactorMap.set(Number(row.id), Number(row.conversion_factor) || 1);
-    }
-  }
-
-  return normalized.map((item) => {
-    const factor = item?.unit_id ? (unitFactorMap.get(Number(item.unit_id)) || 1) : 1;
-    return {
-      ...item,
-      quantite: parseNumeric(item?.quantite, 0) * factor,
-    };
-  });
-};
-
 const normalizeOperationType = (value, fallback = 'charge') => (
   String(value || fallback).toLowerCase() === 'avoir' ? 'avoir' : 'charge'
 );
@@ -468,7 +438,7 @@ router.post('/', async (req, res) => {
     }
 
     if (statut !== 'Annulé') {
-      const stockItems = await normalizeItemsForStock(connection, items.filter((item) => item.product_id));
+      const stockItems = await toBaseStockItems(connection, items.filter((item) => item.product_id));
       const deltas = buildStockDeltaMaps(stockItems, chargeStockSign(operationType));
       await applyStockDeltas(connection, deltas, createdBy);
       for (const item of stockItems) {
@@ -610,7 +580,7 @@ router.put('/:id', async (req, res) => {
 
     const deltas = buildStockDeltaMaps([], 1);
     if (oldStatut !== 'Annulé') {
-      const oldStockItems = await normalizeItemsForStock(connection, oldItemsStock);
+      const oldStockItems = await toBaseStockItems(connection, oldItemsStock);
       mergeStockDeltaMaps(deltas, buildStockDeltaMaps(oldStockItems, -chargeStockSign(oldOperationType)));
       for (const item of oldStockItems) {
         if (item.product_snapshot_id) {
@@ -624,7 +594,7 @@ router.put('/:id', async (req, res) => {
       }
     }
     if (statut !== 'Annulé') {
-      const newStockItems = await normalizeItemsForStock(connection, items.filter((item) => item.product_id));
+      const newStockItems = await toBaseStockItems(connection, items.filter((item) => item.product_id));
       mergeStockDeltaMaps(deltas, buildStockDeltaMaps(newStockItems, chargeStockSign(operationType)));
       for (const item of newStockItems) {
         if (item.product_snapshot_id) {
@@ -783,7 +753,7 @@ router.patch('/:id/statut', async (req, res) => {
     const enteringCancelled = oldStatut !== 'Annulé' && statut === 'Annulé';
     const leavingCancelled = oldStatut === 'Annulé' && statut !== 'Annulé';
     if (enteringCancelled || leavingCancelled) {
-      const stockItems = await normalizeItemsForStock(connection, itemsStock);
+      const stockItems = await toBaseStockItems(connection, itemsStock);
       const deltas = buildStockDeltaMaps(
         stockItems,
         enteringCancelled ? -chargeStockSign(operationType) : chargeStockSign(operationType)
@@ -842,7 +812,7 @@ router.delete('/:id', async (req, res) => {
         `SELECT product_id, variant_id, unit_id, quantite, product_snapshot_id FROM ${cfg.itemTable} WHERE ${cfg.itemFk} = ?`,
         [id]
       );
-      const stockItems = await normalizeItemsForStock(connection, itemsStock);
+      const stockItems = await toBaseStockItems(connection, itemsStock);
       const deltas = buildStockDeltaMaps(stockItems, -chargeStockSign(operationType));
       await applyStockDeltas(connection, deltas, null);
       for (const item of stockItems) {

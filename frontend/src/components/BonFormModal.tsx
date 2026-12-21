@@ -1,3 +1,4 @@
+import { getSnapshotAwareQuantite } from '../utils/displayStock';
 import CommercialBonFields from './CommercialBonFields';
 import CommercialClientForm from './CommercialClientForm';
 import ChargeAttachmentField from './ChargeAttachmentField';
@@ -129,6 +130,147 @@ const useDebouncedValue = <T,>(value: T, delayMs: number): T => {
 
   return debouncedValue;
 };
+
+function ProductLinePicker({
+  options, value, valueLabelFallback, placeholder, disabled, onChange, buttonProps,
+  rowNumber, loading, remote, onSearchTermChange, retry,
+}: SearchableSelectProps & { rowNumber: number; remote: boolean; retry?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(40);
+  const [active, setActive] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const id = React.useId();
+  const term = query.trim();
+  const ready = term.length >= 2;
+  const label = valueLabelFallback || (value && options.find(o => o.value === value)?.label);
+  const index = useMemo(() => open ? options.map(option => ({
+    option,
+    text: normalizeOptionSearch([option.label, option.data?.old_designation, option.data?.reference, option.data?.code_barre, option.data?.id].join(' ')),
+  })) : [], [open, options]);
+  const matches = useMemo(() => {
+    if (!ready) return [];
+    const words = normalizeOptionSearch(term).split(/\s+/);
+    return index.filter(item => words.every(word => item.text.includes(word)));
+  }, [index, ready, term]);
+  const visible = matches.slice(0, limit);
+  const busy = remote && loading;
+  const close = () => {
+    dialog.current?.close();
+    trigger.current?.focus({ preventScroll: true });
+    setOpen(false);
+    setQuery('');
+    setLimit(40);
+    setActive(0);
+    onSearchTermChange?.('');
+  };
+  const choose = (opt: SearchableSelectProps['options'][number]) => {
+    if (opt.disabled || busy || retry || !ready) return;
+    close();
+    onChange(opt.value);
+  };
+  const search = (next: string) => {
+    setQuery(next);
+    if (remote) onSearchTermChange?.(next);
+    setLimit(40);
+    setActive(0);
+    if (results.current) results.current.scrollTop = 0;
+  };
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    trigger.current?.focus({ preventScroll: true });
+    const el = dialog.current!;
+    el.showModal();
+    input.current?.focus({ preventScroll: true });
+    return () => el.close();
+  }, [open]);
+  React.useLayoutEffect(() => {
+    const list = results.current;
+    const row = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!list || !row) return;
+    const box = list.getBoundingClientRect();
+    const item = row.getBoundingClientRect();
+    if (item.top < box.top) list.scrollTop += item.top - box.top;
+    else if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom;
+  }, [active, busy, matches]);
+  return (
+    <>
+      <button {...buttonProps} type="button" ref={trigger} disabled={disabled}
+        title={label || placeholder} aria-haspopup="dialog" aria-expanded={open}
+        aria-label={`Ligne ${rowNumber}, ${label || placeholder}`}
+        className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-slate-300 bg-white px-2 py-2 text-left text-sm hover:border-blue-500 focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+        onClick={() => setOpen(true)}
+        onKeyDown={e => {
+          const typed = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+          if (typed || e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typed && e.key !== ' ') search(e.key);
+            setOpen(true);
+          } else buttonProps?.onKeyDown?.(e);
+        }}>
+        <Search size={16} className="shrink-0 text-blue-600" />
+        <span className="line-clamp-2 min-w-0 break-words">{label || placeholder}</span>
+      </button>
+      {open && (
+        <dialog ref={dialog} aria-labelledby={id} onCancel={e => { e.preventDefault(); close(); }}
+          onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) close(); }}
+          onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && e.target !== input.current && !(e.target instanceof HTMLButtonElement)) e.preventDefault(); }}
+          className="fixed inset-0 m-auto w-[min(680px,96vw)] max-w-none overflow-hidden rounded-2xl bg-white p-0 text-left text-slate-900 shadow-2xl backdrop:bg-slate-950/45">
+          <div className="flex h-[min(580px,84dvh)] flex-col">
+            <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4">
+              <h3 id={id} className="text-base font-semibold">Choisir un produit <span className="text-sm font-normal text-slate-500">· Ligne {rowNumber}</span></h3>
+              <button type="button" onClick={close} aria-label="Fermer" className="h-10 w-10 rounded-full bg-slate-100 text-xl">×</button>
+            </div>
+            <div className="mx-4 my-3 flex shrink-0 items-center gap-2 rounded-xl border border-slate-300 px-3 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+              <Search size={18} className="shrink-0 text-slate-500" />
+              <input ref={input} type="text" autoComplete="off" role="combobox" aria-expanded="true" aria-controls={id+'-list'}
+                aria-label="Rechercher un produit" aria-activedescendant={!busy && visible[active] ? id+'-'+active : undefined}
+                className="min-w-0 flex-1 border-0 bg-transparent py-3 text-base outline-none focus:ring-0"
+                placeholder="Référence, désignation ou variante" value={query}
+                onChange={e => search(e.target.value)}
+                onKeyDown={e => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (visible[active]) choose(visible[active].option);
+                  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    const next = Math.max(0, Math.min(matches.length - 1, active + (e.key === 'ArrowDown' ? 1 : -1)));
+                    if (next >= limit) setLimit(limit + 40);
+                    setActive(next);
+                  }
+                }} />
+              {query && <button type="button" className="py-2 text-sm text-blue-700" onClick={() => { search(''); input.current?.focus(); }}>Effacer</button>}
+            </div>
+            <div className="shrink-0 border-y bg-slate-50 px-4 py-2 text-sm text-slate-600" role="status">
+              {!ready ? 'Saisissez au moins 2 caractères' : busy ? 'Recherche…' : retry ? (
+                <button type="button" className="font-semibold text-blue-700" onClick={retry}>Recherche indisponible · Réessayer</button>
+              ) : matches.length ? matches.length + (matches.length === 1 ? ' résultat' : ' résultats') : 'Aucun résultat. Vérifiez la référence ou le nom.'}
+            </div>
+            <div ref={results} id={id+'-list'} role="listbox" aria-label="Produits" className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain"
+              onScroll={e => {
+                const el = e.currentTarget;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 100 && limit < matches.length) setLimit(n => n + 40);
+              }}>
+              {!busy && !retry && visible.map(({ option }, i) => (
+                <button key={option.value} id={id+'-'+i} type="button" role="option" tabIndex={-1}
+                  aria-selected={active === i} disabled={option.disabled} onClick={() => choose(option)}
+                  className={`flex min-h-14 w-full items-center gap-3 whitespace-normal border-b border-slate-100 px-4 py-3 text-left text-sm leading-6 hover:bg-blue-50 ${active === i ? 'bg-blue-50 ring-1 ring-inset ring-blue-300' : 'bg-white'}`}>
+                  <span className="min-w-0 flex-1 break-words">{renderSearchableOptionLabel(option.label)}</span>
+                  <Plus size={16} className="shrink-0 text-blue-600" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </dialog>
+      )}
+    </>
+  );
+}
 
 const SearchableSelect: React.FC<SearchableSelectProps> = ({
   options,
@@ -1302,7 +1444,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   const showInternalPrices = useCanViewInternalPrices();
   const canEnterCommandePrices = currentTab === 'Commande' && user?.role === 'Employé' && user.operation_permissions?.commande_creer_modifier === true;
   const showBonPrices = isProjectMode || showInternalPrices || canEnterCommandePrices || !['Commande', 'AvoirFournisseur', 'Charge', 'AvoirCharge'].includes(currentTab);
-  const formatPrixAchatOption = (value: any) => showInternalPrices ? formatPurchasePrice(value) : '';
+  const formatPrixAchatOption = useCallback((value: any) => showInternalPrices ? formatPurchasePrice(value) : '', [showInternalPrices]);
   const isChefChauffeur = user?.role === 'ChefChauffeur';
   const { data: myBonAuthorizations, refetch: refetchMyBonAuthorizations } = useGetMyBonAuthorizationsQueryServer(undefined, {
     skip: !isOpen || isPDG,
@@ -1394,6 +1536,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
     // Quand on rouvre le formulaire, repartir de l'état initial.
     setHeavyDataReady(loadImmediately);
     if (!isOpen) {
+      setProductSearchTerm('');
       setSelectedProductCache({});
       setSelectedSnapshotCache([]);
     }
@@ -1502,11 +1645,11 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
   const useSnapshotPricing = useSnapshotSelection || currentTab === 'Commande' || currentTab === 'Devis';
   const { data: allSnapshotProducts = [] } = useGetProductsWithSnapshotsQuery(undefined, { skip: !useSnapshotPricing || !heavyDataReady });
   const remoteProductSearchEnabled = !heavyDataReady && debouncedProductSearchTerm.length >= 2;
-  const { data: searchedProductsResponse, isFetching: isSearchingProducts } = useSearchBonProductsQuery(
+  const { currentData: searchedProductsResponse, isFetching: isSearchingProducts, isError: searchFailed, refetch: retrySearch } = useSearchBonProductsQuery(
     { q: debouncedProductSearchTerm, limit: 80 },
     { skip: !remoteProductSearchEnabled }
   );
-  const { data: searchedSnapshotProducts = [], isFetching: isSearchingSnapshotProducts } = useSearchProductsWithSnapshotsQuery(
+  const { currentData: searchedSnapshotProducts = [], isFetching: isSearchingSnapshotProducts, isError: lotsFailed, refetch: retryLots } = useSearchProductsWithSnapshotsQuery(
     { q: debouncedProductSearchTerm, limit: 120 },
     { skip: !remoteProductSearchEnabled || !useSnapshotPricing }
   );
@@ -1702,6 +1845,17 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
     return map;
   }, [products]);
 
+  const stockByScope = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const product of products) {
+      totals.set(`${product.id}:0`, getSnapshotAwareQuantite(product));
+      for (const variant of product.variants ?? []) {
+        totals.set(`${product.id}:${variant.id}`, getSnapshotAwareQuantite(variant));
+      }
+    }
+    return totals;
+  }, [products]);
+
   const catalogProductVariantOptions = useMemo(() => {
     if (!products?.length) return [];
     const options: { value: string; label: string; data: any }[] = [];
@@ -1714,7 +1868,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
       const productPrixVente2Label = formatPrixVente2Option(resolveOptionPrixVente2(p, null, snapshotProducts as any[]));
       options.push({
         value: String(p.id),
-        label: `${productReference} - ${productDesignation}${productPrixAchatLabel ? ` | ${productPrixAchatLabel}` : ''}${productPrixVenteLabel ? ` | ${productPrixVenteLabel}` : ''}${productPrixVente2Label ? ` | ${productPrixVente2Label}` : ''}`.trim(),
+        label: `${productReference} - ${productDesignation}${productPrixAchatLabel ? ` | ${productPrixAchatLabel}` : ''}${productPrixVenteLabel ? ` | ${productPrixVenteLabel}` : ''}${productPrixVente2Label ? ` | ${productPrixVente2Label}` : ''} (${getSnapshotAwareQuantite(p)})`.trim(),
         data: p,
       });
 
@@ -1731,7 +1885,7 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
             : '';
         options.push({
           value: `catalogvar:${v.id}:${p.id}`,
-          label: `${displayReference} - ${productDesignation}${variantName ? ` - ${variantName}` : ''}${variantPrixAchatLabel ? ` | ${variantPrixAchatLabel}` : ''}${variantPrixVenteLabel ? ` | ${variantPrixVenteLabel}` : ''}${variantPrixVente2Label ? ` | ${variantPrixVente2Label}` : ''}${extraParentRef}`.trim(),
+          label: `${displayReference} - ${productDesignation}${variantName ? ` - ${variantName}` : ''}${variantPrixAchatLabel ? ` | ${variantPrixAchatLabel}` : ''}${variantPrixVenteLabel ? ` | ${variantPrixVenteLabel}` : ''}${variantPrixVente2Label ? ` | ${variantPrixVente2Label}` : ''} (${getSnapshotAwareQuantite(v)})${extraParentRef}`.trim(),
           data: { ...p, _selectedVariant: v },
         });
       }
@@ -1739,6 +1893,92 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
 
     return options;
   }, [products, snapshotProducts, showInternalPrices]);
+  // A single catalogue per form, shared by every row, including empty ones.
+  const lotOptions = useMemo(() => {
+    if (useSnapshotSelection && filteredSnapshotProducts.length > 0) {
+      // Smart filtered: qty>0 snapshots shown, or latest snapshot if all qty<=0
+      const sorted = [...filteredSnapshotProducts].sort((a: any, b: any) => {
+        // Group by product designation for alphabetical browsing
+        const desA = String(a.designation ?? '').toLowerCase();
+        const desB = String(b.designation ?? '').toLowerCase();
+        if (desA !== desB) return desA.localeCompare(desB);
+        // Same product: sort by variant name
+        const vA = String(a.variant_name ?? '').toLowerCase();
+        const vB = String(b.variant_name ?? '').toLowerCase();
+        if (vA !== vB) return vA.localeCompare(vB);
+        // Same product+variant: FIFO priority (1 = oldest = first)
+        const pA = Number(a.fifo_priority ?? 999);
+        const pB = Number(b.fifo_priority ?? 999);
+        return pA - pB;
+      });
+      const snapshotOptions = sorted.map((p: any) => {
+        const variantMeta = p.variant_id
+          ? variantCatalogMap.get(`${p.id}:${p.variant_id}`)
+          : null;
+        const displayReference = String(
+          variantMeta?.variantReference || (p.reference ?? p.id)
+        ).trim();
+        const variantLabel = String(
+          p.variant_name ?? variantMeta?.variantName ?? ''
+        ).trim();
+        const parentRefSuffix =
+          variantMeta?.variantReference &&
+          variantMeta?.productReference &&
+          variantMeta.variantReference !== variantMeta.productReference
+            ? ` | Ref produit: ${variantMeta.productReference}`
+            : '';
+        const net = stockByScope.get(`${p.id}:${p.variant_id || 0}`) ?? p.snapshot_quantite_total;
+        const stockLabel = net == null ? '' : ` (${net})`;
+        // Merged entry: single line per product+variant+prix_vente
+        if (p._isMerged) {
+          const nom = p.designation ?? '';
+          const variant = variantLabel ? ` - ${variantLabel}` : '';
+          const prixVenteLabel = formatPrixVenteOption(p.prix_vente);
+          const prixVente2Label = formatPrixVente2Option(p.prix_vente_2);
+          const qte = `${formatPrixAchatOption(p.prix_achat) ? ` | ${formatPrixAchatOption(p.prix_achat)}` : ''}${prixVenteLabel ? ` | ${prixVenteLabel}` : ''}${prixVente2Label ? ` | ${prixVente2Label}` : ''}${stockLabel}`;
+          const pv = Number(p.prix_vente ?? 0);
+          const pv2 = Number(p.prix_vente_2 ?? 0);
+          return {
+            value: `merged:${p.id}:${p.variant_id || 0}:${pv}:${pv2}`,
+            label: `[Lots fusionnés] ${displayReference} - ${nom}${variant}${qte}${parentRefSuffix}`.trim(),
+            data: p,
+          };
+        }
+        // Individual snapshot lines (different prix_vente)
+        const fifo = p.fifo_priority;
+        const priorityTag = fifo === 1 ? '⭐' : fifo ? `#${fifo}` : '';
+        const nom = p.designation ?? '';
+        const variant = variantLabel ? ` - ${variantLabel}` : '';
+        const priceSource = p;
+        const prixVenteLabel = formatPrixVenteOption(resolveOptionPrixVente(priceSource, variantMeta?.variant ?? null, snapshotProducts as any[]));
+        const prixVente2Label = formatPrixVente2Option(resolveOptionPrixVente2(priceSource, variantMeta?.variant ?? null, snapshotProducts as any[]));
+        const qte = `${formatPrixAchatOption(p.prix_achat || resolveOptionPrixAchat(p, variantMeta?.variant ?? null, snapshotProducts as any[])) ? ` | ${formatPrixAchatOption(p.prix_achat || resolveOptionPrixAchat(p, variantMeta?.variant ?? null, snapshotProducts as any[]))}` : ''}${prixVenteLabel ? ` | ${prixVenteLabel}` : ''}${prixVente2Label ? ` | ${prixVente2Label}` : ''}${stockLabel}`;
+        const bonInfo = p.bon_commande_id ? `Bon #${p.bon_commande_id}` : p.snapshot_id ? `Snap #${p.snapshot_id}` : '';
+        return {
+          value: p.snapshot_id ? `snap:${p.snapshot_id}:${p.id}` : String(p.id),
+          label: p.snapshot_id
+            ? `${priorityTag} ${displayReference} - ${nom}${variant}${qte}${parentRefSuffix} | ${bonInfo}`.trim()
+            : `${displayReference} - ${nom}${variant}${qte}${parentRefSuffix}`.trim(),
+          data: p,
+        };
+      });
+
+      const presentKeys = new Set<string>(
+        sorted.map((p: any) => `${String(p?.id)}:${String(p?.variant_id || 0)}`)
+      );
+      const extraProductOptions = catalogProductVariantOptions.filter((option) => {
+        if (String(option.value).startsWith('catalogvar:')) {
+          const [, variantId, productId] = String(option.value).split(':');
+          return !presentKeys.has(`${productId}:${variantId}`);
+        }
+        return !presentKeys.has(`${String(option.value)}:0`);
+      });
+
+      return [...snapshotOptions, ...extraProductOptions];
+    }
+    return [];
+  }, [useSnapshotSelection, filteredSnapshotProducts, variantCatalogMap, snapshotProducts, catalogProductVariantOptions, formatPrixAchatOption, stockByScope]);
+
   // PERF: options produits "simples" (référence - désignation) pour les lignes détaillées
   // (Charge). Mémoïsé pour NE PAS recalculer .map(products) à chaque frappe/render,
   // ce qui rendait la saisie très lente en édition.
@@ -2151,7 +2391,10 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
         const btn = document.querySelector(
           `[data-row="${idx}"][data-col="product"]`
         ) as HTMLElement | null;
-        if (btn) (btn as any).focus?.();
+        if (btn) {
+          btn.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+          btn.click();
+        }
       }, 50);
     }
 
@@ -3143,6 +3386,21 @@ const [qtyRaw, setQtyRaw] = useState<Record<number, string>>({});
   };
 
   const onCellKeyDown = (rowIndex: number, colKey: string) => (e: React.KeyboardEvent<any>) => {
+    if (e.key === 'Enter' && colKey === 'qty' && !isQtyOnlyEdit) {
+      e.preventDefault();
+      e.stopPropagation();
+      const form = formikRef.current;
+      const next = form?.values.items.findIndex((line: any, i: number) =>
+        i > rowIndex && line.line_mode !== 'detail' && !line.product_id) ?? -1;
+      if (next >= 0) {
+        const target = document.querySelector<HTMLElement>(`[data-row="${next}"][data-col="product"]`);
+        target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        target?.click();
+      } else {
+        focusCell(rowIndex, 'unit');
+      }
+      return;
+    }
     const cols = getColOrder();
     const idx = cols.indexOf(colKey as any);
     if (e.key === 'ArrowRight') {
@@ -4995,7 +5253,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
           </button>
         </div>
         {/* Scrollable content */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4">
         <Formik
           initialValues={initialFormValues}
           enableReinitialize={true}
@@ -5787,7 +6045,12 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                         disabled={isQtyOnlyEdit}
                         onClick={() => {
                           if (isQtyOnlyEdit) return;
-                          appendEmptyItems(Number(bulkLineCount || 0), false);
+                          const first = appendEmptyItems(Number(bulkLineCount || 0), false);
+                          requestAnimationFrame(() => {
+                            const target = document.querySelector<HTMLElement>(`[data-row="${first}"][data-col="product"]`);
+                            target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+                            target?.click();
+                          });
                         }}
                         className="flex items-center text-indigo-600 hover:text-indigo-800 disabled:opacity-60"
                       >
@@ -5904,10 +6167,10 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                           </div>
                         </div>
 
-                        <div className="responsive-table-container max-h-[58vh] rounded-lg border border-gray-200 bg-white shadow-sm">
+                        <div style={{ scrollBehavior: "auto", scrollPaddingTop: 60 }} className="responsive-table-container max-h-[58dvh] overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-sm">
                           <FieldArray name="items">
                             {({ remove }) => (
-                              <table className="min-w-full divide-y divide-gray-200 table-mobile-compact">
+                              <table className="min-w-full divide-y divide-gray-200 table-mobile-compact no-mobile-scroll">
                                 <thead className="sticky top-0 z-10 bg-gray-50 shadow-sm">
                                   <tr>
                                     <th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[220px]">Désignation</th>
@@ -6090,10 +6353,10 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                         </div>
                       </div>
 
-                      <div className="responsive-table-container max-h-[58vh] rounded-lg border border-gray-200 bg-white shadow-sm">
+                      <div style={{ scrollBehavior: "auto", scrollPaddingTop: 60 }} className="responsive-table-container max-h-[58dvh] overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-sm">
                         <FieldArray name="items">
                           {({ remove }) => (
-                            <table className="min-w-full divide-y divide-gray-200 table-mobile-compact">
+                            <table className="min-w-full divide-y divide-gray-200 table-mobile-compact no-mobile-scroll">
                               <thead className="sticky top-0 z-10 bg-gray-50 shadow-sm">
                           <tr>
                             <th className="w-[68px] px-2 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
@@ -6184,11 +6447,11 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                           {visibleEntries.length === 0 ? (
                             <tr>
                               <td colSpan={emptyColSpan} className="px-4 py-4 text-center text-sm text-gray-500">
-                                Aucun produit ajouté. Cliquez sur "Ajouter un produit" pour commencer.
+                                Cliquez sur « Ajouter ligne » pour choisir le premier produit.
                               </td>
                             </tr>
                           ) : (
-                            visibleEntries.map(({ row, index }: any) => {
+                            visibleEntries.map(({ row, index }: any, position: number) => {
                               const catalogProduct = (products as any[]).find(
                                 (product: any) => String(product.id) === String(row?.product_id)
                               );
@@ -6237,96 +6500,17 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                   )}
                                 </td>
                                 {/* Produit combiné (Réf - Désignation) */}
-                                <td className="px-1 py-2 w-[200px]">
-                                  <SearchableSelect
+                                <td className="px-1 py-2 min-w-[210px] w-[240px]">
+                                  <ProductLinePicker
+                                    rowNumber={position + 1}
                                     loading={productSelectLoading}
+                                    remote={!heavyDataReady}
+                                    retry={remoteProductSearchEnabled && (searchFailed || (useSnapshotPricing && lotsFailed)) ? () => {
+                                      if (searchFailed) void retrySearch();
+                                      if (useSnapshotPricing && lotsFailed) void retryLots();
+                                    } : undefined}
                                     onSearchTermChange={setProductSearchTerm}
-                                    options={(() => {
-                                      if (useSnapshotSelection && filteredSnapshotProducts.length > 0) {
-                                        // Smart filtered: qty>0 snapshots shown, or latest snapshot if all qty<=0
-                                        const sorted = [...filteredSnapshotProducts].sort((a: any, b: any) => {
-                                          // Group by product designation for alphabetical browsing
-                                          const desA = String(a.designation ?? '').toLowerCase();
-                                          const desB = String(b.designation ?? '').toLowerCase();
-                                          if (desA !== desB) return desA.localeCompare(desB);
-                                          // Same product: sort by variant name
-                                          const vA = String(a.variant_name ?? '').toLowerCase();
-                                          const vB = String(b.variant_name ?? '').toLowerCase();
-                                          if (vA !== vB) return vA.localeCompare(vB);
-                                          // Same product+variant: FIFO priority (1 = oldest = first)
-                                          const pA = Number(a.fifo_priority ?? 999);
-                                          const pB = Number(b.fifo_priority ?? 999);
-                                          return pA - pB;
-                                        });
-                                        const snapshotOptions = sorted.map((p: any) => {
-                                          const variantMeta = p.variant_id
-                                            ? variantCatalogMap.get(`${p.id}:${p.variant_id}`)
-                                            : null;
-                                          const displayReference = String(
-                                            variantMeta?.variantReference || (p.reference ?? p.id)
-                                          ).trim();
-                                          const variantLabel = String(
-                                            p.variant_name ?? variantMeta?.variantName ?? ''
-                                          ).trim();
-                                          const parentRefSuffix =
-                                            variantMeta?.variantReference &&
-                                            variantMeta?.productReference &&
-                                            variantMeta.variantReference !== variantMeta.productReference
-                                              ? ` | Ref produit: ${variantMeta.productReference}`
-                                              : '';
-                                          // Merged entry: single line per product+variant+prix_vente
-                                          if (p._isMerged) {
-                                            const nom = p.designation ?? '';
-                                            const variant = variantLabel ? ` - ${variantLabel}` : '';
-                                            const prixVenteLabel = formatPrixVenteOption(p.prix_vente);
-                                            const prixVente2Label = formatPrixVente2Option(p.prix_vente_2);
-                                            const qte = `${formatPrixAchatOption(p.prix_achat) ? ` | ${formatPrixAchatOption(p.prix_achat)}` : ''}${prixVenteLabel ? ` | ${prixVenteLabel}` : ''}${prixVente2Label ? ` | ${prixVente2Label}` : ''}${p.snapshot_quantite != null ? ` (${Number(p.snapshot_quantite)})` : ''}`;
-                                            const pv = Number(p.prix_vente ?? 0);
-                                            const pv2 = Number(p.prix_vente_2 ?? 0);
-                                            return {
-                                              value: `merged:${p.id}:${p.variant_id || 0}:${pv}:${pv2}`,
-                                              label: `[Lots fusionnés] ${displayReference} - ${nom}${variant}${qte}${parentRefSuffix}`.trim(),
-                                              data: p,
-                                            };
-                                          }
-                                          // Individual snapshot lines (different prix_vente)
-                                          const fifo = p.fifo_priority;
-                                          const priorityTag = fifo === 1 ? '⭐' : fifo ? `#${fifo}` : '';
-                                          const nom = p.designation ?? '';
-                                          const variant = variantLabel ? ` - ${variantLabel}` : '';
-                                          const priceSource = p;
-                                          const prixVenteLabel = formatPrixVenteOption(resolveOptionPrixVente(priceSource, variantMeta?.variant ?? null, snapshotProducts as any[]));
-                                          const prixVente2Label = formatPrixVente2Option(resolveOptionPrixVente2(priceSource, variantMeta?.variant ?? null, snapshotProducts as any[]));
-                                          const qte = `${formatPrixAchatOption(p.prix_achat || resolveOptionPrixAchat(p, variantMeta?.variant ?? null, snapshotProducts as any[])) ? ` | ${formatPrixAchatOption(p.prix_achat || resolveOptionPrixAchat(p, variantMeta?.variant ?? null, snapshotProducts as any[]))}` : ''}${prixVenteLabel ? ` | ${prixVenteLabel}` : ''}${prixVente2Label ? ` | ${prixVente2Label}` : ''}${p.snapshot_quantite != null ? ` (${Number(p.snapshot_quantite)})` : ''}`;
-                                          const bonInfo = p.bon_commande_id ? `Bon #${p.bon_commande_id}` : p.snapshot_id ? `Snap #${p.snapshot_id}` : '';
-                                          return {
-                                            value: p.snapshot_id ? `snap:${p.snapshot_id}:${p.id}` : String(p.id),
-                                            label: p.snapshot_id
-                                              ? `${priorityTag} ${displayReference} - ${nom}${variant}${qte}${parentRefSuffix} | ${bonInfo}`.trim()
-                                              : `${displayReference} - ${nom}${variant}${qte}${parentRefSuffix}`.trim(),
-                                            data: p,
-                                          };
-                                        });
-
-                                        const presentKeys = new Set<string>(
-                                          sorted.map((p: any) => `${String(p?.id)}:${String(p?.variant_id || 0)}`)
-                                        );
-                                        const extraProductOptions = catalogProductVariantOptions.filter((option) => {
-                                          if (String(option.value).startsWith('catalogvar:')) {
-                                            const [, variantId, productId] = String(option.value).split(':');
-                                            return !presentKeys.has(`${productId}:${variantId}`);
-                                          }
-                                          return !presentKeys.has(`${String(option.value)}:0`);
-                                        });
-
-                                        return [...snapshotOptions, ...extraProductOptions];
-                                      }
-                                      // For Commande: use flattened product+variant list
-                                      if (values.type === 'Commande') {
-                                        return commandeProductOptions;
-                                      }
-                                      return catalogProductVariantOptions;
-                                    })()}
+                                    options={useSnapshotSelection && filteredSnapshotProducts.length ? lotOptions : values.type === 'Commande' ? commandeProductOptions : catalogProductVariantOptions}
                                     value={(() => {
                                       const snapId = values.items[index].product_snapshot_id;
                                       const prodId = values.items[index].product_id;
@@ -6664,9 +6848,6 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                                     placeholder="Sélectionner produit"
                                     className="w-full"
                                     disabled={isQtyOnlyEdit}
-                                    maxDisplayItems={300}
-                                    minSearchChars={2}
-                                    autoOpenOnFocus
                                     buttonProps={{
                                       'data-row': index as any,
                                       'data-col': 'product' as any,
@@ -7296,32 +7477,8 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
     const product = products.find((p: any) => String(p.id) === String(values.items[index].product_id));
     if (!product) return null;
     const variantId = values.items[index].variant_id;
-    const snapIdForStock = values.items[index].product_snapshot_id;
-    let availableStock = 0;
-
-    if (useSnapshotSelection && snapshotProducts?.length) {
-      // Use snapshot quantities from product_snapshot table
-      if (snapIdForStock) {
-        // Specific snapshot selected (PDG) → use that snapshot's qty
-        const snap = (snapshotProducts as any[]).find((s: any) => s.snapshot_id === Number(snapIdForStock));
-        availableStock = Number(snap?.snapshot_quantite ?? 0);
-      } else {
-        // Merged selection → sum all snapshot quantities for this product+variant
-        const matchingSnaps = (snapshotProducts as any[]).filter((s: any) =>
-          String(s.id) === String(values.items[index].product_id) &&
-          String(s.variant_id || '') === String(variantId || '') &&
-          s.snapshot_id &&
-          Number(s.snapshot_quantite) > 0
-        );
-        
-        availableStock = matchingSnaps.reduce((sum: number, s: any) => sum + Number(s.snapshot_quantite ?? 0), 0);
-      }
-    } else if (variantId && Array.isArray(product.variants)) {
-      const variant = product.variants.find((v: any) => String(v.id) === String(variantId));
-      availableStock = Number(variant?.stock_quantity || 0);
-    } else {
-      availableStock = Number(product.quantite || 0);
-    }
+    const availableStock = stockByScope.get(`${product.id}:${variantId || 0}`);
+    if (availableStock == null) return null;
 
     const q = parseFloat(normalizeDecimal(qtyRaw[index] ?? String(values.items[index].quantite ?? ''))) || 0;
     const units = product.units || [];
@@ -7348,7 +7505,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
         {' · '}Après commande: {formatFull(predicted / factor)} {selectedUnitId ? units.find((u: any) => String(u.id) === String(selectedUnitId))?.unit_name || baseUnit : baseUnit}
       </div>
     ) : (
-      <div className="text-[10px] text-gray-600 mt-0.5">Stock après création: {formatFull(Number(predicted))} {baseUnit}</div>
+      <div className="text-[10px] text-gray-600 mt-0.5">Stock actuel {formatFull(availableStock)} {baseUnit} · Après création {formatFull(Number(predicted))} {baseUnit}</div>
     );
   })()}
 </td>
@@ -7984,6 +8141,12 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                         </FieldArray>
                       </div>
 
+                      {!isQtyOnlyEdit && visibleEntries.length >= 4 && (
+                        <button type="button" onClick={() => appendEmptyItems(1, true)}
+                          className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-blue-300 bg-blue-50 px-3 py-3 text-sm font-semibold text-blue-700 hover:bg-blue-100">
+                          <Plus size={16} /> Ajouter une ligne produit
+                        </button>
+                      )}
                       {!ecommerceMode && (
                         <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4">
                           <div className="mb-3 flex items-center justify-between gap-3">
