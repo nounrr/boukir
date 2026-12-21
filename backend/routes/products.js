@@ -1177,23 +1177,23 @@ async function runProductSearch(query) {
         'stock_quantity', pv.stock_quantity,
         'snapshot_quantite_total', (SELECT CASE WHEN COUNT(*) > 0 THEN SUM(psv.quantite) ELSE NULL END
            FROM product_snapshot psv
-          WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.variant_id = pv.id),
+          WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.product_id = pv.product_id AND psv.variant_id = pv.id),
         'snapshot_prix_achat_old', (SELECT ps3.prix_achat
            FROM product_snapshot ps3
-          WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+          WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.product_id = pv.product_id AND ps3.variant_id = pv.id
             AND ps3.quantite > 0
             AND COALESCE(ps3.prix_achat, 0) > 0
           ORDER BY ps3.created_at ASC, ps3.id ASC
           LIMIT 1),
          'snapshot_prix_vente_old', (SELECT ps3.prix_vente
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.product_id = pv.product_id AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1),
          'snapshot_prix_vente_2_old', (SELECT ps3.prix_vente_2
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.product_id = pv.product_id AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente_2, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1)
@@ -1882,6 +1882,7 @@ router.get('/with-snapshots', async (req, res, next) => {
       LEFT JOIN bons_commande bc ON bc.id = ps.bon_commande_id
       WHERE COALESCE(p.is_deleted, 0) = 0
         AND ${stockSnapshotEligibilitySql('ps')}
+        AND (ps.variant_id IS NULL OR (pv.product_id = ps.product_id AND COALESCE(pv.is_deleted, 0) = 0))
         ${activeSnapshotSql}
         ${productSearch.sql}
       ORDER BY p.id ASC, ps.created_at ASC, ps.id ASC
@@ -2131,23 +2132,23 @@ router.get('/', async (req, res, next) => {
         'stock_quantity', pv.stock_quantity,
         'snapshot_quantite_total', (SELECT CASE WHEN COUNT(*) > 0 THEN SUM(psv.quantite) ELSE NULL END
            FROM product_snapshot psv
-          WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.variant_id = pv.id),
+          WHERE ${stockSnapshotEligibilitySql('psv')} AND psv.product_id = pv.product_id AND psv.variant_id = pv.id),
         'snapshot_prix_achat_old', (SELECT ps3.prix_achat
            FROM product_snapshot ps3
-          WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+          WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.product_id = pv.product_id AND ps3.variant_id = pv.id
             AND ps3.quantite > 0
             AND COALESCE(ps3.prix_achat, 0) > 0
           ORDER BY ps3.created_at ASC, ps3.id ASC
           LIMIT 1),
          'snapshot_prix_vente_old', (SELECT ps3.prix_vente
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.product_id = pv.product_id AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1),
          'snapshot_prix_vente_2_old', (SELECT ps3.prix_vente_2
             FROM product_snapshot ps3
-           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.variant_id = pv.id
+           WHERE ${stockSnapshotPriceEligibilitySql('ps3')} AND ps3.product_id = pv.product_id AND ps3.variant_id = pv.id
              AND COALESCE(ps3.prix_vente_2, 0) > 0
            ORDER BY (ps3.quantite > 0) DESC, ps3.created_at ASC, ps3.id ASC
            LIMIT 1)
