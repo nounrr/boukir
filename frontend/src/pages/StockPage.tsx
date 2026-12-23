@@ -2159,6 +2159,8 @@ const StockPage: React.FC = () => {
                       </>)}
                       <button
                         onClick={() => printProductTicket({
+                          pv1: getUnitDisplayPrices(product).prix_vente,
+                          unit: getSelectedUnitKey(product) === 'base' ? null : getSelectedUnitLabel(product),
                           name: String(product.isVariantRow ? (product.parent_designation || product.designation || '') : product.designation || ''),
                           variantName: product.isVariantRow ? String(product.variant_name || '').trim() || null : null,
                           reference: product.isVariantRow

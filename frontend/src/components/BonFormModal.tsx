@@ -2182,12 +2182,17 @@ const BonFormModal: React.FC<BonFormModalProps> = ({
         ''
     ).trim();
 
+    const enteredPv1 = normalizeDecimal(String(item?.catalog_prix_vente_1 ?? '').trim());
+    const pv1 = enteredPv1 !== '' && Number.isFinite(Number(enteredPv1))
+      ? Number(enteredPv1)
+      : product ? getCatalogPrixVente(product, variantId, snapshotProducts as any[]) : item?.prix_vente;
     printProductTicket({
       name: productName,
       variantName,
       reference,
+      pv1,
     });
-  }, [productMap, variantCatalogMap]);
+  }, [productMap, variantCatalogMap, snapshotProducts]);
 
   const getEcommerceOrderRef = (o: any) => String(o?.numero || o?.order_number || o?.id || '');
 

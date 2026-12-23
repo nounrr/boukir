@@ -7,6 +7,8 @@ type ProductTicketInput = {
   name: string;
   reference: string | number;
   variantName?: string | null;
+  pv1: number | string | null | undefined;
+  unit?: string | null;
 };
 
 const escapeHtml = (value: unknown) =>
@@ -25,13 +27,17 @@ const sanitizeFilename = (value: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 80) || 'produit';
 
-export const printProductTicket = async ({ name, reference, variantName }: ProductTicketInput) => {
+export const printProductTicket = async ({ name, reference, variantName, pv1, unit }: ProductTicketInput) => {
   const ref = String(reference ?? '').trim();
   const productName = String(name ?? '').trim();
   const variant = String(variantName ?? '').trim();
   if (!ref && !productName) return;
 
   const fullName = variant ? `${productName} - ${variant}` : productName;
+  const price = Number(String(pv1 ?? '').trim().replace(',', '.'));
+  const priceLabel = String(pv1 ?? '').trim() && Number.isFinite(price) && price >= 0
+    ? `${price.toFixed(2).replace('.', ',')} DH${unit ? ' / ' + unit : ''}`
+    : '—';
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.left = '-10000px';
@@ -62,11 +68,12 @@ export const printProductTicket = async ({ name, reference, variantName }: Produ
         top: 0;
         left: 46px;
         right: 4px;
-        height: 57px;
+        height: 45px;
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: 11px 2px 0;
+        padding: 2px;
+        overflow-wrap: anywhere;
         text-align: center;
         font-size: 13px;
         font-weight: 900;
@@ -78,8 +85,8 @@ export const printProductTicket = async ({ name, reference, variantName }: Produ
         position: absolute;
         left: 4px;
         right: 4px;
-        bottom: 8px;
-        height: 45px;
+        top: 45px;
+        height: 37px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -92,24 +99,39 @@ export const printProductTicket = async ({ name, reference, variantName }: Produ
       }
 
       .product-ticket-pdf__ref-label {
-        font-size: 19px;
+        font-size: 16px;
         font-weight: 900;
         white-space: nowrap;
       }
 
       .product-ticket-pdf__ref-value {
-        font-size: 37px;
+        font-size: 32px;
         font-weight: 900;
-        overflow-wrap: anywhere;
+        white-space: nowrap;
+      }
+
+      .product-ticket-pdf__price {
+        position: absolute;
+        bottom: 0;
+        left: 5px;
+        right: 5px;
+        height: 29px;
+        border-top: 1px solid #000;
+        text-align: center;
+        font-size: 19px;
+        line-height: 27px;
+        font-weight: 900;
+        white-space: nowrap;
       }
     </style>
     <div class="product-ticket-pdf">
-      <img src="${BOUKIR_DOCUMENT_LOGO_URL}" alt="Boukir Diamond Construction" style="position:absolute;left:4px;top:10px;height:32px;width:auto;" />
+      <img src="${BOUKIR_DOCUMENT_LOGO_URL}" alt="Boukir Diamond Construction" style="position:absolute;left:4px;top:6px;height:32px;width:auto;" />
       <div class="product-ticket-pdf__name">${escapeHtml(fullName)}</div>
       <div class="product-ticket-pdf__ref">
-        <span class="product-ticket-pdf__ref-label">REF</span>
+        ${/^r[eé]f(?:[\s.:_-]|$)/i.test(ref) ? '' : '<span class="product-ticket-pdf__ref-label">REF</span>'}
         <span class="product-ticket-pdf__ref-value">${escapeHtml(ref)}</span>
       </div>
+      <div class="product-ticket-pdf__price">PV1 &nbsp;${escapeHtml(priceLabel)}</div>
     </div>
   `;
 
@@ -118,6 +140,15 @@ export const printProductTicket = async ({ name, reference, variantName }: Produ
   try {
     await document.fonts?.ready;
     await waitForPrintImages(container);
+
+    // Fit variable-length labels within the same 50 × 30 mm print area.
+    for (const field of container.querySelectorAll<HTMLElement>('.product-ticket-pdf__name, .product-ticket-pdf__ref-value, .product-ticket-pdf__price')) {
+      const box = field.classList.contains('product-ticket-pdf__ref-value') ? field.parentElement! : field;
+      let size = parseFloat(getComputedStyle(field).fontSize);
+      while (size > 8 && (box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth)) {
+        field.style.fontSize = `${--size}px`;
+      }
+    }
 
     const canvas = await html2canvas(container.querySelector('.product-ticket-pdf') as HTMLElement, {
       scale: 4,
