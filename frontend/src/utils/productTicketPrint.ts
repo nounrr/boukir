@@ -86,7 +86,7 @@ export const printProductTicket = async ({ name, reference, variantName, pv1, un
         left: 4px;
         right: 4px;
         top: 45px;
-        height: 37px;
+        height: 34px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -99,27 +99,27 @@ export const printProductTicket = async ({ name, reference, variantName, pv1, un
       }
 
       .product-ticket-pdf__ref-label {
-        font-size: 16px;
+        font-size: 15px;
         font-weight: 900;
         white-space: nowrap;
       }
 
       .product-ticket-pdf__ref-value {
-        font-size: 32px;
+        font-size: 29px;
         font-weight: 900;
         white-space: nowrap;
       }
 
       .product-ticket-pdf__price {
         position: absolute;
-        bottom: 0;
+        bottom: 4px;
         left: 5px;
         right: 5px;
-        height: 29px;
+        height: 28px;
         border-top: 1px solid #000;
         text-align: center;
-        font-size: 19px;
-        line-height: 27px;
+        font-size: 17px;
+        line-height: 26px;
         font-weight: 900;
         white-space: nowrap;
       }
@@ -131,7 +131,7 @@ export const printProductTicket = async ({ name, reference, variantName, pv1, un
         ${/^r[eé]f(?:[\s.:_-]|$)/i.test(ref) ? '' : '<span class="product-ticket-pdf__ref-label">REF</span>'}
         <span class="product-ticket-pdf__ref-value">${escapeHtml(ref)}</span>
       </div>
-      <div class="product-ticket-pdf__price">PV1 &nbsp;${escapeHtml(priceLabel)}</div>
+      <div class="product-ticket-pdf__price">PV &nbsp;${escapeHtml(priceLabel)}</div>
     </div>
   `;
 
