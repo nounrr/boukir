@@ -6,12 +6,20 @@ const isCommandeType = (bonType: unknown): boolean => (
   String(bonType ?? '').trim().toLowerCase() === 'commande'
 );
 
+// Ligne détaillée : saisie à la main, sans produit du catalogue. Elle compte dans
+// le montant du bon, le solde et le chiffre d'affaires, jamais dans le mouvement.
+export const isDetailLine = (item: any, bonType?: unknown): boolean => (
+  item?.line_mode === 'detail'
+  || (item?.product_id === null && !item?.produit_id && !/ecommerce/i.test(String(bonType ?? '')))
+);
+
 export const isProductNonCalcule = (
   item: any,
   products: any[] = [],
   bonType?: unknown,
 ): boolean => {
   const effectiveBonType = bonType ?? item?.bon_type ?? item?.bonType;
+  if (isDetailLine(item, effectiveBonType)) return true;
   const productId = item?.product_id ?? item?.produit_id ?? item?.product?.id ?? item?.produit?.id;
   const product = productId === null || productId === undefined || productId === ''
     ? undefined
@@ -75,7 +83,7 @@ export const getCalculatedBonAmount = (
   if (items.length === 0) return fallback;
 
   return items.reduce((sum, item) => {
-    if (isProductNonCalcule(item, products, bonType)) return sum;
+    if (!isDetailLine(item, bonType) && isProductNonCalcule(item, products, bonType)) return sum;
     const quantity = Number(item?.quantite ?? item?.quantity ?? item?.qty ?? 0) || 0;
     const lineTotal = Number(item?.total ?? item?.subtotal);
     if (Number.isFinite(lineTotal)) return sum + lineTotal;

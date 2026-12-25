@@ -3,6 +3,11 @@ import type { Bon } from '../../types';
 import { commercialDocumentTab, type CommercialDocumentTab } from '../../utils/commercialBonTabs';
 
 // Shared union for bon-like types
+export interface InStoreEcommerceClient {
+  id: number; nom_complet: string | null; prenom: string | null; nom: string | null; societe: string | null;
+  email: string | null; telephone: string | null; is_solde: boolean; prix2: boolean;
+}
+
 type AnyBonType = 'Commande' | 'Sortie' | 'Comptant' | 'Charge' | 'AvoirCharge' | 'Devis' | 'Avoir' | 'AvoirFournisseur' | 'AvoirComptant' | 'AvoirEcommerce' | 'Vehicule' | 'Ecommerce';
 type PagedBonType = AnyBonType | CommercialDocumentTab | 'Commercial' | 'ChargeNonPaye' | 'ComptantNonPaye' | 'VendreFournisseur' | 'AvoirVendreFournisseur';
 
@@ -284,14 +289,14 @@ export const bonsApi = api.injectEndpoints({
           ...(!_error && ['Commande', 'Sortie', 'Comptant', 'Avoir', 'AvoirFournisseur', 'AvoirComptant', 'AvoirEcommerce', 'Charge', 'AvoirCharge'].includes(type)
             ? [{ type: 'Product' as const }] : []),
           ...(type === 'Commande' ? [{ type: 'PurchasePriceReview' as const }] : []),
-          ...(!_error && (type === 'Sortie' || type === 'Comptant')
+          ...(!_error && ['Sortie', 'Comptant', 'Devis', 'Commande'].includes(type as string)
             ? [{ type: 'Employee' as const, id: 'ME_BON_AUTHORIZATIONS' }]
             : []),
         ];
       }
     }),
     
-  updateBon: builder.mutation<Bon, Partial<Bon> & { id: number; type?: AnyBonType; commercial_space?: boolean; use_exception_authorization?: boolean }>({
+  updateBon: builder.mutation<Bon, Partial<Bon> & { id: number; type?: AnyBonType; commercial_space?: boolean; use_exception_authorization?: boolean; use_price_authorization?: boolean }>({
       query: ({ id, type, commercial_space, ...bonData }) => {
         if (commercial_space && type === 'Sortie') return { url: `/commercial-space/bons/${id}`, method: 'PUT', body: bonData };
         let endpoint = '';
@@ -669,8 +674,8 @@ export const bonsApi = api.injectEndpoints({
     }),
 
     // Pour changer le statut d'un bon (Valider, Annuler, etc.)
-  updateBonStatus: builder.mutation<Bon, { id: number; statut: string; type?: AnyBonType; commercial_space?: boolean; force_clamp_percentages?: boolean; use_exception_authorization?: boolean }>({
-      query: ({ id, statut, type, commercial_space, force_clamp_percentages, use_exception_authorization }) => {
+  updateBonStatus: builder.mutation<Bon, { id: number; statut: string; type?: AnyBonType; commercial_space?: boolean; force_clamp_percentages?: boolean; use_exception_authorization?: boolean; use_price_authorization?: boolean }>({
+      query: ({ id, statut, type, commercial_space, force_clamp_percentages, use_exception_authorization, use_price_authorization }) => {
         if (commercial_space) return { url: `/commercial-space/bons/${type}/${id}/statut`, method: 'PATCH', body: { statut } };
         let endpoint = '';
         switch (type) {
@@ -717,6 +722,7 @@ export const bonsApi = api.injectEndpoints({
             statut,
             ...(force_clamp_percentages ? { force_clamp_percentages: true } : {}),
             ...(use_exception_authorization ? { use_exception_authorization: true } : {}),
+            ...(use_price_authorization ? { use_price_authorization: true } : {}),
           },
         };
       },
@@ -733,7 +739,7 @@ export const bonsApi = api.injectEndpoints({
           { type: 'Product' },
           'PurchasePriceReview',
           'Contact', // Solde cumulé dépend du statut des bons
-          ...(!_error && (type === 'Sortie' || type === 'Comptant')
+          ...(!_error && ['Sortie', 'Comptant', 'Devis', 'Commande'].includes(type as string)
             ? [{ type: 'Employee' as const, id: 'ME_BON_AUTHORIZATIONS' }]
             : []),
         ];
@@ -746,6 +752,14 @@ export const bonsApi = api.injectEndpoints({
     }),
     getEcommercePickupLocations: builder.query<any, void>({
       query: () => '/ecommerce/pickup-locations',
+    }),
+    getInStoreEcommerceClients: builder.query<{ clients: InStoreEcommerceClient[] }, string>({
+      query: q => ({ url: '/ecommerce/orders/in-store/clients', params: { q } }),
+      keepUnusedDataFor: 10,
+    }),
+    createInStoreEcommerceBon: builder.mutation<{ order: { id: number; order_number: string; remise_earned_amount: number } }, any>({
+      query: body => ({ url: '/ecommerce/orders/in-store', method: 'POST', body }),
+      invalidatesTags: (_result, error) => error ? [] : [{ type: 'Ecommerce', id: 'LIST' }, { type: 'Bon', id: 'LIST' }, 'Product', 'Contact'],
     }),
     editEcommerceBonOrder: builder.mutation<any, { id: number; data: any }>({
       query: ({ id, data }) => ({ url: `/ecommerce/orders/${id}`, method: 'PUT', body: data }),
@@ -799,7 +813,7 @@ export const bonsApi = api.injectEndpoints({
         lieu_chargement?: string | null;
         numero?: string;
         created_by: number;
-        use_exception_authorization?: boolean;
+        use_exception_authorization?: boolean; use_price_authorization?: boolean;
       }
     >({
       query: ({ id, ...body }) => ({
@@ -967,4 +981,4 @@ export const {
 export const useUpdateEcommerceOrderStatusMutation = bonsApi.useUpdateEcommerceOrderStatusMutation;
 export const useUpdateEcommerceOrderRemisesMutation = bonsApi.useUpdateEcommerceOrderRemisesMutation;
 
-export const { useGetEcommerceBonOrderQuery, useGetEcommercePickupLocationsQuery, useEditEcommerceBonOrderMutation } = bonsApi;
+export const { useGetEcommerceBonOrderQuery, useGetEcommercePickupLocationsQuery, useEditEcommerceBonOrderMutation, useGetInStoreEcommerceClientsQuery, useCreateInStoreEcommerceBonMutation } = bonsApi;

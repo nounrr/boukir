@@ -1,6 +1,7 @@
 import { ecommerceOfferPriceSql, hasProductSnapshotTable } from '../../utils/ecommerceOfferPrice.js';
 import { ensureProductCategoriesSchema } from '../../utils/productCategories.js';
 import { Router } from 'express';
+import { clientPrix2Responses } from '../../utils/ecommerceClientProgram.js';
 import pool from '../../db/pool.js';
 import { ensureCategoryProductOrderSchema, categoryBrandPriceOrderSql, CATEGORY_PRODUCT_ORDER_SQL, CATEGORY_PRODUCT_ORDER_JOIN } from '../../utils/categoryProductOrder.js';
 import { ensureProductRemiseColumns } from '../../utils/ensureRemiseSchema.js';
@@ -11,6 +12,8 @@ import { DEFAULT_VARIANT_ORDER_SQL, prioritizeDefaultVariant } from '../../utils
 import { unitSellingPrice } from '../../utils/unitPrice.js';
 
 const router = Router();
+// Clients au prix de vente 2 : leurs prix remplacent les prix publics dans les réponses.
+router.use(clientPrix2Responses);
 // Must precede /:id.
 router.use('/sitemap', createProductSitemapRouter(pool));
 router.use('/catalog-pages', createCatalogPagesRouter(pool));

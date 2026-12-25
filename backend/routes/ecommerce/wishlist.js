@@ -1,7 +1,10 @@
 import { Router } from 'express';
+import { applyClientPrix2ToRows, clientPrix2Responses, ecommerceCustomerId } from '../../utils/ecommerceClientProgram.js';
 import pool from '../../db/pool.js';
 
 const router = Router();
+// Clients au prix de vente 2 : leurs prix remplacent les prix publics dans les réponses.
+router.use(clientPrix2Responses);
 
 // ==================== GET USER WISHLIST ====================
 // GET /api/ecommerce/wishlist - Get current user's wishlist with all items
@@ -77,6 +80,8 @@ router.get('/', async (req, res, next) => {
       ORDER BY w.created_at DESC
     `, [userId]);
 
+    await applyClientPrix2ToRows(pool, ecommerceCustomerId(req.user), wishlistItems);
+
     // Process each wishlist item
     const items = wishlistItems.map(item => {
       // Check availability
@@ -137,6 +142,7 @@ router.get('/', async (req, res, next) => {
           effective_price: effectivePrice,
           promo_percentage: promoPercentage,
           price_after_promo: priceAfterPromo,
+          old_price: promoPercentage > 0 ? effectivePrice : null,
           remise_client: effectiveRemiseClient,
           remise_artisan: effectiveRemiseArtisan,
           remise_promoteur: effectiveRemisePromoteur,

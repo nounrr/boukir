@@ -193,7 +193,7 @@ export function staffEventOf({ method, path, query = {}, body = {}, response = {
   const cancelledId = m === 'POST' ? idIn(p, '/api/ecommerce/orders', '/cancel') : null;
   if (cancelledId && !isStaff) return { ...base, actor: null, kind: 'order:cancelled', parts: [`#${cancelledId}`], href: '/admin/bons', data: { order_id: cancelledId } };
 
-  if (m === 'POST' && (p === '/api/users/auth/request-artisan' || p === '/api/users/auth/register')) {
+  if (m === 'POST' && (p === '/api/users/auth/request-artisan' || p === '/api/users/auth/register/confirm')) {
     const asked = r.user?.demande_artisan ?? (p.endsWith('/request-artisan') ? true : b.demande_artisan);
     if (!asked) return null;
     const who = [r.user?.prenom ?? b.prenom, r.user?.nom ?? b.nom].filter(Boolean).join(' ');

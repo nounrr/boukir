@@ -6,6 +6,7 @@ export const CLIENT_LAST_PAYMENT_JOIN_SQL = `
     WHERE c.type = 'Client'
       AND p.contact_id = c.id
       AND p.type_paiement = 'Client'
+      AND COALESCE(p.payment_group_id, '') NOT LIKE 'fond-remise-%'
       AND LOWER(TRIM(COALESCE(p.statut, ''))) NOT LIKE 'annul%'
       AND LOWER(TRIM(COALESCE(p.statut, ''))) NOT LIKE 'supprim%'
       AND LOWER(TRIM(COALESCE(p.statut, ''))) NOT LIKE 'refus%'

@@ -93,7 +93,7 @@ LEFT JOIN (
 ) p_avoirs_charge ON p_avoirs_charge.client_id = c.id
 LEFT JOIN (
   SELECT contact_id, SUM(COALESCE(montant_total, 0)) AS total, COUNT(*) AS n FROM payments
-  WHERE type_paiement = 'Client' AND LOWER(TRIM(statut)) NOT LIKE 'annul%'
+  WHERE type_paiement = 'Client' AND COALESCE(payment_group_id, '') NOT LIKE 'fond-remise-%' AND LOWER(TRIM(statut)) NOT LIKE 'annul%'
     AND LOWER(TRIM(statut)) NOT IN ${EXCLUDED_STATUTS}${periodCondition('date_paiement', period, params)}
   GROUP BY contact_id
 ) p_paiements ON p_paiements.contact_id = c.id

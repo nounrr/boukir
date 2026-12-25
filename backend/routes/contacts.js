@@ -1,8 +1,11 @@
+import { paymentDebtAmountSql } from '../utils/remiseSettlement.js';
 import { ensureCommercialSalesSchema, commercialFlag } from '../utils/commercialSales.js';
 import { canMarkClientTaoufik, parseClientTaoufik } from '../utils/clientTaoufik.js';
 import { canDeleteClient, canDeleteContact } from '../../shared/clientDeletionPermission.js';
 import { CONTACT_BALANCE_JOINS, TOTAL_CUMULE_EXPR, contactBalanceJoins } from '../utils/contactBalanceSql.js';
 import { buildContactLedger } from '../utils/contactLedger.js';
+import { enrichBonFreeLines } from '../utils/bonFreeLines.js';
+import { isDetailLine } from '../utils/mouvementCalc.js';
 import { buildChargePeriod, chargePeriodJoins } from '../utils/chargePeriod.js';
 import { correctValidatedClientBon } from '../utils/clientHistoryCorrection.js';
 import { requireRoles } from '../middleware/auth.js';
@@ -22,6 +25,27 @@ import { attachContactHistoryModification } from '../utils/contactHistoryModific
 import { clientChequeEcheancierJoinSql, clientChequeEcheancierTotalSql, clientChequeEcheancierListSql, tomorrowInCasablanca, parsePlafondEcheance } from '../utils/clientEcheancier.js';
 
 const router = express.Router();
+
+// The stored password never leaves the server: the edit form used to receive it
+// and send it back, which replaced the client's password on every save.
+const withoutPassword = (row) => {
+  if (!row || typeof row !== 'object' || Array.isArray(row) || !('password' in row)) return row;
+  const { password: _password, ...safe } = row;
+  return safe;
+};
+router.use((_req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = (payload) => {
+    if (Array.isArray(payload)) return json(payload.map(withoutPassword));
+    const safe = withoutPassword(payload);
+    if (safe && typeof safe === 'object') {
+      if (Array.isArray(safe.data)) return json({ ...safe, data: safe.data.map(withoutPassword) });
+      if (safe.contact) return json({ ...safe, contact: withoutPassword(safe.contact) });
+    }
+    return json(safe);
+  };
+  next();
+});
 router.use('/ecommerce-clients', ecommerceClientsRouter);
 router.use(async (req, res, next) => {
   try {
@@ -168,8 +192,8 @@ const BALANCE_EXPR = `
 
 // Convention frontend : solde_initial + sorties - paiements - avoirs (bons comptant exclus)
 // positif = client doit de l'argent, nÃ©gatif = crÃ©dit en faveur du client
-const PAYMENT_TOTAL_SQL = `COALESCE(montant_total, 0)`;
-const PAYMENT_TOTAL_SQL_P = `COALESCE(p.montant_total, 0)`;
+const PAYMENT_TOTAL_SQL = paymentDebtAmountSql();
+const PAYMENT_TOTAL_SQL_P = paymentDebtAmountSql('p');
 
 const SUPPLIER_PAYMENT_SUM_EXPR = `
   SUM(
@@ -1050,6 +1074,7 @@ router.get('/debug-solde', async (req, res) => {
        FROM payments
        WHERE type_paiement = 'Client'
          AND contact_id = ?
+         AND COALESCE(payment_group_id, '') NOT LIKE 'fond-remise-%'
          AND LOWER(TRIM(statut)) NOT IN (${excludedStatuts.map(() => '?').join(',')})
        ORDER BY date_paiement`,
       [userId, ...excludedStatuts]
@@ -1623,7 +1648,7 @@ router.get('/:id/history', async (req, res) => {
         GROUP BY ac.id
         ORDER BY ac.date_creation ASC, ac.id ASC
       `, [contactId]),
-      queryForLedger('payments', 'SELECT * FROM payments WHERE contact_id = ? ORDER BY COALESCE(date_paiement, created_at) ASC, id ASC', [contactId]),
+      queryForLedger('payments', 'SELECT * FROM payments WHERE contact_id = ? AND COALESCE(payment_group_id, \'\') NOT LIKE \'fond-remise-%\' ORDER BY COALESCE(date_paiement, created_at) ASC, id ASC', [contactId]),
       queryForLedger('ecommerceOrders', ECOMMERCE_CONTACT_HISTORY_SQL, [contactId]),
       queryForLedger('avoirsEcommerce', `
         SELECT ae.*
@@ -1712,6 +1737,9 @@ router.get('/:id/history', async (req, res) => {
       };
     });
 
+    // The cumulative balances below must include the detail lines of every bon.
+    await enrichBonFreeLines(pool, { sorties, comptants, commandes, sortiesVendreFournisseur, avoirsClient, avoirsFournisseur, avoirsClientVendreFournisseur });
+
     const ecommerceDocuments = contact.type === 'Client' ? normalizeEcommerceHistory(ecommerceOrders) : [];
 
     if (ledgerView) {
@@ -1796,7 +1824,7 @@ router.get('/:id/history', async (req, res) => {
         const prixUnit = Number(it.prix_unitaire || 0) || 0;
         const total = Number(it.total ?? (q * prixUnit)) || 0;
         const isService = it?.est_service === true || it?.est_service === 1 || it?.est_service === '1';
-        const isNonCalcule = isService || (
+        const isNonCalcule = isService || isDetailLine(it, b.type) || (
           b.type !== 'Commande' && (
             it?.rappel_non_calcule === true
           || it?.rappel_non_calcule === 1
@@ -2359,7 +2387,9 @@ router.put('/:id', async (req, res) => {
     }
     if (telephone !== undefined) { updates.push('telephone = ?'); params.push(normalizeEmptyToNull(telephone)); }
     if (email !== undefined) { updates.push('email = ?'); params.push(normalizeEmptyToNull(email)); }
-    if (password) {
+    // Un hash bcrypt n'est jamais une saisie : c'est l'ancien mot de passe renvoyé par
+    // une page encore ouverte avec l'ancienne version. On garde celui du client.
+    if (password && !/^\$2[abxy]\$\d{2}\$.{53}$/.test(password)) {
       // Même règle qu'à la création : la connexion e-commerce compare avec
       // bcrypt.compare, un mot de passe stocké en clair échoue toujours.
       updates.push('password = ?');

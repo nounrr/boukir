@@ -2,6 +2,19 @@ import { api } from './apiSlice';
 
 export const remisesApi = api.injectEndpoints({
   endpoints: (build) => ({
+    getContactRemiseSettlements: build.query<{
+      earned_total: number; used_total: number; available_total: number; account_id: number | null;
+      history: { id: number | string; bon_numero: string; montant_total: number; delta: number;
+        operation: 'sortie' | 'paiement' | 'bon_remise' | 'bon_sortie' | 'bon_comptant' | 'ecommerce';
+        date_paiement: string; statut: string; designation: string | null; created_by_name: string | null }[];
+    }, number>({
+      query: id => `/remises/contact/${id}/settlements`,
+      providesTags: ['Remise', 'Payment', 'FondCaisse'],
+    }),
+    withdrawContactRemise: build.mutation<any, { montant: number; openedAt: string; note: string; remiseTargetId: number; remiseTargetType: 'direct_client' | 'client_remise' }>({
+      query: body => ({ url: '/fond-caisse/entries', method: 'POST', body: { ...body, entryType: 'sortie_remise', modePaiement: 'Espèces' } }),
+      invalidatesTags: ['Remise', 'Payment', 'FondCaisse', 'Contact', 'Dashboard'],
+    }),
     getClientRemises: build.query<any[], void>({
       query: () => '/remises/clients',
       providesTags: (r) => [{ type: 'Remise', id: 'LIST' }, ...(r || []).map((x: any) => ({ type: 'Remise' as const, id: x.id }))],
@@ -93,6 +106,8 @@ export const remisesApi = api.injectEndpoints({
 });
 
 export const {
+  useGetContactRemiseSettlementsQuery,
+  useWithdrawContactRemiseMutation,
   useGetClientRemisesQuery,
   useGetClientAbonneByContactQuery,
   useGetRemisePaymentAccountsQuery,

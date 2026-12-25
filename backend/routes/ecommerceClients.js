@@ -1,9 +1,27 @@
 import { Router } from 'express';
 import pool from '../db/pool.js';
 import { requireRole } from '../middleware/auth.js';
+import { ensureEcommerceProgramSchema, getEcommerceProgram, ONLINE_TURNOVER_SQL, saveEcommerceProgram } from '../utils/ecommerceClientProgram.js';
 
 const router = Router();
 router.use(requireRole('PDG'));
+
+router.get('/program', async (_req, res, next) => {
+  try {
+    await ensureEcommerceProgramSchema();
+    res.json(await getEcommerceProgram());
+  } catch (err) { next(err); }
+});
+
+router.put('/program', async (req, res, next) => {
+  try {
+    await ensureEcommerceProgramSchema();
+    res.json(await saveEcommerceProgram(req.body));
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ message: err.message });
+    next(err);
+  }
+});
 
 router.get('/', async (req, res, next) => {
   try {
@@ -16,6 +34,9 @@ router.get('/', async (req, res, next) => {
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger((page - 1) * limit)) {
       return res.status(400).json({ message: 'Page invalide' });
     }
+    const byTurnover = req.query.sort === 'turnover';
+    await ensureEcommerceProgramSchema();
+    const { prix2Threshold } = await getEcommerceProgram();
     const base = "type = 'Client' AND source = 'ecommerce' AND deleted_at IS NULL AND archived_at IS NULL";
     const pending = 'demande_artisan = 1 AND COALESCE(artisan_approuve, 0) = 0';
     const requestedType = "COALESCE(NULLIF(type_compte_demande, ''), 'Artisan')";
@@ -39,13 +60,18 @@ router.get('/', async (req, res, next) => {
     const [data] = await pool.query(
       `SELECT id, nom_complet, prenom, nom, societe, email, telephone, type_compte,
               type_compte_demande, demande_artisan, artisan_approuve, artisan_note_admin,
-              remise_balance, created_at
-       FROM contacts WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+              remise_balance, created_at, ecommerce_prix2_at, ${ONLINE_TURNOVER_SQL} AS online_turnover
+       FROM contacts c WHERE ${where} ORDER BY ${byTurnover ? 'online_turnover DESC, ' : ''}created_at DESC, id DESC LIMIT ? OFFSET ?`,
       [...params, limit, (page - 1) * limit]
     );
     const total = Number(totalRows[0]?.total || 0);
     res.json({
-      data: data.map(row => ({ ...row, remise_balance: Number(row.remise_balance || 0) })),
+      data: data.map(({ ecommerce_prix2_at, ...row }) => {
+        const online_turnover = Number(row.online_turnover || 0);
+        // Même règle que la boutique : acquis, ou acquis à la prochaine visite.
+        return { ...row, remise_balance: Number(row.remise_balance || 0), online_turnover, prix2: Boolean(ecommerce_prix2_at) || online_turnover >= prix2Threshold };
+      }),
+      prix2_threshold: prix2Threshold,
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
       counts: { all: Number(countsRows[0]?.all_count || 0), artisan: Number(countsRows[0]?.artisan || 0), promoteur: Number(countsRows[0]?.promoteur || 0) },
     });

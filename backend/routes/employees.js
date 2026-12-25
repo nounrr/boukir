@@ -4,7 +4,7 @@ import pool from '../db/pool.js';
 import bcrypt from 'bcryptjs';
 import { ensurePointageRequirementSchema } from '../utils/pointageRequirements.js';
 import { verifyToken, requireRole } from '../middleware/auth.js';
-import { grantClientPlafondAuthorizations } from '../utils/bonExceptionAuthorization.js';
+import { ensurePriceAuthorizationSchema, grantClientPlafondAuthorizations, grantPriceAuthorizations } from '../utils/bonExceptionAuthorization.js';
 import { hasFullEmployeeAccess, normalizeEmployeePagePermissions, requireEmployeePagePermission, requireFullEmployeeAccess } from '../utils/employeePagePermissions.js';
 import {
   normalizeClientCollaborationPermissions,
@@ -19,7 +19,7 @@ const router = Router();
 
 router.use(verifyToken);
 router.use(async (_req, _res, next) => {
-  try { await ensurePointageRequirementSchema(pool); await ensureCommercialRoleSchema(pool); next(); } catch (error) { next(error); }
+  try { await ensurePointageRequirementSchema(pool); await ensureCommercialRoleSchema(pool); await ensurePriceAuthorizationSchema(pool); next(); } catch (error) { next(error); }
 });
 
 // Helper: convert undefined, null, or empty/whitespace-only strings to null; trim strings
@@ -46,7 +46,7 @@ function parseAuthorizationCount(value, fieldName) {
 
 const EMPLOYEE_SELECT = `
   id, nom_complet, cin, date_embauche, role, salaire, pointage_obligatoire,
-  bon_plafond_autorisations, bon_client_bloque_autorisations,
+  bon_plafond_autorisations, bon_client_bloque_autorisations, bon_prix_cout_autorisations,
   created_by, updated_by, created_at, updated_at
 `;
 
@@ -59,6 +59,7 @@ router.get('/', requireEmployeePagePermission('view'), async (req, res, next) =>
         if (!hasFullEmployeeAccess(req.user)) {
           employee.bon_plafond_autorisations = null;
           employee.bon_client_bloque_autorisations = null;
+          employee.bon_prix_cout_autorisations = null;
         }
       });
     }
@@ -77,11 +78,12 @@ router.get('/me/bon-authorizations', async (req, res, next) => {
         unlimited: true,
         bon_plafond_autorisations: null,
         bon_client_bloque_autorisations: null,
+        bon_prix_cout_autorisations: null,
         plafond_par_client: {},
       });
     }
     const [rows] = await pool.query(
-      `SELECT bon_plafond_autorisations, bon_client_bloque_autorisations
+      `SELECT bon_plafond_autorisations, bon_client_bloque_autorisations, bon_prix_cout_autorisations
        FROM employees WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
       [Number(req.user?.id)]
     );
@@ -94,6 +96,7 @@ router.get('/me/bon-authorizations', async (req, res, next) => {
       unlimited: false,
       bon_plafond_autorisations: Number(rows[0].bon_plafond_autorisations || 0),
       bon_client_bloque_autorisations: Number(rows[0].bon_client_bloque_autorisations || 0),
+      bon_prix_cout_autorisations: Number(rows[0].bon_prix_cout_autorisations || 0),
       plafond_par_client: Object.fromEntries(clientQuotas.map(row => [row.client_id, Number(row.remaining)])),
     });
   } catch (err) { next(err); }
@@ -118,6 +121,29 @@ router.post('/:id(\\d+)/plafond-authorizations', requireRole('PDG'), async (req,
     });
     await connection.commit();
     res.status(201).json({ client_id: clientId, employee_id: employeeId, remaining });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    return next(error);
+  } finally {
+    connection?.release();
+  }
+});
+
+// Bons below the cost price: only the PDG grants (quantity) or withdraws (0) them.
+router.post('/:id(\\d+)/price-authorizations', requireRole('PDG'), async (req, res, next) => {
+  const employeeId = Number(req.params.id);
+  const { quantity } = req.body ?? {};
+  if (!Number.isSafeInteger(employeeId) || employeeId < 1 || !Number.isInteger(quantity) || quantity < 0 || quantity > 100000) {
+    return res.status(400).json({ message: 'Choisissez un employé et un nombre entier de 1 à 100000.' });
+  }
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const remaining = await grantPriceAuthorizations(connection, { employeeId, quantity, performedBy: req.user.id });
+    await connection.commit();
+    res.status(201).json({ employee_id: employeeId, remaining });
   } catch (error) {
     if (connection) await connection.rollback();
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
@@ -264,6 +290,7 @@ router.get('/:id(\\d+)', requireEmployeePagePermission('view', 'id'), async (req
       if (!hasFullEmployeeAccess(req.user)) {
         emp.bon_plafond_autorisations = null;
         emp.bon_client_bloque_autorisations = null;
+        emp.bon_prix_cout_autorisations = null;
       }
     }
     res.json(emp);

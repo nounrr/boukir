@@ -1,5 +1,6 @@
+import { paymentDebtAmountSql } from './remiseSettlement.js';
 import { ecommerceDebtSql } from './ecommerceContactHistory.js';
-const PAYMENT_TOTAL_SQL = `COALESCE(montant_total, 0)`;
+const PAYMENT_TOTAL_SQL = paymentDebtAmountSql();
 const SUPPLIER_PAYMENT_SUM_EXPR = `SUM(CASE WHEN COALESCE(payment, 0) = 1 THEN -(${PAYMENT_TOTAL_SQL}) ELSE ${PAYMENT_TOTAL_SQL} END)`;
 
 export const TOTAL_CUMULE_EXPR = `

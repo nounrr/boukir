@@ -17,7 +17,7 @@ import { getEcommerceCredit } from '../utils/ecommerceCredit.js';
 import { findMaalemProfileByContactId } from '../utils/maalemProfile.js';
 import { parseMaalemRegistrationIntent } from '../utils/maalemRegistration.js';
 import { consumeMaalemActivationToken } from '../utils/maalemTeamCreation.js';
-import { checkRegistration, createLocalAccount, registrationAnswer } from '../utils/customerAccount.js';
+import { phoneRequiredAnswer } from '../utils/customerAccount.js';
 import { normalizePhone, phoneVariants } from '../utils/otp.js';
 import { ensureOtpSchema } from '../utils/otpStore.js';
 import { deleteCustomerAccount } from '../utils/accountDeletion.js';
@@ -95,38 +95,14 @@ function isAccountLocked(user) {
 }
 
 // ==================== TRADITIONAL REGISTRATION ====================
-// POST /api/users/auth/register - Register with email/password
-router.post('/register', async (req, res, next) => {
-  const connection = await pool.getConnection();
-  try {
-    await ensureOtpSchema(connection);
-    const checked = await checkRegistration(connection, req.body, 'legacy');
-    if (checked.error) return res.status(checked.error.status).json(checked.error.body);
-
-    await connection.beginTransaction();
-    const created = await createLocalAccount(connection, checked.data);
-    if (created.error) {
-      await connection.rollback();
-      return res.status(created.error.status).json(created.error.body);
-    }
-    await connection.commit();
-    res.status(201).json(registrationAnswer(created.user, created.maalemProfile, checked.data.type_compte));
-  } catch (err) {
-    await connection.rollback().catch(() => {});
-    console.error('Registration error:', err);
-    if (err?.code === 'ER_DUP_ENTRY') {
-      const duplicateEmail = String(err.sqlMessage || err.message || '').toLowerCase().includes('email');
-      return res.status(409).json({
-        message: duplicateEmail
-          ? 'Un compte existe déjà avec cet email'
-          : 'Ces informations sont déjà utilisées par un autre compte',
-        field: duplicateEmail ? 'email' : undefined,
-      });
-    }
-    next(err);
-  } finally {
-    connection.release();
-  }
+// POST /api/users/auth/register - The old sign-up in one step. An account is now only created once its phone number
+// is confirmed by code: see /register/start and /register/confirm (userVerification.js).
+router.post('/register', (_req, res) => {
+  res.status(400).json({
+    message: "Votre numéro de téléphone doit être confirmé par un code. Actualisez la page ou mettez à jour l'application, puis recommencez.",
+    error_type: 'PHONE_CODE_REQUIRED',
+    field: 'telephone',
+  });
 });
 
 // ==================== TRADITIONAL LOGIN ====================
@@ -519,8 +495,6 @@ router.post('/google', async (req, res, next) => {
     );
 
     let user = users[0];
-    let isNewUser = false;
-    let maalemProfile = null;
 
     if (user) {
       // Existing Google user - update and login
@@ -556,7 +530,6 @@ router.post('/google', async (req, res, next) => {
       user.email_verified = true;
       user.locale = locale || 'fr';
     } else {
-      isNewUser = true;
       // Check if email exists with different auth method
       [users] = await connection.query(
         'SELECT id, auth_provider FROM contacts WHERE email = ? AND deleted_at IS NULL',
@@ -580,114 +553,30 @@ router.post('/google', async (req, res, next) => {
         }
       }
 
-      // Create new user with Google
-      const prenomValue = prenom || 'Utilisateur';
-      const nomValue = nom || 'Google';
-      const nomComplet = `${prenomValue} ${nomValue}`;
-
-      let selectedMaalemCategory = null;
-      if (registrationIntent.wants_maalem && registrationIntent.category_id != null) {
-        const [categoryRows] = await connection.query(
-          `SELECT id, nom, nom_ar, is_active
-           FROM maalem_categories
-           WHERE id = ? AND is_active = 1 AND deleted_at IS NULL
-           LIMIT 1
-           FOR UPDATE`,
-          [registrationIntent.category_id]
-        );
-        selectedMaalemCategory = categoryRows[0] || null;
-        if (!selectedMaalemCategory) {
-          await connection.rollback();
-          return res.status(400).json({
-            message: 'Catégorie Maalem inactive ou introuvable',
-            field: 'maalem_category_id',
-          });
-        }
-      }
-
-      const [result] = await connection.query(
-        `INSERT INTO contacts
-         (nom_complet, prenom, nom, email, type, type_compte, auth_provider, google_id,
-          avatar_url, email_verified, locale, is_active, last_login_at, last_login_ip,
-          provider_access_token, source, demande_artisan, type_compte_demande, artisan_approuve)
-         VALUES (?, ?, ?, ?, 'Client', 'Client', 'google', ?, ?, TRUE, ?, TRUE, NOW(), ?, ?, 'ecommerce', ?, ?, FALSE)`,
-        [
-          nomComplet,
-          prenomValue,
-          nomValue,
-          email.toLowerCase(),
-          googleId,
-          avatar_url,
-          locale || 'fr',
-          clientIp,
-          access_token || null,
-          registrationIntent.is_artisan_request ? 1 : 0,
-          registrationIntent.is_artisan_request ? (type_compte === 'Promoteur' ? 'Promoteur' : 'Artisan') : null,
-        ]
-      );
-
-      const userId = result.insertId;
-
-      if (registrationIntent.wants_maalem) {
-        const [profileResult] = await connection.query(
-          `INSERT INTO maalem_profiles (contact_id, category_id, status, origin)
-           VALUES (?, ?, 'draft', 'NEW_REGISTRATION')`,
-          [userId, registrationIntent.category_id]
-        );
-        maalemProfile = {
-          id: Number(profileResult.insertId),
-          user_id: Number(userId),
-          contact_id: Number(userId),
-          category_id: registrationIntent.category_id,
-          status: 'draft',
-          status_label: 'Brouillon',
-          origin: 'NEW_REGISTRATION',
-          origin_label: 'Nouvelle inscription',
-          created_by_employee_id: null,
-          professional_data: null,
-          category: selectedMaalemCategory ? {
-            id: Number(selectedMaalemCategory.id),
-            nom: selectedMaalemCategory.nom,
-            nom_ar: selectedMaalemCategory.nom_ar,
-            is_active: true,
-          } : null,
-        };
-      }
-
-      [users] = await connection.query(
-        `SELECT id, prenom, nom, email, telephone, type_compte, auth_provider, 
-                email_verified, avatar_url, locale, demande_artisan, artisan_approuve,
-                is_solde
-         FROM contacts WHERE id = ?`,
-        [userId]
-      );
-
-      user = users[0];
+      // Someone new: the account is created once a phone number is confirmed (/register/provider/start).
+      await connection.rollback();
+      return res.status(428).json(phoneRequiredAnswer({
+        provider: 'google',
+        provider_id: googleId,
+        email: email.toLowerCase(),
+        prenom: prenom || 'Utilisateur',
+        nom: nom || 'Google',
+        avatar_url: avatar_url || null,
+        locale: locale || 'fr',
+        type_compte: type_compte || 'Client',
+        wants_maalem: !!registrationIntent.wants_maalem,
+        maalem_category_id: registrationIntent.category_id ?? null,
+      }));
     }
 
-    if (!isNewUser) {
-      maalemProfile = await findMaalemProfileByContactId(connection, user.id);
-    }
+    const maalemProfile = await findMaalemProfileByContactId(connection, user.id);
 
     await connection.commit();
 
     const token = generateToken(user);
 
-    if (isNewUser && user.demande_artisan && !user.artisan_approuve) {
-      emitToPDG('artisan-request:new', {
-        contact_id: user.id,
-        nom_complet: `${user.prenom} ${user.nom}`,
-        prenom: user.prenom,
-        nom: user.nom,
-        email: user.email,
-        telephone: user.telephone,
-        avatar_url: user.avatar_url,
-        timestamp: new Date().toISOString(),
-      });
-    }
-
     res.json({
-      message: isNewUser ? 'Compte créé avec Google' : 'Connexion réussie avec Google',
+      message: 'Connexion réussie avec Google',
       user: {
         id: user.id,
         prenom: user.prenom,
@@ -706,8 +595,8 @@ router.post('/google', async (req, res, next) => {
         maalem_profile: maalemProfile,
       },
       token,
-      isNewUser,
-      next_path: isNewUser && maalemProfile ? '/profile/maalem' : null,
+      isNewUser: false,
+      next_path: null,
     });
   } catch (err) {
     await connection.rollback();
@@ -848,42 +737,20 @@ router.post('/facebook', async (req, res, next) => {
         }
       }
 
-      // Create new user with Facebook
-      const prenomValue = prenom || 'Utilisateur';
-      const nomValue = nom || 'Facebook';
-      const nomComplet = `${prenomValue} ${nomValue}`;
-
-      const [result] = await connection.query(
-        `INSERT INTO contacts
-         (nom_complet, prenom, nom, email, type, type_compte, auth_provider, facebook_id,
-          avatar_url, email_verified, is_active, last_login_at, last_login_ip,
-          provider_access_token, source, demande_artisan, type_compte_demande, artisan_approuve)
-         VALUES (?, ?, ?, ?, 'Client', 'Client', 'facebook', ?, ?, TRUE, TRUE, NOW(), ?, ?, 'ecommerce', ?, ?, FALSE)`,
-        [
-          nomComplet,
-          prenomValue,
-          nomValue,
-          email.toLowerCase(),
-          facebookId,
-          avatar_url,
-          clientIp,
-          accessToken,
-          type_compte === 'Artisan' || type_compte === 'Promoteur' ? 1 : 0,
-          type_compte === 'Artisan' || type_compte === 'Promoteur' ? type_compte : null,
-        ]
-      );
-
-      const userId = result.insertId;
-
-      [users] = await connection.query(
-        `SELECT id, prenom, nom, email, telephone, type_compte, auth_provider, 
-                email_verified, avatar_url, locale, demande_artisan, artisan_approuve,
-                is_solde
-         FROM contacts WHERE id = ?`,
-        [userId]
-      );
-
-      user = users[0];
+      // Someone new: the account is created once a phone number is confirmed (/register/provider/start).
+      await connection.rollback();
+      return res.status(428).json(phoneRequiredAnswer({
+        provider: 'facebook',
+        provider_id: facebookId,
+        email: email.toLowerCase(),
+        prenom: prenom || 'Utilisateur',
+        nom: nom || 'Facebook',
+        avatar_url,
+        locale: null,
+        type_compte: type_compte || 'Client',
+        wants_maalem: false,
+        maalem_category_id: null,
+      }));
     }
 
     await connection.commit();
@@ -891,7 +758,7 @@ router.post('/facebook', async (req, res, next) => {
     const token = generateToken(user);
 
     res.json({
-      message: user.id ? 'Connexion réussie avec Facebook' : 'Compte créé avec Facebook',
+      message: 'Connexion réussie avec Facebook',
       user: {
         id: user.id,
         prenom: user.prenom,

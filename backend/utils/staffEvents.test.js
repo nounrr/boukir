@@ -90,7 +90,7 @@ test('an online order and an account request come from customers, without an aut
   const request = staffEventOf({ method: 'POST', path: '/api/users/auth/request-artisan', response: { user: { prenom: 'Sara', nom: 'Alami', demande_artisan: true } }, user: customer });
   assert.deepEqual(request.roles, ['PDG', 'ManagerPlus']);
   assert.deepEqual(staffEventText(request, 'fr'), { title: 'Nouvelle demande de compte', body: 'Sara Alami · À valider.' });
-  assert.equal(staffEventOf({ method: 'POST', path: '/api/users/auth/register', body: { prenom: 'A' }, response: { user: { demande_artisan: false } } }), null);
+  assert.equal(staffEventOf({ method: 'POST', path: '/api/users/auth/register/confirm', body: { prenom: 'A' }, response: { user: { demande_artisan: false } } }), null);
   // A customer cancelling is news; the team cancelling its own order is not.
   assert.equal(staffEventOf({ method: 'POST', path: '/api/ecommerce/orders/4/cancel', user: customer }).kind, 'order:cancelled');
   assert.equal(staffEventOf({ method: 'POST', path: '/api/ecommerce/orders/4/cancel', user: pdg }), null);

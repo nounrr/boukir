@@ -7,6 +7,7 @@ import { getAbsenceDeductionsByMonth, getEmployeeDeduction } from '../utils/abse
 import { hasAbsencePermission } from '../utils/absencePermissions.js';
 import { requireRole } from '../middleware/auth.js';
 import { getFixedChargeDays } from '../utils/fixedCharges.js';
+import { getBonsWithDetailLines } from '../utils/bonDetailLines.js';
 import {
   ensureStatsDetailsPermissionSchema,
   normalizeStatsDetailsPermissions,
@@ -360,6 +361,9 @@ function clampInt(value, fallback, min, max) {
   return Math.max(min, Math.min(max, n));
 }
 
+// One line of the detailed statistics gathers every hand-typed line.
+const DETAIL_LINES_PRODUCT_ID = 'detail_lines';
+
 function getStatsDetailSign(type) {
   switch (type) {
     case 'Sortie':
@@ -474,6 +478,7 @@ router.get('/dashboard-summary', async (req, res) => {
         SELECT id, date_paiement, montant_total, mode_paiement
         FROM payments
         WHERE date_paiement >= DATE_SUB(NOW(), INTERVAL 1 DAY)
+          AND COALESCE(payment_group_id, '') NOT LIKE 'fond-remise-%'
         ORDER BY date_paiement DESC
         LIMIT 2
       `),
@@ -1049,6 +1054,23 @@ router.get('/details', withStatsDetailsSchema, requireStatsDetailsPermission('co
       pool.query(sql, params),
     ]);
 
+    const detailParams = [];
+    const detailBons = await getBonsWithDetailLines(pool, [
+      ...(includeVentes ? ['Sortie', 'Comptant'] : []),
+      ...(includeCommandes ? ['Commande'] : []),
+      ...(includeAvoirs ? ['Avoir', 'AvoirComptant', 'AvoirEcommerce', 'AvoirFournisseur'] : []),
+    ], { where: buildStatsDateCondition('h', 'date_creation', detailParams, dateFrom, dateTo), params: detailParams });
+    for (const bon of detailBons) {
+      for (const line of bon.lines) {
+        lineRows.push({
+          bonType: bon.type, bonId: bon.id, date_creation: bon.date_creation, statut: bon.statut,
+          isNotCalculated: bon.notCalculated ? 1 : 0, client_id: bon.client_id, fournisseur_id: bon.fournisseur_id, contact_nom: bon.contact_nom,
+          product_id: DETAIL_LINES_PRODUCT_ID, designation: 'Lignes détail', variant_name: line.designation,
+          quantite: line.quantite, prix_unitaire: line.prix_unitaire, total: line.total,
+        });
+      }
+    }
+
     const commercialShares = await getCommercialStats(pool, { from: dateFrom || null, to: dateTo || null });
     const contactsById = new Map((contactsRows || []).map((c) => [String(c.id), c]));
     const productStats = new Map();
@@ -1089,6 +1111,7 @@ router.get('/details', withStatsDetailsSchema, requireStatsDetailsPermission('co
       const profitSign = getStatsDetailProfitSign(bonType);
       const grossProfit = profitSign === 0
         ? 0
+        : productId === DETAIL_LINES_PRODUCT_ID ? 0
         : ['Charge', 'AvoirCharge'].includes(bonType)
           ? total * profitSign
           : ((unit - costUnit) * qty - remiseUnit * qty) * profitSign;
@@ -1203,6 +1226,24 @@ router.get('/details', withStatsDetailsSchema, requireStatsDetailsPermission('co
     res.status(500).json({ message: 'Erreur stats détaillées', error: error?.sqlMessage || error?.message });
   }
 });
+
+// Detail lines counted in the turnover: same bons as the product lines, profit always 0.
+async function getTurnoverDetailLines(filterArgs) {
+  const filter = buildDateFilter(filterArgs, 'h');
+  const bons = await getBonsWithDetailLines(pool, ['Sortie', 'Comptant', 'Avoir', 'AvoirComptant', 'AvoirEcommerce', 'Commande'], {
+    where: `AND LOWER(TRIM(COALESCE(h.statut, ''))) IN ${VALID_STATUSES_SQL} ${filter.sql}`,
+    params: filter.params,
+  });
+  return bons.filter((bon) => !bon.notCalculated);
+}
+
+function addDetailLinesByDay(rows, bons, field) {
+  for (const bon of bons) {
+    let row = rows.find((candidate) => candidate.day === bon.day);
+    if (!row) rows.push(row = { day: bon.day });
+    row[field] = roundSafe(row[field]) + bon.total;
+  }
+}
 
 router.get('/chiffre-affaires', async (req, res) => {
   try {
@@ -1494,6 +1535,26 @@ router.get('/chiffre-affaires', async (req, res) => {
     const [vehiculeRows] = await pool.query(vehiculeSql, vehiculeParams);
     const [commandesRows] = await pool.query(commandesSql, commandesParams);
 
+    const detailBons = await getTurnoverDetailLines(filterArgs);
+    addDetailLinesByDay(ventesRows, detailBons.filter((bon) => ['Sortie', 'Comptant'].includes(bon.type)), 'ca');
+    addDetailLinesByDay(ventesFournisseurRows, detailBons.filter((bon) => bon.type === 'Sortie' && bon.supplier), 'ca');
+    addDetailLinesByDay(avoirsClientRows, detailBons.filter((bon) => bon.type === 'Avoir'), 'ca');
+    addDetailLinesByDay(avoirsComptantRows, detailBons.filter((bon) => bon.type === 'AvoirComptant'), 'ca');
+    addDetailLinesByDay(avoirsEcommerceRows, detailBons.filter((bon) => bon.type === 'AvoirEcommerce'), 'ca');
+    addDetailLinesByDay(commandesRows, detailBons.filter((bon) => bon.type === 'Commande'), 'total');
+
+    // Remise handed out in cash reduces the profit of the day it leaves the till.
+    const remiseFilter = buildDateFilter(filterArgs, 'e', 'jour');
+    const [sortiesRemiseRows] = await pool.query(`
+      SELECT DATE_FORMAT(e.jour, '%Y-%m-%d') AS day, COALESCE(SUM(e.montant), 0) AS total
+      FROM fond_caisse_entries e
+      JOIN payments p ON p.payment_group_id = CONCAT('fond-remise-', e.id)
+      WHERE e.entry_type = 'sortie_remise' AND p.statut IN ('En attente','Validé')
+        ${remiseFilter.sql}
+      GROUP BY day
+    `, remiseFilter.params);
+    const sortiesRemiseMap = rowsToMap(sortiesRemiseRows, 'day');
+
     const ventesMap = rowsToMap(ventesRows, 'day');
     const ventesFournisseurMap = rowsToMap(ventesFournisseurRows, 'day');
     const avoirsClientMap = rowsToMap(avoirsClientRows, 'day');
@@ -1516,6 +1577,7 @@ router.get('/chiffre-affaires', async (req, res) => {
       ...Array.from(salairesMap.keys()),
       ...Array.from(vehiculeMap.keys()),
       ...Array.from(commandesMap.keys()),
+      ...Array.from(sortiesRemiseMap.keys()),
     ]);
 
     // UX: for day filter, always return that day even if no activity (0 totals)
@@ -1560,12 +1622,13 @@ router.get('/chiffre-affaires', async (req, res) => {
         const achatsTotal = roundSafe(cmd.total);
 
         const commercialCommission = roundSafe(commercialShares.byDay.get(day));
-        const profitSansCharges = ventesProfitNet - avoirsProfitNet - commercialCommission;
+        const sortiesRemise = roundSafe(sortiesRemiseMap.get(day)?.total);
+        const profitSansCharges = ventesProfitNet - avoirsProfitNet - commercialCommission - sortiesRemise;
         const profitNetApresCharges = profitSansCharges - chargesNet;
         const chiffreAffairesSansCharges = ventesCA - avoirsCA;
         const chiffreAffaires = chiffreAffairesSansCharges - chargesNet;
         const chiffreAffairesAchat = profitSansCharges - chargesNet;
-        const chiffreAffairesAchatBrut = ventesProfitBrut - avoirsProfitBrut - chargesNet - commercialCommission;
+        const chiffreAffairesAchatBrut = ventesProfitBrut - avoirsProfitBrut - chargesNet - commercialCommission - sortiesRemise;
         const totalRemises = ventesRemises - avoirsRemises;
 
         return {
@@ -1588,6 +1651,7 @@ router.get('/chiffre-affaires', async (req, res) => {
           totalRetenuesAbsences: roundSafe(salaire.retenues),
           totalBonsVehicule: vehiculeTotal,
           totalChargesFixes: fixedChargesTotal,
+          totalSortiesRemise: sortiesRemise,
         };
       })
       .sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -1604,6 +1668,7 @@ router.get('/chiffre-affaires', async (req, res) => {
               Math.abs(d.totalSalaires || 0) > 0.01 ||
               Math.abs(d.totalAvoirsCharge || 0) > 0.01 ||
               Math.abs(d.totalBonsVehicule || 0) > 0.01 ||
+              Math.abs(d.totalSortiesRemise || 0) > 0 ||
               Math.abs(d.totalChargesFixes || 0) > 0
           );
 
@@ -1710,6 +1775,7 @@ router.get('/chiffre-affaires', async (req, res) => {
       totalRetenuesAbsences,
       totalBonsVehicule,
       totalChargesFixes,
+      totalSortiesRemise: dailyData.reduce((sum, day) => sum + day.totalSortiesRemise, 0),
       totalBons,
       dailyData,
       totalRemisesNet: totalRemisesVente - totalRemisesAvoir,
@@ -2096,6 +2162,18 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
       line.commercialCommission = unsignedShare;
     }
 
+    for (const bon of await getTurnoverDetailLines({ filterType: 'day', date: selectedDate })) {
+      const target = bon.type === 'Commande' ? commandesLines : ['Sortie', 'Comptant'].includes(bon.type) ? ventesLines : avoirsLines;
+      for (const line of bon.lines) {
+        target.push({
+          bonType: bon.label, bonId: bon.id, bonNumero: bon.numero, contact_nom: bon.contact_nom,
+          designation: line.designation, quantite: line.quantite, prix_unitaire: line.prix_unitaire, montant_ligne: line.total,
+          remise_unitaire: 0, remise_total: 0,
+          profit: bon.type === 'Commande' ? null : 0, profitBrut: bon.type === 'Commande' ? null : 0,
+        });
+      }
+    }
+
     const buildCalculs = (lines) => {
       // NOTE: ids can collide across different tables (Comptant/Sortie/Ecommerce/Avoir/etc.).
       // Use a composite key so each document keeps its own header (bonType/bonNumero).
@@ -2329,6 +2407,26 @@ router.get('/chiffre-affaires/detail/:date', async (req, res) => {
         calculs: chargesSectionCalculs,
       },
     ];
+
+    // Remise handed out in cash reduces the profit, never the turnover nor the charges.
+    const [remiseWithdrawals] = await pool.query(`SELECT CONCAT('SRM-', e.id) numero,
+        e.montant, e.opened_at, p.contact_id, COALESCE(c.nom_complet, p.remise_account_name) client_nom
+      FROM fond_caisse_entries e JOIN payments p ON p.payment_group_id=CONCAT('fond-remise-',e.id)
+      LEFT JOIN contacts c ON c.id=p.contact_id
+      WHERE e.entry_type='sortie_remise' AND e.jour=? AND p.statut IN ('En attente','Validé')
+      ORDER BY e.opened_at,e.id`, [selectedDate]);
+    chiffresDetail[0].remiseWithdrawals = remiseWithdrawals;
+    const beneficiaire = chiffresDetail.find((section) => section.type === 'BENEFICIAIRE');
+    for (const row of remiseWithdrawals) {
+      const montant = roundSafe(row.montant);
+      const bonId = Number(String(row.numero).slice(4));
+      beneficiaire.calculs.push({
+        bonId, bonNumero: row.numero, bonType: 'Sortie remise', contact_nom: row.client_nom,
+        items: [], totalBon: -montant, profitBon: -montant, netTotalBon: -montant, totalRemiseBon: 0,
+      });
+      beneficiaire.bons.push({ id: bonId });
+      beneficiaire.total -= montant;
+    }
 
     res.json(chiffresDetail);
   } catch (error) {

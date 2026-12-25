@@ -11,6 +11,7 @@ export interface MyBonAuthorizations {
   unlimited: boolean;
   bon_plafond_autorisations: number | null;
   bon_client_bloque_autorisations: number | null;
+  bon_prix_cout_autorisations: number | null;
   plafond_par_client: Record<string, number>;
 }
 
@@ -38,6 +39,15 @@ export const employeesServerApi = api.injectEndpoints({
         body,
       }),
       invalidatesTags: [{ type: 'Employee', id: 'ME_BON_AUTHORIZATIONS' }],
+    }),
+    /** quantity > 0 adds bons below the cost price; 0 withdraws what is left. */
+    grantPriceAuthorizations: builder.mutation<{ employee_id: number; remaining: number }, { employeeId: number; quantity: number }>({
+      query: ({ employeeId, quantity }) => ({
+        url: `/employees/${employeeId}/price-authorizations`,
+        method: 'POST',
+        body: { quantity },
+      }),
+      invalidatesTags: (_result, error) => error ? [] : ['Employee'],
     }),
     createEmployee: builder.mutation<Employee, CreateEmployeeData & { created_by: number }>({
       query: (body) => ({ url: '/employees', method: 'POST', body }),
@@ -99,6 +109,7 @@ export const {
   useGetEmployeeQuery: useGetEmployeeQueryServer,
   useGetMyBonAuthorizationsQuery: useGetMyBonAuthorizationsQueryServer,
   useGrantClientPlafondAuthorizationsMutation,
+  useGrantPriceAuthorizationsMutation,
   useCreateEmployeeMutation: useCreateEmployeeMutationServer,
   useUpdateEmployeeMutation: useUpdateEmployeeMutationServer,
   useDeleteEmployeeMutation: useDeleteEmployeeMutationServer,

@@ -39,6 +39,15 @@ All endpoints are **PUBLIC** (no JWT token required for authentication endpoints
 
 ---
 
+> **Sign-up needs a confirmed phone number.** `POST /register` no longer creates an account.
+> 1. `POST /register/start` (same body as below; `telephone` required, `email` optional) sends a code by WhatsApp or SMS
+>    and answers `{ request_id, masked, resend_in, ... }`.
+> 2. `POST /register/confirm` `{ request_id, code }` creates the account and signs in. `POST /code/resend` sends another code.
+>
+> `/google` and `/facebook` answer **428** `{ error_type: "PHONE_REQUIRED", signup_token }` for someone new: send it with
+> the number to `POST /register/provider/start` `{ signup_token, telephone }`, then `/register/confirm`.
+> Sending codes needs the `WHATSAPP_*` or `TWILIO_*` variables (see `.env.example`): without them nobody can sign up.
+
 ### 1. **Traditional Registration**
 ```http
 POST /api/users/auth/register

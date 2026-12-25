@@ -1,7 +1,7 @@
 import { hasFullBonEdit } from '../utils/operationPermissions.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
-import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
+import { validateSalePrices } from '../utils/employeeSalePrice.js';
 import { validateBonItems } from '../utils/bonItems.js';
 import { allocateDuplicateSaleItems, preserveDuplicateOpeningStock } from '../utils/duplicateSaleStock.js';
 import { applyStockDeltas, attachLatestStockLots, buildStockDeltaMaps, decrementSnapshotQuantities, toBaseStockItems } from '../utils/stock.js';
@@ -13,6 +13,7 @@ import { forbidRoles } from '../middleware/auth.js';
 import { verifyToken } from '../middleware/auth.js';
 import { blockedClientPayload, findBlockedClient } from '../utils/contactBlock.js';
 import {
+  authorizeLowPrice,
   BonAuthorizationError,
   bonAuthorizationErrorPayload,
   recordBonExceptionAuthorizationUsage,
@@ -189,10 +190,13 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
 
     console.log('📦 POST devis payload:', { date_creation, client_id: cId, client_nom: cNom, montant_total, st, lieu });
 
-    const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: 'Devis' });
-    if (minimumPriceError) {
+    const priceCheck = await authorizeLowPrice({
+      db: connection, user: req.user, bonType: 'Devis', clientId: cId, requested: req.body?.use_price_authorization,
+      refusal: await validateSalePrices(connection, items, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: 'Devis' }),
+    });
+    if (priceCheck.refusal) {
       await connection.rollback();
-      return res.status(400).json(minimumPriceError);
+      return res.status(400).json(priceCheck.refusal);
     }
 
     const [devisResult] = await connection.execute(`
@@ -202,6 +206,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     `, [tmpNumero, date_creation, cId, cNom, phone, montant_total, st, created_by, lieu, adresse_livraison ?? null, isNotCalculated]);
 
     const devisId = devisResult.insertId;
+    await recordBonExceptionAuthorizationUsage({ db: connection, reservation: priceCheck.reservation, user: req.user, bonType: 'Devis', bonId: devisId });
 
     const finalNumero = `dev${devisId}`;
     await connection.execute('UPDATE devis SET numero = ? WHERE id = ?', [finalNumero, devisId]);
@@ -226,6 +231,9 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     res.status(201).json({ message: 'Devis créé avec succès', id: devisId, numero: finalNumero });
   } catch (error) {
     await connection.rollback();
+    if (error instanceof BonAuthorizationError) {
+      return res.status(error.statusCode).json(bonAuthorizationErrorPayload(error));
+    }
     console.error('Erreur POST /devis:', error);
     res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message });
   } finally {
@@ -278,6 +286,17 @@ router.put('/:id', async (req, res) => {
       return res.status(400).json(blockedClientPayload(blockedClient));
     }
 
+    const [existingItems] = await connection.execute('SELECT product_id, variant_id, unit_id, prix_unitaire FROM devis_items WHERE devis_id = ?', [id]);
+    const priceCheck = await authorizeLowPrice({
+      db: connection, user: req.user, bonType: 'Devis', bonId: id, clientId: cId, requested: req.body?.use_price_authorization,
+      refusal: await validateSalePrices(connection, items, { role: req.user?.role, allowLowPrice: true, type: 'Devis', existingItems }),
+    });
+    if (priceCheck.refusal) {
+      await connection.rollback();
+      return res.status(400).json(priceCheck.refusal);
+    }
+    await recordBonExceptionAuthorizationUsage({ db: connection, reservation: priceCheck.reservation, user: req.user, bonType: 'Devis', bonId: id });
+
     console.log('🛠️ PUT devis payload:', { id, date_creation, client_id: cId, client_nom: cNom, montant_total, st, lieu });
 
     await connection.execute(`
@@ -307,6 +326,9 @@ router.put('/:id', async (req, res) => {
     res.json({ message: 'Devis mis à jour avec succès' });
   } catch (error) {
     await connection.rollback();
+    if (error instanceof BonAuthorizationError) {
+      return res.status(error.statusCode).json(bonAuthorizationErrorPayload(error));
+    }
     console.error('Erreur PUT /devis/:id:', error);
     res.status(500).json({ message: 'Erreur du serveur', error: error?.sqlMessage || error?.message });
   } finally {
@@ -440,12 +462,20 @@ router.post('/:id/transform', async (req, res) => {
       await connection.rollback();
       return res.status(400).json(itemError);
     }
-    if (req.user?.role === 'Employé' && ['sortie', 'comptant'].includes(target)) {
-      const minimumPriceError = await validateEmployeeSalePrices(connection, sourceItems, { role: req.user.role, allowLowPrice: hasFullBonEdit(req.user), type: target === 'sortie' ? 'Sortie' : 'Comptant' });
-      if (minimumPriceError) {
+    let priceReservation = null;
+    if (['sortie', 'comptant'].includes(target)) {
+      const bonType = target === 'sortie' ? 'Sortie' : 'Comptant';
+      // A quote already authorized at these prices does not use a second authorization.
+      const priceCheck = await authorizeLowPrice({
+        db: connection, user: req.user, bonType, sourceBon: { type: 'Devis', id },
+        clientId: target === 'sortie' ? (client_id ?? devis.client_id) : client_id, requested: req.body?.use_price_authorization,
+        refusal: await validateSalePrices(connection, sourceItems, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: bonType }),
+      });
+      if (priceCheck.refusal) {
         await connection.rollback();
-        return res.status(400).json(minimumPriceError);
+        return res.status(400).json(priceCheck.refusal);
       }
+      priceReservation = priceCheck.reservation;
     }
 
     if (target === 'sortie') {
@@ -478,6 +508,7 @@ router.post('/:id/transform', async (req, res) => {
       await recordBonExceptionAuthorizationUsage({
         db: connection, reservation, user: req.user, bonType: 'Sortie', bonId: sortieId,
       });
+      await recordBonExceptionAuthorizationUsage({ db: connection, reservation: priceReservation, user: req.user, bonType: 'Sortie', bonId: sortieId });
   // Numero non stocké, calculé pour l'affichage uniquement (2 chiffres)
   const numero = `SOR${String(sortieId).padStart(2, '0')}`;
 
@@ -583,6 +614,7 @@ router.post('/:id/transform', async (req, res) => {
       await recordBonExceptionAuthorizationUsage({
         db: connection, reservation, user: req.user, bonType: 'Comptant', bonId: bctId,
       });
+      await recordBonExceptionAuthorizationUsage({ db: connection, reservation: priceReservation, user: req.user, bonType: 'Comptant', bonId: bctId });
   // Numero non stocké, calculé pour l'affichage uniquement (2 chiffres)
   const numero = `COM${String(bctId).padStart(2, '0')}`;
 

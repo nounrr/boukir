@@ -87,7 +87,8 @@ async function getAssignedBonRemiseTotals(db, accountIds) {
     `SELECT bs.remise_id AS id, ${amountExpr} AS total
      FROM bons_sortie bs
      INNER JOIN sortie_items items ON items.bon_sortie_id = bs.id
-     WHERE COALESCE(bs.remise_is_client, 1) = 0
+     WHERE LOWER(COALESCE(bs.statut, '')) NOT LIKE 'annul%' AND LOWER(COALESCE(bs.statut, '')) <> 'avoir'
+       AND COALESCE(bs.remise_is_client, 1) = 0
        AND bs.remise_id IN (${inClause})
      GROUP BY bs.remise_id`,
     params
@@ -97,7 +98,8 @@ async function getAssignedBonRemiseTotals(db, accountIds) {
     `SELECT bc.remise_id AS id, ${amountExpr} AS total
      FROM bons_comptant bc
      INNER JOIN comptant_items items ON items.bon_comptant_id = bc.id
-     WHERE COALESCE(bc.remise_is_client, 1) = 0
+     WHERE LOWER(COALESCE(bc.statut, '')) NOT LIKE 'annul%' AND LOWER(COALESCE(bc.statut, '')) <> 'avoir'
+       AND COALESCE(bc.remise_is_client, 1) = 0
        AND bc.remise_id IN (${inClause})
      GROUP BY bc.remise_id`,
     params
@@ -126,7 +128,8 @@ async function getDirectBonRemiseTotalsByContact(db, contactIds) {
     `SELECT bs.client_id AS id, ${amountExpr} AS total
      FROM bons_sortie bs
      INNER JOIN sortie_items items ON items.bon_sortie_id = bs.id
-     WHERE (COALESCE(bs.remise_is_client, 1) = 1 OR bs.remise_id IS NULL)
+     WHERE LOWER(COALESCE(bs.statut, '')) NOT LIKE 'annul%' AND LOWER(COALESCE(bs.statut, '')) <> 'avoir'
+       AND (COALESCE(bs.remise_is_client, 1) = 1 OR bs.remise_id IS NULL)
        AND bs.client_id IN (${inClause})
      GROUP BY bs.client_id`,
     params
@@ -319,7 +322,8 @@ async function getDirectBonEarnedAll(db) {
     `SELECT bs.client_id AS id, ${DIRECT_BON_AMOUNT_EXPR} AS total
      FROM bons_sortie bs
      INNER JOIN sortie_items items ON items.bon_sortie_id = bs.id
-     WHERE (COALESCE(bs.remise_is_client, 1) = 1 OR bs.remise_id IS NULL) AND bs.client_id IS NOT NULL
+     WHERE LOWER(COALESCE(bs.statut, '')) NOT LIKE 'annul%' AND LOWER(COALESCE(bs.statut, '')) <> 'avoir'
+       AND (COALESCE(bs.remise_is_client, 1) = 1 OR bs.remise_id IS NULL) AND bs.client_id IS NOT NULL
      GROUP BY bs.client_id`
   );
   const [comptantRows] = await db.execute(
@@ -467,7 +471,8 @@ export async function getDirectContactRemiseInfo(db, contactId) {
     `SELECT ${DIRECT_BON_AMOUNT_EXPR} AS total
      FROM bons_sortie bs
      INNER JOIN sortie_items items ON items.bon_sortie_id = bs.id
-     WHERE (COALESCE(bs.remise_is_client, 1) = 1 OR bs.remise_id IS NULL) AND bs.client_id = ?`,
+     WHERE LOWER(COALESCE(bs.statut, '')) NOT LIKE 'annul%' AND LOWER(COALESCE(bs.statut, '')) <> 'avoir'
+       AND (COALESCE(bs.remise_is_client, 1) = 1 OR bs.remise_id IS NULL) AND bs.client_id = ?`,
     [numId]
   );
   const [comptantRows] = await db.execute(

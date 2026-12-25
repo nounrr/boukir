@@ -27,8 +27,8 @@ export default function PurchasePriceIncreaseAlert({ productId, variantId, unitI
   if (!result) return null;
   return <div role="alert" className="mt-2 min-w-[210px] rounded border border-red-300 bg-red-50 p-2 text-xs text-red-800">
     <strong>Prix d’achat supérieur de {fmt(result.percentage)} %.</strong>
-    <div>Après validation du bon, ces prix par unité de base seront proposés :</div>
-    <div className="my-1 font-medium">Aucune hausse automatique. Les nouveaux prix attendent votre validation sur la page <Link to="/products/purchase-price-reviews" className="underline">Hausses prix d’achat</Link>.</div>
+    <div>À la validation du bon, les PV et le prix gros augmenteront du même pourcentage (par unité de base) :</div>
+    <div className="my-1 font-medium">Les prix modifiés seront à vérifier sur la page <Link to="/products/purchase-price-reviews" className="underline">Hausses prix d’achat</Link>.</div>
     <div>Prix vente : {fmt(result.previous_sale_price)} → {fmt(result.sale_price)} DH</div>
     <div>Prix vente 2 : {fmt(result.previous_sale_price_2)} → {fmt(result.sale_price_2)} DH</div>
     {isPDG && <div>Prix gros : {fmt(result.previous_wholesale_price)} → {fmt(result.wholesale_price)} DH</div>}

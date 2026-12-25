@@ -9,7 +9,8 @@ import { applyStockDeltas, buildStockDeltaMaps, mergeStockDeltaMaps } from '../u
 import { preserveDuplicateOpeningStock } from '../utils/duplicateSaleStock.js';
 import { purchaseAfterCountSql, buildCommandeStockDeltaMaps, updateRemainingCommandeSnapshots } from '../utils/commandeStock.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
-import { syncPurchasePriceReviews, ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
+import { assertCommandePricesAboveCost, cancelPendingPurchaseReviews, syncPurchasePriceReviews, ensureDirectValidatedCommandeSnapshots } from '../utils/purchasePriceReviews.js';
+import { authorizeLowPrice, BonAuthorizationError, bonAuthorizationErrorPayload, recordBonExceptionAuthorizationUsage } from '../utils/bonExceptionAuthorization.js';
 import { getPurchaseIncrease } from '../utils/purchasePriceIncrease.js';
 
 const router = express.Router();
@@ -31,6 +32,21 @@ async function ensureInclusEnCaisseColumn() {
   }
 }
 ensureInclusEnCaisseColumn();
+
+// Validation is refused below cost, unless the employee uses an authorization granted by the PDG.
+async function checkCommandePrices(connection, req, id, options = {}) {
+  try {
+    await assertCommandePricesAboveCost(connection, id, { ...options, showAmounts: req.user?.role === 'PDG' });
+  } catch (error) {
+    if (error?.code !== 'COMMANDE_PRICE_BELOW_COST' || req.user?.role === 'PDG') throw error;
+    const { refusal, reservation } = await authorizeLowPrice({
+      db: connection, user: req.user, bonType: 'Commande', bonId: id, requested: req.body?.use_price_authorization,
+      refusal: { message: error.message, authorizable: true },
+    });
+    if (refusal) throw Object.assign(error, { message: refusal.message });
+    await recordBonExceptionAuthorizationUsage({ db: connection, reservation, user: req.user, bonType: 'Commande', bonId: id });
+  }
+}
 
 const clampPercentage = (value) => {
   const n = Number(value);
@@ -328,9 +344,10 @@ router.post('/', verifyToken, async (req, res) => {
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
 
-    // Purchase increases are reviewed separately; creating a bon never raises catalogue prices.
+    // A purchase increase raises the PVs and the wholesale price once the bon is validated, then waits for checking.
     if (st !== 'Annulé') await ensureDirectValidatedCommandeSnapshots(connection, commandeId, { validated: st === 'Validé' });
-    await syncPurchasePriceReviews(connection, commandeId, { enroll: st === 'Validé' });
+    await syncPurchasePriceReviews(connection, commandeId, { enroll: st === 'Validé', autoApply: true });
+    if (st === 'Validé') await checkCommandePrices(connection, req, commandeId);
 
   await saveBonGerantNumber(connection, 'bons_commande', commandeId, req.body?.numero_gerant, req.user);
     await saveBonFreeLines(connection,'Commande',commandeId,req);
@@ -339,6 +356,7 @@ router.post('/', verifyToken, async (req, res) => {
   res.status(201).json({ message: 'Bon de commande créé avec succès', id: commandeId, numero });
   } catch (error) {
     await connection.rollback();
+    if (error instanceof BonAuthorizationError) return res.status(error.statusCode).json(bonAuthorizationErrorPayload(error));
     console.error('Erreur lors de la création du bon de commande:', error);
     res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Erreur du serveur', error: error?.sqlMessage || error?.message || String(error) });
   } finally {
@@ -786,7 +804,8 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
       }
     }
 
-    await syncPurchasePriceReviews(connection, id, { enroll: enteringValidation });
+    await syncPurchasePriceReviews(connection, id, { enroll: enteringValidation, autoApply: true });
+    if (enteringValidation) await checkCommandePrices(connection, req, id);
 
     // Charger la version enrichie pour réponse
     const [rows] = await connection.execute(`
@@ -801,6 +820,7 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     res.json({ success: true, message: `Statut mis à jour: ${statut}`, data: rows[0] });
   } catch (error) {
     await connection.rollback();
+    if (error instanceof BonAuthorizationError) return res.status(error.statusCode).json(bonAuthorizationErrorPayload(error));
     console.error('PATCH /commandes/:id/statut', error);
     res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Erreur du serveur', error: error?.sqlMessage || error?.message });
   } finally {
@@ -1155,13 +1175,22 @@ router.put('/:id', verifyToken, async (req, res) => {
       }
     }
 
-    await syncPurchasePriceReviews(connection, id, { enroll: oldStatut !== 'Validé' && st === 'Validé' });
+    await syncPurchasePriceReviews(connection, id, { enroll: oldStatut !== 'Validé' && st === 'Validé', autoApply: true });
+    if (st === 'Validé') {
+      // On a bon already validated, only new products and changed purchase prices are checked.
+      const purchaseKey = item => `${Number(item.product_id)}:${Number(item.variant_id) || 0}`;
+      const priceKey = item => `${purchaseKey(item)}:${Number(item.unit_id) || 0}:${Number(item.prix_unitaire)}`;
+      const unchanged = new Set(oldItemsStock.map(priceKey));
+      const toCheck = new Set(items.filter(item => oldStatut !== 'Validé' || !unchanged.has(priceKey(item))).map(purchaseKey));
+      await checkCommandePrices(connection, req, id, { only: item => toCheck.has(purchaseKey(item)) });
+    }
     await saveBonGerantNumber(connection, 'bons_commande', id, req.body?.numero_gerant, req.user);
     await saveBonFreeLines(connection,'Commande',id,req);
     await connection.commit();
     res.json({ message: 'Bon de commande mis à jour avec succès' });
   } catch (error) {
     await connection.rollback();
+    if (error instanceof BonAuthorizationError) return res.status(error.statusCode).json(bonAuthorizationErrorPayload(error));
     console.error('Erreur lors de la mise à jour du bon de commande:', error);
     const status = error?.statusCode && Number.isFinite(Number(error.statusCode)) ? Number(error.statusCode) : 500;
     const msg = status === 500 ? 'Erreur du serveur' : (error?.message || 'Erreur');
@@ -1228,6 +1257,9 @@ router.delete('/:id', verifyToken, async (req, res) => {
       await applyStockDeltas(connection, deltas, req.user?.id ?? null);
     }
 
+    // Before the lots disappear: undo the unchecked automatic increases of this bon.
+    await cancelPendingPurchaseReviews(connection, id);
+
     // Cleanup snapshots linked to this bon_commande
     // (important because product_snapshot has no FK cascade by default)
     await connection.execute('DELETE FROM product_snapshot WHERE bon_commande_id = ?', [id]);
@@ -1240,7 +1272,6 @@ router.delete('/:id', verifyToken, async (req, res) => {
     }
 
     await connection.execute('DELETE FROM livraisons WHERE bon_type = "Commande" AND bon_id = ?', [id]);
-    await connection.execute("UPDATE purchase_price_reviews SET status='cancelled',decided_at=NOW(),revision=revision+1 WHERE bon_commande_id=? AND status='pending'", [id]);
     const [result] = await connection.execute('DELETE FROM bons_commande WHERE id = ?', [id]);
     if (result.affectedRows === 0) {
       await connection.rollback();

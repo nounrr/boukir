@@ -365,9 +365,9 @@ const ProductFormModal: React.FC<ProductFormModalProps> = ({
       if (editingProduct?.id) {
         await refetchFullProduct();
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('Snapshot save failed', e);
-      alert('Erreur lors de la mise à jour des snapshots');
+      showError(e?.data?.message || 'Erreur lors de la mise à jour des snapshots');
     } finally {
       setSavingSnapshots(false);
     }
@@ -1118,8 +1118,9 @@ ${describeStockFailures(outcome.failed)}${doneText}`,
               });
               await updateSnapshots({ snapshots }).unwrap();
               setSnapshotEdits({});
-            } catch (e) {
+            } catch (e: any) {
               console.error('Snapshot save failed during product update', e);
+              await showError(`Le produit est enregistré, mais pas les prix de l'historique d'achat : ${e?.data?.message || 'erreur inconnue'}`, 'Historique non enregistré');
             }
           }
 

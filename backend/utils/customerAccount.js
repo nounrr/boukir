@@ -1,7 +1,6 @@
 /**
- * Creating a customer account with a password: the checks and the insert shared by
- * POST /register (the website's direct sign-up) and the code-confirmed sign-up of the app
- * (POST /register/start then /register/confirm).
+ * Creating a customer account (with a password, or with Google / Facebook). A phone number is always required and
+ * confirmed by code first: POST /register/start or /register/provider/start, then /register/confirm.
  */
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -35,13 +34,10 @@ export async function accountWithPhone(db, phone, exceptId = null) {
 }
 
 /**
- * Checks a sign-up. `method`:
- *   'legacy'  the website's form: e-mail and phone both required (as before);
- *   'email'   signing up with an e-mail confirmed by code (phone optional);
- *   'phone'   signing up with a phone confirmed by SMS code (e-mail optional).
+ * Checks a sign-up with a password: the phone number is required (it is confirmed by code), the e-mail is optional.
  * Returns { data } ready for createLocalAccount (password already hashed), or { error: { status, body } }.
  */
-export async function checkRegistration(db, body, method = 'legacy') {
+export async function checkRegistration(db, body) {
   const {
     prenom, nom, type_compte, password, confirm_password,
     profil_client, client_profile, is_company, societe, company_name, ice,
@@ -53,12 +49,9 @@ export async function checkRegistration(db, body, method = 'legacy') {
   if (!String(prenom || '').trim() || !String(nom || '').trim() || !password) {
     return fail(400, 'Les champs prénom, nom et mot de passe sont obligatoires', !String(prenom || '').trim() ? 'prenom' : !String(nom || '').trim() ? 'nom' : 'password');
   }
-  if (method !== 'phone' && !email) return fail(400, "L'email est obligatoire", 'email');
   if (email && !isValidEmail(email)) return fail(400, "Format d'email invalide", 'email');
-  if (method !== 'email' && !telephone) return fail(400, 'Le numéro de téléphone est obligatoire', 'telephone');
-  if (telephone && !(method === 'legacy' ? /^(\+212|0)[5-7]\d{8}$/.test(telephone) : normalizePhone(telephone))) {
-    return fail(400, 'Format de téléphone invalide', 'telephone');
-  }
+  if (!telephone) return fail(400, 'Le numéro de téléphone est obligatoire', 'telephone');
+  if (!normalizePhone(telephone)) return fail(400, 'Format de téléphone invalide', 'telephone');
   if (String(password).length < 8) return fail(400, 'Le mot de passe doit contenir au moins 8 caractères', 'password');
   if (String(password).length > 100) return fail(400, 'Le mot de passe doit contenir au plus 100 caractères', 'password');
   if (password !== confirm_password) return fail(400, 'Les mots de passe ne correspondent pas', 'confirm_password');
@@ -71,7 +64,7 @@ export async function checkRegistration(db, body, method = 'legacy') {
     return fail(400, registrationIntent.error, registrationIntent.error.includes('catégorie') ? 'maalem_category_id' : 'artisan_path');
   }
 
-  const taken = await addressTaken(db, { email, telephone: method === 'legacy' ? null : telephone });
+  const taken = await addressTaken(db, { email, telephone });
   if (taken) return taken;
 
   const isArtisanRequest = registrationIntent.is_artisan_request;
@@ -96,7 +89,7 @@ export async function checkRegistration(db, body, method = 'legacy') {
       prenom: String(prenom).trim(),
       nom: String(nom).trim(),
       email: email || null,
-      telephone: telephone ? (method === 'legacy' ? telephone : normalizePhone(telephone)) : null,
+      telephone: normalizePhone(telephone),
       password_hash: await bcrypt.hash(String(password), 10),
       type_compte: type_compte || 'Client',
       effective_type_compte: effectiveTypeCompte,
@@ -131,6 +124,52 @@ export async function addressTaken(db, { email, telephone }) {
 const USER_COLUMNS = `id, prenom, nom, email, telephone, type_compte, auth_provider,
   email_verified, phone_verified, avatar_url, locale, is_active, demande_artisan,
   artisan_approuve, created_at, societe, ice, is_company, is_solde`;
+
+/* --------------------------------------------- signing up with Google or Facebook */
+
+// Its own secret: this token only carries a sign-up to its phone step, it never signs anyone in.
+const signupSecret = () => `${getJwtSecret()}:signup`;
+
+/**
+ * The answer to someone new coming from Google or Facebook: no account yet, a phone number to confirm first.
+ * `profile`: { provider, provider_id, email, prenom, nom, avatar_url, locale, type_compte, wants_maalem, maalem_category_id }
+ */
+export function phoneRequiredAnswer(profile) {
+  return {
+    message: 'Ajoutez votre numéro de téléphone et confirmez-le pour créer votre compte.',
+    error_type: 'PHONE_REQUIRED',
+    signup_token: jwt.sign({ profile }, signupSecret(), { expiresIn: '30m' }),
+    prenom: profile.prenom,
+  };
+}
+
+/** Checks the phone step of a Google / Facebook sign-up: { data } ready for createLocalAccount, or { error }. */
+export async function checkProviderRegistration(db, body) {
+  let profile;
+  try {
+    profile = jwt.verify(String(body?.signup_token || ''), signupSecret()).profile;
+  } catch {
+    return fail(400, 'Cette inscription a expiré. Recommencez la connexion.', null, { error_type: 'SIGNUP_EXPIRED' });
+  }
+  const telephone = String(body?.telephone ?? '').trim();
+  if (!telephone) return fail(400, 'Le numéro de téléphone est obligatoire', 'telephone');
+  if (!normalizePhone(telephone)) return fail(400, 'Format de téléphone invalide', 'telephone');
+  const taken = await addressTaken(db, { email: profile.email, telephone });
+  if (taken) return taken;
+  const isArtisanRequest = profile.type_compte === 'Artisan' || profile.type_compte === 'Promoteur';
+  return {
+    data: {
+      ...profile,
+      telephone: normalizePhone(telephone),
+      password_hash: null,
+      effective_type_compte: 'Client',
+      is_artisan_request: isArtisanRequest,
+      is_company: false,
+      societe: null,
+      ice: null,
+    },
+  };
+}
 
 /**
  * Inserts the account inside the caller's transaction and returns { user, maalemProfile } or { error }.
@@ -172,6 +211,14 @@ export async function createLocalAccount(connection, data, { emailVerified = fal
     ],
   );
   const userId = result.insertId;
+
+  if (data.provider === 'google' || data.provider === 'facebook') {
+    await connection.query(
+      `UPDATE contacts SET auth_provider = ?, ${data.provider}_id = ?, avatar_url = ?, locale = COALESCE(?, locale), last_login_at = NOW()
+       WHERE id = ?`,
+      [data.provider, data.provider_id, data.avatar_url ?? null, data.locale ?? null, userId],
+    );
+  }
 
   let maalemProfile = null;
   if (data.wants_maalem) {

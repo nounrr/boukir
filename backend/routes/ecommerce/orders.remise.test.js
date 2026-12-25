@@ -32,6 +32,7 @@ test('manual order remise is credited on delivery and reconciled exactly once', 
       sql = sql.replace(/\s+/g, ' ').trim();
       if (sql.startsWith('CREATE TABLE IF NOT EXISTS ecommerce_order_item_snapshot_allocations')) return [{ affectedRows: 0 }];
       if (sql.startsWith('SELECT') && sql.includes('FROM ecommerce_orders')) return [[{ ...order }]];
+      if (sql.includes('FROM app_settings')) return [[]];
       if (sql.startsWith('SELECT type_compte')) return [[{ type_compte: 'Client' }]];
       if (sql.startsWith('SELECT COALESCE(SUM')) return [[{ total: item.remise_amount }]];
       if (sql.startsWith('SELECT') && sql.includes('FROM ecommerce_order_items')) return [[{ ...item }]];

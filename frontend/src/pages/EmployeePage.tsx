@@ -890,6 +890,9 @@ const EmployeePage: React.FC = () => { // NOSONAR
                         <span className="rounded bg-red-100 px-2 py-1 text-red-800">
                           Bloqué : {Number(employee.bon_client_bloque_autorisations || 0)}
                         </span>
+                        <span className="rounded bg-violet-100 px-2 py-1 text-violet-800">
+                          Sous le coût : {Number(employee.bon_prix_cout_autorisations || 0)}
+                        </span>
                       </div>
                     </td>
                   )}

@@ -229,7 +229,9 @@ function roundMoney(n) {
   return Math.round(Number(n || 0) * 100) / 100;
 }
 
-export async function computeOrderItemRemiseBreakdown(db, orderId, typeCompte) {
+// Un produit sans remise propre rapporte la remise par défaut : defaultRate DH pour 100 DH d'articles,
+// code promo déduit. L'arrondi se fait sur le cumul pour que 100 DH répartis sur trois lignes donnent bien 1 DH.
+export async function computeOrderItemRemiseBreakdown(db, orderId, typeCompte, defaultRate = 0) {
   const remiseColumn = typeCompte === 'Promoteur' ? 'remise_promoteur'
     : (typeCompte === 'Artisan' || typeCompte === 'Artisan/Promoteur' ? 'remise_artisan' : 'remise_client');
 
@@ -238,8 +240,12 @@ export async function computeOrderItemRemiseBreakdown(db, orderId, typeCompte) {
        oi.id AS order_item_id,
        oi.unit_price,
        oi.quantity,
-       COALESCE(pv.${remiseColumn}, p.${remiseColumn}, 0) AS remise_amount_per_unit
+       oi.subtotal,
+       eo.subtotal AS order_subtotal,
+       eo.promo_discount_amount,
+       COALESCE(NULLIF(pv.${remiseColumn}, 0), p.${remiseColumn}, 0) AS remise_amount_per_unit
      FROM ecommerce_order_items oi
+     INNER JOIN ecommerce_orders eo ON eo.id = oi.order_id
      INNER JOIN products p ON oi.product_id = p.id
      LEFT JOIN product_variants pv ON oi.variant_id = pv.id
      WHERE oi.order_id = ?
@@ -247,10 +253,19 @@ export async function computeOrderItemRemiseBreakdown(db, orderId, typeCompte) {
     [orderId]
   );
 
+  let earnedByDefault = 0;
   const items = rows.map((r) => {
     const quantity = Number(r.quantity || 0);
-    const perUnit = Number(r.remise_amount_per_unit || 0);
-    const amount = roundMoney(perUnit * quantity);
+    let perUnit = Number(r.remise_amount_per_unit || 0);
+    let amount = roundMoney(perUnit * quantity);
+    if (perUnit <= 0 && defaultRate > 0) {
+      const orderSubtotal = Number(r.order_subtotal || 0);
+      const paidShare = orderSubtotal > 0 ? Math.max(0, 1 - Number(r.promo_discount_amount || 0) / orderSubtotal) : 1;
+      const before = roundMoney(earnedByDefault);
+      earnedByDefault += Number(r.subtotal || 0) * paidShare * defaultRate / 100;
+      amount = roundMoney(roundMoney(earnedByDefault) - before);
+      perUnit = quantity > 0 ? amount / quantity : 0;
+    }
     return {
       order_item_id: Number(r.order_item_id),
       // For backward compatibility, keep this field name but it now

@@ -95,6 +95,7 @@ const ChiffreAffairesPage: React.FC = () => {
         totalCharges: 0,
         totalChargesBrut: 0,
         totalChargesFixes: 0,
+        totalSortiesRemise: 0,
         totalAvoirsCharge: 0,
         totalSalaires: 0,
         totalRetenuesAbsences: 0,
@@ -287,6 +288,9 @@ const ChiffreAffairesPage: React.FC = () => {
                     {formatAmount(chiffreAffairesData.totalChiffreAffairesAchat)} DH
                   </p>
                   <p className="text-xs text-emerald-700 mt-1">Apres deduction des charges nettes</p>
+                  {(chiffreAffairesData.totalSortiesRemise || 0) > 0 && (
+                    <p className="text-xs text-emerald-700">Dont sorties remise déduites : {formatAmount(chiffreAffairesData.totalSortiesRemise || 0)} DH</p>
+                  )}
                   <div className="mt-3 pt-3 border-t border-emerald-200">
                     <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Taux profit</p>
                     <p className="text-xl font-bold text-gray-900 mt-0.5">{formatProfitPercentage(totalProfitPct)}</p>

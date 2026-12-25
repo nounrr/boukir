@@ -14,7 +14,14 @@ function withContactsServer(database, callback) {
   const originalExecute = pool.execute;
   const originalQuery = pool.query;
   pool.execute = database.execute;
-  pool.query = database.execute;
+  pool.query = async (sql, params) => {
+    // The contacts middleware checks the commercial schema before each route.
+    if (sql === "SHOW COLUMNS FROM employees LIKE 'role'") return [[{ Type: "enum('PDG','Commercial')" }]];
+    if (/^CREATE TABLE IF NOT EXISTS commercial_/i.test(sql.trim())) return [[]];
+    if (/^SHOW COLUMNS FROM (contacts|bons_sortie) LIKE /.test(sql)) return [[{ Field: params[0] }]];
+    if (sql === 'SELECT is_commercial FROM contacts WHERE id = ?') return [[{ is_commercial: 0 }]];
+    return database.execute(sql, params);
+  };
   const app = express();
   app.use(express.json());
   app.use('/api/contacts', contactsRouter);
@@ -155,4 +162,41 @@ test('PUT /api/contacts/:id sans mot de passe ne touche ni au mot de passe ni à
   assert.ok(updateSql, 'UPDATE contacts doit avoir été appelé');
   assert.doesNotMatch(updateSql, /password/);
   assert.doesNotMatch(updateSql, /auth_provider/);
+});
+
+// Régression : l'API renvoyait le mot de passe stocké, le formulaire le renvoyait tel quel
+// et chaque modification du client remplaçait son mot de passe.
+test('modifier un contact ne renvoie pas et ne remplace pas son mot de passe', async () => {
+  const stored = await bcrypt.hash('motdepasseClient', 4);
+  const row = { id: 501, type: 'Fournisseur', nom_complet: 'Contact', solde_cumule: 0, password: stored };
+  let updateSql = null;
+  const database = {
+    async execute(sql) {
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) return [[{ cnt: 0 }]];
+      if (sql.startsWith('SELECT id FROM contacts WHERE id')) return [[{ id: 501 }]];
+      if (sql.startsWith('UPDATE contacts')) { updateSql = sql; return [{ affectedRows: 1 }]; }
+      if (sql.includes('FROM contacts')) return [[row]];
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+  await withContactsServer(database, async (app) => {
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    const url = `http://127.0.0.1:${server.address().port}/api/contacts/501`;
+    try {
+      const read = await fetch(url);
+      assert.equal(read.status, 200);
+      const contact = await read.json();
+      assert.equal(contact.id, 501);
+      assert.equal('password' in contact, false);
+      // Une page restée ouverte avec l'ancienne version renvoie encore le hash.
+      const saved = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ telephone: '0612345678', password: stored }) });
+      assert.equal(saved.status, 200);
+      assert.equal('password' in (await saved.json()), false);
+    } finally {
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+  assert.ok(updateSql);
+  assert.doesNotMatch(updateSql, /password|auth_provider/);
 });

@@ -15,6 +15,18 @@ export function purchaseReviewPv3(row: Pick<PurchasePriceReview, 'sale_price_2'>
   const pv2 = editable && draft ? parsePurchaseReviewPrice(draft.sale_price_2) : Number(row.sale_price_2);
   return pv2 !== null && Number.isFinite(pv2) ? Number((pv2 * 0.97).toFixed(6)) : null;
 }
+/** PVs and wholesale price entered below the cost price (0 = price not set). */
+export function purchaseReviewPricesBelowCost(row: Pick<PurchasePriceReview, 'purchase_price'>, draft: PurchaseReviewDraft) {
+  const cost = Math.max(parsePurchaseReviewPrice(draft.cost_price) ?? 0, Number(row.purchase_price) || 0);
+  const pv2 = parsePurchaseReviewPrice(draft.sale_price_2) ?? 0;
+  const low = (price: number | null) => price !== null && price > 0 && price < cost - 0.000001;
+  return {
+    sale_price: low(parsePurchaseReviewPrice(draft.sale_price)),
+    sale_price_2: low(pv2),
+    pv3: low(Number((pv2 * 0.97).toFixed(6))),
+    wholesale_price: low(parsePurchaseReviewPrice(draft.wholesale_price)),
+  };
+}
 export function purchaseReviewDecision(row: PurchasePriceReview, draft: PurchaseReviewDraft, { allowWholesaleEdit = true } = {}): PurchaseReviewDecision {
   const fields = purchaseReviewFields.filter(key => allowWholesaleEdit || key !== 'wholesale_price');
   const values = fields.map(key => [key, parsePurchaseReviewPrice(draft[key])]);

@@ -1,6 +1,6 @@
 import { hasFullBonEdit } from '../utils/operationPermissions.js';
 import { ensureCommercialSalesSchema, commercialFlag, requireCommercialBonAccess } from '../utils/commercialSales.js';
-import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
+import { validateSalePrices } from '../utils/employeeSalePrice.js';
 import express from 'express';
 import { buildAdvancedBonFilters } from '../utils/bonAdvancedFilters.js';
 import pool from '../db/pool.js';
@@ -1493,7 +1493,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
       return res.status(400).json(blockedClientPayload(blockedClient));
     }
 
-    const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: type });
+    const minimumPriceError = await validateSalePrices(connection, items, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: type });
     if (minimumPriceError) {
       await connection.rollback();
       return res.status(400).json(minimumPriceError);

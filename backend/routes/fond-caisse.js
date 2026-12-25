@@ -1,4 +1,5 @@
 import express from 'express';
+import { lockRemiseWallet, resolveClientRemiseAccount } from '../utils/remiseSettlement.js';
 import { chargeSchemaReady } from './charges.js';
 import pool from '../db/pool.js';
 import { ensurePaymentRemiseColumns, getDirectContactRemiseInfo, getRemisePaymentAccounts } from '../utils/remisePaymentAccounts.js';
@@ -476,8 +477,8 @@ async function getEmployeeName(userId) {
 }
 
 async function resolveFondCaisseRemiseTarget(db, payload, montant) {
-  const rawType = String(payload?.remiseTargetType || '').trim();
-  const rawId = Number(payload?.remiseTargetId);
+  let rawType = String(payload?.remiseTargetType || '').trim();
+  let rawId = Number(payload?.remiseTargetId);
   if (!['client_remise', 'direct_client'].includes(rawType)) {
     const error = new Error('Type beneficiaire remise invalide');
     error.statusCode = 400;
@@ -488,6 +489,11 @@ async function resolveFondCaisseRemiseTarget(db, payload, montant) {
     error.statusCode = 400;
     throw error;
   }
+  if (rawType === 'direct_client') {
+    const account = await resolveClientRemiseAccount(db, null, rawId);
+    if (account) { rawType = 'client_remise'; rawId = Number(account); }
+  }
+  await lockRemiseWallet(db, rawType === 'client_remise' ? rawId : null, rawType === 'direct_client' ? rawId : null);
 
   if (rawType === 'client_remise') {
     const accounts = await getRemisePaymentAccounts(db, { ids: [rawId] });
@@ -620,6 +626,9 @@ router.post('/entries', async (req, res) => {
     if (!Number.isFinite(montant) || montant < 0) {
       return res.status(400).json({ message: 'Montant invalide' });
     }
+    if (entryType === 'sortie_remise' && (!(montant > 0) || modePaiement !== 'Espece')) {
+      return res.status(400).json({ message: 'Une sortie remise doit être positive et payée en espèces.' });
+    }
     if (!ALLOWED_ENTRY_TYPES.has(entryType)) {
       return res.status(400).json({ message: "Type d'entree invalide" });
     }
@@ -671,6 +680,7 @@ router.post('/entries', async (req, res) => {
 
     const connection = await pool.getConnection();
     try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await connection.beginTransaction();
       const remiseTarget = entryType === 'sortie_remise'
         ? await resolveFondCaisseRemiseTarget(connection, req.body, montant)
@@ -749,7 +759,7 @@ router.post('/entries', async (req, res) => {
     }
   } catch (error) {
     console.error('POST /fond-caisse/entries error:', error);
-    res.status(500).json({ message: 'Erreur sauvegarde fond de caisse', error: error?.sqlMessage || error?.message });
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Erreur sauvegarde fond de caisse' });
   }
 });
 
@@ -773,6 +783,7 @@ router.delete('/entries/:id', async (req, res) => {
 
     const connection = await pool.getConnection();
     try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await connection.beginTransaction();
       const [rows] = await connection.query(
         'SELECT entry_type FROM fond_caisse_entries WHERE id = ? LIMIT 1',

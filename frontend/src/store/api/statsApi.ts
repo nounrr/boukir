@@ -33,6 +33,7 @@ export interface ChiffreAffairesStatsResponse {
   totalCharges?: number;
   totalChargesBrut?: number;
   totalChargesFixes?: number;
+  totalSortiesRemise?: number;
   totalAvoirsCharge?: number;
   totalSalaires?: number;
   totalRetenuesAbsences?: number;
@@ -77,6 +78,7 @@ export interface ChiffreDetailCalcul {
 }
 
 export interface ChiffreDetailSection {
+  remiseWithdrawals?: { numero: string; montant: number; opened_at: string; contact_id: number | null; client_nom: string }[];
   type: 'CA_NET' | 'BENEFICIAIRE' | 'ACHATS' | 'CHARGES';
   title: string;
   total: number;
@@ -184,12 +186,12 @@ export const statsApi = apiSlice.injectEndpoints({
         if (args.month) params.set('month', args.month);
         return `/stats/chiffre-affaires?${params.toString()}`;
       },
-      providesTags: ['Bon', 'FixedCharge'],
+      providesTags: ['Bon', 'FixedCharge', 'FondCaisse'],
     }),
 
     getChiffreAffairesDetail: builder.query<ChiffreDetailSection[], { date: string }>({
       query: ({ date }) => `/stats/chiffre-affaires/detail/${encodeURIComponent(date)}`,
-      providesTags: ['Bon', 'FixedCharge'],
+      providesTags: ['Bon', 'FixedCharge', 'FondCaisse'],
     }),
 
     getStatsDetails: builder.query<StatsDetailsResponse, StatsDetailsQuery>({

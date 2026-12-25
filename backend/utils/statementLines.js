@@ -9,6 +9,8 @@ const money = (value) => {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
 };
 
+const FREE_LINE_TYPES = Object.freeze({ BON_SORTIE: 'Sortie', AVOIR_CLIENT: 'Avoir', AVOIR_ECOMMERCE: 'AvoirEcommerce' });
+
 /** One SQL row -> the line the app shows. */
 export function normalizeLine(row) {
   const quantity = Number(row.quantite);
@@ -78,6 +80,14 @@ export async function loadStatementLines(db, rows, { onError = () => {} } = {}) 
         const key = `${source}:${row.doc_id}`;
         if (!lines.has(key)) lines.set(key, []);
         lines.get(key).push(normalizeLine(row));
+      }
+      if (!FREE_LINE_TYPES[source]) continue;
+      // Lines typed by hand, without a catalogue product.
+      const [free] = await db.query('SELECT bon_id, items_json FROM bon_free_lines WHERE bon_type = ? AND bon_id IN (?)', [FREE_LINE_TYPES[source], ids]);
+      for (const row of free) {
+        const key = `${source}:${row.bon_id}`;
+        const items = typeof row.items_json === 'string' ? JSON.parse(row.items_json) : row.items_json || [];
+        lines.set(key, [...(lines.get(key) || []), ...items.map(normalizeLine)]);
       }
     } catch (error) {
       onError(source, error);

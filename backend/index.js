@@ -70,6 +70,7 @@ import ecommerceSearchRouter from './routes/ecommerce/search.js';
 import ecommerceChatRouter from './routes/ecommerce/chat.js';
 import ecommerceCartRouter from './routes/ecommerce/cart.js';
 import ecommerceWishlistRouter from './routes/ecommerce/wishlist.js';
+import ecommerceClientOfferRouter from './routes/ecommerce/clientOffer.js';
 import ecommerceOrdersRouter, {
   ensureEcommerceSnapshotAllocationsTable,
 } from './routes/ecommerce/orders.js';
@@ -310,6 +311,7 @@ const PUBLIC_PATHS = new Set([
   '/api/users/auth/google',
   '/api/users/auth/facebook',
   '/api/users/auth/register/start',
+  '/api/users/auth/register/provider/start',
   '/api/users/auth/register/confirm',
   '/api/users/auth/code/resend',
   '/api/users/auth/password/forgot',
@@ -505,6 +507,7 @@ app.use('/api/ecommerce/pickup-locations', optionalAuth, ecommercePickupLocation
 app.use('/api/nominatim', nominatimRouter); // Address search / reverse geocoding for the website's and the app's map pickers (public)
 app.use('/api/ecommerce/cart', ecommerceCartRouter); // E-commerce cart (requires auth)
 app.use('/api/ecommerce/wishlist', ecommerceWishlistRouter); // E-commerce wishlist (requires auth)
+app.use('/api/ecommerce/client-offer', ecommerceClientOfferRouter); // Progression du client vers le prix 2 (requires auth)
 app.use('/api/ecommerce/order-notifications', ecommerceOrderNotificationsRouter);
 app.use('/api/ecommerce/orders', optionalAuth, ecommerceOrdersRouter); // E-commerce orders (supports guest checkout)
 app.use('/api/ecommerce/payments/cmi', optionalAuth, ecommerceCmiPaymentsRouter); // Paiement carte CMI (propriétaire ou jeton)

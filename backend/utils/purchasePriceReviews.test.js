@@ -1,6 +1,7 @@
+import { ensurePriceAuthorizationSchema } from './bonExceptionAuthorization.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateReviewPrices,validateReviewSelection,sameCatalogPrices,decidePurchasePriceReviews,reviewPurchaseIsCurrent} from './purchasePriceReviews.js';
+import {validateReviewPrices,validateReviewSelection,sameCatalogPrices,decidePurchasePriceReviews,reviewPurchaseIsCurrent,automaticIncreasePrices} from './purchasePriceReviews.js';
 import {purchaseReviewAccess} from '../routes/purchasePriceReviews.js';
 import {backfillPurchaseReviewMonth,purchaseReviewMonthBounds} from './purchasePriceReviewBackfill.js';
 import {loadPreviousReviewReference} from './purchasePriceReviews.js';
@@ -32,6 +33,13 @@ test('manual prices preserve zeros and reject blanks, nonfinite, negative or ove
  assert.equal(sameCatalogPrices({prix_achat:0},{prix_achat:null}),false);
 });
 
+test('an automatic increase adds the purchase percentage and never lowers a catalogue price',()=>{
+ const increase={purchase_price:120,sale_price:180,sale_price_2:0,cost_price:126,wholesale_price:138,cost_percentage:5};
+ assert.deepEqual(automaticIncreasePrices(increase,{prix_vente:150,prix_vente_2:0,prix_gros:115}),{sale_price:180,sale_price_2:0,cost_price:126,wholesale_price:138});
+ assert.deepEqual(automaticIncreasePrices(increase,{prix_vente:200,prix_vente_2:170,prix_gros:140}),{sale_price:200,sale_price_2:170,cost_price:126,wholesale_price:140});
+ assert.equal(automaticIncreasePrices({...increase,cost_price:0,cost_percentage:0},{}).cost_price,122.4);
+});
+
 test('purchase reviews do not bypass internal-price or employee validation restrictions',()=>{
  assert.deepEqual(purchaseReviewAccess({role:'PDG'}),{allowed:true,can_validate:true});
  assert.deepEqual(purchaseReviewAccess({role:'Manager',acces_prix_internes:1}),{allowed:true,can_validate:false});
@@ -57,6 +65,8 @@ test('changed catalogue can be deliberately acknowledged without bypassing revis
    if(sql.startsWith('UPDATE')) {writes.push({sql,params});return [{affectedRows:1}];}
    throw new Error(sql);
  }};
+ await assert.rejects(decidePurchasePriceReviews(db,[{id:342,revision:1,catalog_prices:{...current},prices:{sale_price:120,sale_price_2:110,cost_price:92,wholesale_price:91}}],1,true),{code:'REVIEW_PRICE_BELOW_COST'});
+ assert.equal(writes.length,0);
  const item={id:342,revision:1,prices:{sale_price:120,sale_price_2:110,cost_price:92,wholesale_price:105}};
  await assert.rejects(decidePurchasePriceReviews(db,[item],1,true),error=>error.code==='CATALOG_PRICE_CONFLICT' && error.review_id===342 && error.current_catalog_prices.prix_vente===115);
  assert.equal(writes.length,0);
@@ -83,7 +93,7 @@ test('changed catalogue can be deliberately acknowledged without bypassing revis
 
 });
 
-test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cannot be applied twice', {skip:process.env.RUN_DB_TESTS!=='1'}, async()=>{
+test('real SQL and HTTP purchase lifecycle: validation raises the prices, then each increase is checked once', {skip:process.env.RUN_DB_TESTS!=='1'}, async()=>{
  const {default:pool}=await import('../db/pool.js');
  const {ensurePurchasePriceReviewSchema}=await import('../db/ensurePurchasePriceReviewSchema.js');
  const {ensureSalePrice3Schema}=await import('../db/ensureSalePrice3Schema.js');
@@ -98,10 +108,11 @@ test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cann
  try {
   await connection.query('CREATE DATABASE `'+fixtureDb+'`');
   const tables=['products','product_variants','product_units','product_snapshot','bons_commande','commande_items','contacts','vehicules','livraisons','employees',
-   'sortie_items','comptant_items','ecommerce_order_items','ecommerce_order_item_snapshot_allocations','avoir_client_items','avoir_comptant_items','avoir_fournisseur_items','avoir_ecommerce_items'];
+   'sortie_items','comptant_items','ecommerce_order_items','ecommerce_order_item_snapshot_allocations','avoir_client_items','avoir_comptant_items','avoir_fournisseur_items','avoir_ecommerce_items',
+   'inventory_count_stock_baselines','inventory_count_stock_runs','bon_free_lines','employee_bon_authorization_events'];
   for(const table of tables) await connection.query(`CREATE TABLE \`${fixtureDb}\`.\`${table}\` LIKE \`${originalDb}\`.\`${table}\``);
   await connection.query('USE `'+fixtureDb+'`');
-  await ensurePurchasePriceReviewSchema(connection);await ensureSalePrice3Schema(connection);
+  await ensurePurchasePriceReviewSchema(connection);await ensureSalePrice3Schema(connection);await ensurePriceAuthorizationSchema(connection);
   pool.query=connection.query.bind(connection);pool.execute=connection.execute.bind(connection);
   pool.getConnection=async()=>({query:connection.query.bind(connection),execute:connection.execute.bind(connection),beginTransaction:connection.beginTransaction.bind(connection),commit:connection.commit.bind(connection),rollback:connection.rollback.bind(connection),release(){}});
   const {default:commandesRouter}=await import('../routes/commandes.js');
@@ -134,17 +145,22 @@ test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cann
   const draft=await ok('/commandes','POST',payload());
   assert.deepEqual(await prices(),original);assert.equal((await ok('/reviews')).total,0);
   await ok(`/commandes/${draft.id}/statut`,'PATCH',{statut:'Validé'});
-  assert.deepEqual(await prices(),original);
+  const close=(actual,expected)=>{for(const [key,value] of Object.entries(expected)) assert.ok(Math.abs(actual[key]-value)<0.006,`${key}: ${actual[key]} != ${value}`);};
+  // 110 → 120: PV1, PV2 and wholesale +9.09 %; the old cost was below the purchase price, so it is repaired.
+  close(await prices(),{prix_achat:120,prix_vente:163.6364,prix_vente_2:152.7273,prix_gros:130.9091,cout_revient:122.4});
   let pending=(await ok('/reviews')).data;assert.equal(pending.length,1);
   let row=pending[0];assert.equal(Number(row.purchase_price),120);assert.equal(Number(row.previous_purchase_price),110);
   const [[lot]]=await connection.query('SELECT * FROM product_snapshot WHERE bon_commande_id=?',[draft.id]);
-  assert.equal(Number(lot.cout_revient),105);assert.equal(Number(lot.prix_gros),120);
+  close(lot,{prix_achat:120,prix_vente:163.6364,cout_revient:122.4,prix_gros:130.9091});
+  assert.equal(row.auto_applied,true);assert.equal(Number(row.previous_sale_price),150);assert.equal(Number(row.previous_wholesale_price),120);
+  const raised=await prices();
   await ok(`/commandes/${draft.id}/statut`,'PATCH',{statut:'Validé'});
   assert.equal((await ok('/reviews')).total,1);
   const selection={items:[{id:Number(row.id),revision:row.revision,prices:{sale_price:190,sale_price_2:180,cost_price:130,wholesale_price:150}}]};
   assert.equal((await call('/reviews/apply','POST',selection,{'x-cin':'K601598','x-role':'ManagerPlus'})).status,403);
   assert.equal((await call('/reviews/apply','POST',{items:[{...selection.items[0],prices:{...selection.items[0].prices,cost_price:''}}]})).status,400);
-  assert.deepEqual(await prices(),original);
+  assert.equal((await call('/reviews/apply','POST',{items:[{...selection.items[0],prices:{...selection.items[0].prices,wholesale_price:129}}]})).status,400);
+  assert.deepEqual(await prices(),raised);
   await ok('/reviews/apply','POST',selection);
   assert.equal((await call('/reviews/apply','POST',selection)).status,409);
   const after=await prices();assert.equal(after.prix_achat,120);assert.equal(after.prix_vente,190);assert.equal(after.prix_vente_3,174.6);
@@ -167,13 +183,18 @@ test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cann
   await ok(`/commandes/${next.id}`,'PUT',payload(160,'Validé'));
   assert.equal((await call('/reviews/apply','POST',{items:[{id:Number(row.id),revision:row.revision,prices:selection.items[0].prices}]})).status,409);
   row=(await ok('/reviews')).data[0];assert.equal(Number(row.purchase_price),160);
+  close(await prices(),{prix_achat:160,prix_vente:253.3333,prix_vente_2:240,cout_revient:173.3333,prix_gros:200});
+  // Saving the same purchase again changes nothing.
+  const beforeResave=await prices();await ok(`/commandes/${next.id}`,'PUT',payload(160,'Validé'));
+  assert.deepEqual(await prices(),beforeResave);assert.equal((await ok('/reviews')).data[0].id,row.id);
   await ok(`/commandes/${next.id}/statut`,'PATCH',{statut:'Annulé'});
   assert.equal((await ok('/reviews')).total,0);
+  assert.deepEqual(await prices(),after,'cancelling an unchecked purchase restores the previous prices');
   await ok(`/commandes/${next.id}/statut`,'PATCH',{statut:'Validé'});
   assert.equal((await ok('/reviews')).total,1);
   row=(await ok('/reviews')).data[0];
   await ok('/reviews/dismiss','POST',{items:[{id:Number(row.id),revision:row.revision}]});
-  assert.equal((await ok('/reviews')).total,0);assert.equal((await prices()).prix_vente,190);
+  assert.equal((await ok('/reviews')).total,0);assert.deepEqual(await prices(),beforeResave,'ignoring keeps the raised prices');
   // A later validated purchase prevents an older proposal from overwriting prices.
   const earlier=await ok('/commandes','POST',payload(200,'Validé'));
   const earlierRow=(await ok('/reviews')).data[0];
@@ -182,15 +203,42 @@ test('real SQL and HTTP purchase lifecycle: proposals wait for approval and cann
   const decision=r=>({id:Number(r.id),revision:r.revision,prices:{sale_price:300,sale_price_2:280,cost_price:230,wholesale_price:260}});
   assert.equal((await call('/reviews/apply','POST',{items:[decision(earlierRow)]})).status,409);
   // Catalogue changes also require a fresh, deliberate review rather than silently overwriting them.
-  await connection.query('UPDATE products SET prix_vente=191 WHERE id=1');
+  const {prix_vente:raisedPv}=await prices();
+  await connection.query('UPDATE products SET prix_vente=prix_vente+1 WHERE id=1');
   assert.equal((await call('/reviews/apply','POST',{items:[decision(laterRow)]})).status,409);
-  await connection.query('UPDATE products SET prix_vente=190 WHERE id=1');
+  await connection.query('UPDATE products SET prix_vente=? WHERE id=1',[raisedPv]);
   await ok('/reviews/apply','POST',{items:[decision(laterRow)]});
   const [[superseded]]=await connection.query('SELECT status FROM purchase_price_reviews WHERE id=?',[earlierRow.id]);
   assert.equal(superseded.status,'superseded');
   assert.equal((await prices()).prix_vente,300);
   const removed=await ok('/commandes','POST',payload(240,'Validé'));
   await ok('/commandes/'+removed.id,'DELETE');assert.equal((await ok('/reviews')).total,0);
+  assert.equal((await prices()).prix_vente,300);assert.equal((await prices()).prix_achat,220);
+  // A PV or a wholesale price below cost blocks validation for everyone, however it is requested.
+  await connection.query("INSERT INTO products (id,designation,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros) VALUES (3,'Bas',100,150,140,105,90),(4,'Sans PV',100,0,0,105,120)");
+  for(const [product,label] of [[3,'prix gros'],[4,'PV1']]) {
+   for(const role of ['PDG','ManagerPlus']) {
+    const refused=await call('/commandes','POST',payload(100,'Validé',product),{'x-role':role});
+    assert.equal(refused.status,409);assert.ok(refused.data.message.includes(label),refused.data.message);
+    assert.equal(/105/.test(refused.data.message),role==='PDG','only the PDG sees amounts');
+   }
+  }
+  const waiting=await ok('/commandes','POST',payload(100,'En attente',3));
+  assert.equal((await call(`/commandes/${waiting.id}/statut`,'PATCH',{statut:'Validé'})).status,409);
+  assert.equal((await call(`/commandes/${waiting.id}`,'PUT',payload(100,'Validé',3))).status,409);
+  const [[still]]=await connection.query('SELECT statut FROM bons_commande WHERE id=?',[waiting.id]);assert.equal(still.statut,'En attente');
+  // Once the product is corrected the same bon validates, and its own lot follows.
+  await connection.query('UPDATE products SET prix_gros=115 WHERE id=3');
+  await ok(`/commandes/${waiting.id}/statut`,'PATCH',{statut:'Validé'});
+  const [[fixedLot]]=await connection.query('SELECT prix_gros FROM product_snapshot WHERE bon_commande_id=?',[waiting.id]);assert.equal(Number(fixedLot.prix_gros),115);
+  // First purchase ever: the catalogue is the reference, including after an edit.
+  await connection.query("INSERT INTO products (id,designation,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros) VALUES (5,'Premier',100,150,140,105,120)");
+  const first=await ok('/commandes','POST',payload(150,'Validé',5));
+  close(await prices(5),{prix_achat:150,prix_vente:225,prix_vente_2:210,cout_revient:157.5,prix_gros:180});
+  await ok(`/commandes/${first.id}`,'PUT',payload(120,'Validé',5));
+  close(await prices(5),{prix_achat:120,prix_vente:180,prix_vente_2:168,cout_revient:126,prix_gros:144});
+  await ok(`/commandes/${first.id}/statut`,'PATCH',{statut:'En attente'});
+  close(await prices(5),{prix_achat:100,prix_vente:150,prix_vente_2:140,cout_revient:105,prix_gros:120});
   const preceding=await loadPreviousReviewReference(connection,1,null,draft.id,{prix_achat:999});
   assert.equal(Number(preceding.prix_achat),110,'an old bon must not use a newer snapshot as its reference');
   await connection.query("INSERT INTO bons_commande (id,date_creation,montant_total,statut,created_by) VALUES (900,'2026-11-15',5,'Validé',1),(901,'2026-10-31',4,'Validé',1),(902,'2026-12-01',9,'Validé',1)");

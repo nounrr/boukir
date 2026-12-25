@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePurchaseReviewPrice, purchaseReviewDecision, purchaseReviewPv3 } from './purchasePriceReview.ts';
+import { parsePurchaseReviewPrice, purchaseReviewDecision, purchaseReviewPricesBelowCost, purchaseReviewPv3 } from './purchasePriceReview.ts';
 
 test('manual purchase review prices accept zero and French decimals but reject ambiguous or invalid values', () => {
   assert.equal(parsePurchaseReviewPrice('0'), 0);
@@ -33,4 +33,11 @@ test('non-PDG decisions omit hidden wholesale prices without clearing the stored
   const row = { id: 7, revision: 3, designation: 'Produit test' } as any;
   const payload = purchaseReviewDecision(row, { sale_price: '180', sale_price_2: '150', cost_price: '126', wholesale_price: '' }, { allowWholesaleEdit: false });
   assert.deepEqual(payload.prices, { sale_price: 180, sale_price_2: 150, cost_price: 126 });
+});
+
+test('PV and wholesale prices below cost are flagged, unset prices are not', () => {
+  const row = { purchase_price: 100 } as any;
+  const draft = { sale_price: '150', sale_price_2: '0', cost_price: '105', wholesale_price: '104' };
+  assert.deepEqual(purchaseReviewPricesBelowCost(row, draft), { sale_price: false, sale_price_2: false, pv3: false, wholesale_price: true });
+  assert.equal(purchaseReviewPricesBelowCost(row, { ...draft, sale_price_2: '106' }).pv3, true);
 });

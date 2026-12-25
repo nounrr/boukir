@@ -1,11 +1,14 @@
 import { ensureProductCategoriesSchema } from '../../utils/productCategories.js';
 import { Router } from 'express';
+import { clientPrix2Responses } from '../../utils/ecommerceClientProgram.js';
 import OpenAI from 'openai';
 import pool from '../../db/pool.js';
 import { EMBEDDING_MODEL, analyzeImage, cleanWords, geminiKey, prepareImage, searchByImage } from '../../utils/visualSearch.js';
 import { ensureCategoryColumns } from '../../utils/ensureCategorySchema.js';
 
 const router = Router();
+// Clients au prix de vente 2 : leurs prix remplacent les prix publics dans les réponses.
+router.use(clientPrix2Responses);
 
 // UI-only limit; do not leak real stock quantities.
 // No per-item limit for customers (owner decision, Dec 2026): only a sanity cap against absurd numbers.

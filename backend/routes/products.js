@@ -2,6 +2,8 @@ import { commercialPrices, ensureCommercialPriceSchema, validateCommercialVarian
 import { normalizeSalePublicationChoices, assertPublicationTargets, applySalePublicationChoices } from '../utils/salePricePublication.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
 import { normalizePurchaseCost } from '../../shared/productCost.js';
+import { unitCostFactor } from '../../shared/unitCostFactor.js';
+import { productPriceRefusal } from '../utils/priceFloor.js';
 import { resolveVariantPrices } from '../../shared/variantPrices.js';
 import { stockSnapshotEligibilitySql, stockSnapshotPriceEligibilitySql } from '../utils/stockSnapshotEligibility.js';
 import { ensureSalePrice3Schema } from '../db/ensureSalePrice3Schema.js';
@@ -53,6 +55,21 @@ import { ensureSalePriceWebResearchSchema } from '../db/ensureSalePriceWebResear
 import { optimizeUploadedFiles } from '../utils/optimizeImage.js';
 
 const router = Router();
+
+const parseFormList = (value) => {
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+};
+
+// Sale units against the cost of the product they contain.
+const unitPriceEntries = (units, cost, purchaseRaised = false, existingUnits = []) => units.map((unit) => {
+  const before = existingUnits.find((row) => Number(row.id) === Number(unit?.id)) || null;
+  const factor = unitCostFactor(unit);
+  return { name: `unité « ${unit?.unit_name || ''} »`, next: { prix_vente: unit?.prix_vente, prix_vente_2: unit?.prix_vente_2 },
+    cost: cost * factor, before, costRaised: purchaseRaised || (before != null && factor > unitCostFactor(before)) };
+});
 router.use('/category-order', createCategoryProductOrderRouter(pool, (productId, categoryId) => revalidateEcommerceProduct(productId, { categoryId })));
 
 function revalidateProductIds(productIds) {
@@ -3582,6 +3599,19 @@ router.post('/', upload.fields([
     await validateProductCategories(pool, categoryIds);
     const catId = categoryIds[0] || null;
 
+    const refusal = productPriceRefusal([
+      { name: 'produit', next: { prix_vente: pv, prix_vente_2: pv2, prix_gros: pg }, cost: cr },
+      ...parseFormList(variants).map((v) => {
+        const next = { prix_vente: lockVariantPrixVente ? lockedVariantPrixVente : v?.prix_vente, prix_vente_2: v?.prix_vente_2 };
+        const prices = resolveVariantPrices({ ...v, ...next }, {
+          prix_achat: pa, cout_revient_pourcentage: crp, prix_gros_pourcentage: pgp,
+        }, { isService, canEditWholesale: req.user?.role === 'PDG' });
+        return { name: `variante « ${v?.variant_name || ''} »`, next: { ...next, prix_gros: prices.prix_gros }, cost: prices.cout_revient };
+      }),
+      ...unitPriceEntries(parsedUnitsForInsert || [], cr),
+    ], req.user);
+    if (refusal) return res.status(400).json(refusal);
+
     const [result] = await pool.query(
       `INSERT INTO products
       (prix_commercial, prix_commercial_2, designation, reference_2, designation_ar, designation_en, designation_zh, categorie_id, brand_id, quantite, kg, prix_achat, cout_revient_pourcentage, cout_revient, prix_gros_pourcentage, prix_gros, prix_vente_pourcentage, prix_vente, prix_vente_2, remise_client, remise_artisan, remise_promoteur, est_service, rappel_non_calcule, non_stockable, image_url, fiche_technique, fiche_technique_ar, fiche_technique_en, fiche_technique_zh, description, description_ar, description_en, description_zh, pourcentage_promo, ecom_published, stock_partage_ecom, stock_partage_ecom_qty, has_variants, is_obligatoire_variant, base_unit, categorie_base, created_by, created_at, updated_at)
@@ -4048,6 +4078,31 @@ router.put('/:id', upload.fields([
         ? (Number(categorie_id) === 0 || categorie_id === null || categorie_id === '' ? [] : parseCategoryIds([categorie_id]))
         : undefined;
     if (categoryIds !== undefined) await validateProductCategories(pool, categoryIds);
+
+    // Checked before the first write, so a refusal changes nothing.
+    if (req.user?.role !== 'PDG') {
+      const purchaseRaised = pa > Number(existing.prix_achat ?? 0);
+      const [variantRows] = variantsJson === undefined ? [[]] : await pool.query(
+        'SELECT id, prix_achat, cout_revient, cout_revient_pourcentage, prix_vente, prix_vente_2, prix_gros, prix_gros_pourcentage FROM product_variants WHERE product_id = ?', [id]
+      );
+      const [unitRows] = await pool.query(
+        'SELECT id, unit_name, conversion_factor, is_default, prix_vente, prix_vente_2 FROM product_units WHERE product_id = ?', [id]
+      );
+      const refusal = productPriceRefusal([
+        { name: 'produit', next: { prix_vente: pv, prix_vente_2: pv2, prix_gros: pg }, cost: cr, before: existing, costRaised: purchaseRaised },
+        ...parseFormList(variantsJson).map((v) => {
+          const before = variantRows.find((row) => Number(row.id) === Number(v?.id)) || null;
+          const next = { prix_vente: lockVariantPrixVente ? lockedVariantPrixVente : v?.prix_vente, prix_vente_2: v?.prix_vente_2 };
+          const prices = resolveVariantPrices({ ...v, ...next }, {
+            prix_achat: pa, cout_revient_pourcentage: crp, prix_gros_pourcentage: pgp,
+          }, { isService, existing: before, canEditCost: canEditCoutRevient, canEditWholesale: false });
+          return { name: `variante « ${v?.variant_name || ''} »`, next: { ...next, prix_gros: prices.prix_gros }, cost: prices.cout_revient,
+            before, costRaised: before != null && prices.prix_achat > Number(before.prix_achat ?? 0) };
+        }),
+        ...unitPriceEntries(unitsJson === undefined ? unitRows : parseFormList(unitsJson), cr, purchaseRaised, unitRows),
+      ], req.user);
+      if (refusal) return res.status(400).json(refusal);
+    }
 
     // Image handling
     const newImage = req.files?.['image']?.[0];
@@ -4943,6 +4998,25 @@ router.patch('/snapshots', async (req, res, next) => {
         [snapshotIds]
       )
       : [[]];
+    if (req.user?.role !== 'PDG' && snapshotIds.length) {
+      const [lots] = await pool.query(
+        `SELECT ps.id, ps.prix_vente, ps.prix_vente_2, ps.prix_gros, ps.prix_gros_pourcentage, ps.cout_revient, ps.cout_revient_pourcentage,
+           COALESCE(p.est_service, 0) est_service
+         FROM product_snapshot ps JOIN products p ON p.id = ps.product_id WHERE ps.id IN (?)`, [snapshotIds]
+      );
+      const refusal = productPriceRefusal(snapshots.flatMap((s) => {
+        const before = lots.find((lot) => Number(lot.id) === Number(s?.id));
+        if (!before || Number(before.est_service) === 1) return [];
+        // Same rule as the update below: without its own amount or rate, a price follows the purchase price.
+        const follows = (field) => s[field] ?? (s.prix_achat != null && s[`${field}_pourcentage`] == null
+          ? Math.round(Number(s.prix_achat) * (100 + Number(before[`${field}_pourcentage`] ?? 0))) / 100
+          : before[field]);
+        const cost = Number(follows('cout_revient') ?? 0);
+        return [{ name: `lot n° ${before.id}`, cost, before, costRaised: cost > Number(before.cout_revient ?? 0) + 0.0051,
+          next: { prix_vente: s.prix_vente ?? before.prix_vente, prix_vente_2: s.prix_vente_2 ?? before.prix_vente_2, prix_gros: follows('prix_gros') } }];
+      }), req.user);
+      if (refusal) return res.status(400).json(refusal);
+    }
     let updated = 0;
     for (const s of snapshots) {
       const id = Number(s.id);

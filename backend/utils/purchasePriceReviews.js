@@ -1,5 +1,7 @@
 import { calculatePurchaseIncrease } from './purchasePriceIncrease.js';
 import { fillMissingSnapshotPrices } from './missingSnapshotPrices.js';
+import { belowCost, pricesBelowCost } from './priceFloor.js';
+import { normalizePurchaseCost } from '../../shared/productCost.js';
 
 export const REVIEW_PRICE_FIELDS = ['sale_price', 'sale_price_2', 'cost_price', 'wholesale_price'];
 const CATALOG_FIELDS = ['prix_achat', 'prix_vente', 'prix_vente_2', 'cout_revient', 'prix_gros'];
@@ -52,7 +54,7 @@ export async function loadReviewCatalog(db, productId, variantId, lock = false) 
     variant = variants[0];
     if (!variant) return null;
   }
-  const reference = { ...p };
+  const reference = { ...p, variant_name: variant?.variant_name ?? null, parent_prices: { prix_vente: p.prix_vente, prix_vente_2: p.prix_vente_2, prix_gros: p.prix_gros } };
   for (const key of [...CATALOG_FIELDS, 'cout_revient_pourcentage', 'prix_gros_pourcentage']) reference[key] = variant?.[key] ?? p[key];
   return { reference, stockQuantity: Number(variant ? variant.stock_quantity : p.quantite) || 0, catalog: Object.fromEntries(CATALOG_FIELDS.map(key => [key, reference[key] == null ? null : Number(reference[key])])) };
 }
@@ -133,47 +135,152 @@ export async function ensureDirectValidatedCommandeSnapshots(db, bonId, { valida
     SET ci.product_snapshot_id=ps.id WHERE ci.bon_commande_id=?`, [bonId]);
 }
 
-export async function syncPurchasePriceReviews(db, bonId, { enroll = false } = {}) {
+const REVIEW_TO_CATALOG = { sale_price: 'prix_vente', sale_price_2: 'prix_vente_2', cost_price: 'cout_revient', wholesale_price: 'prix_gros' };
+
+// Catalogue as it stands once a set of review prices has been applied.
+const catalogAfterReview = (purchasePrice, prices) => ({
+  prix_achat: Number(purchasePrice),
+  ...Object.fromEntries(REVIEW_PRICE_FIELDS.map(key => [REVIEW_TO_CATALOG[key], Number(prices[key] || 0)])),
+});
+
+// A pending review with applied_prices is an automatic increase waiting to be checked.
+export const isAutoApplied = row => row.status === 'pending' && row.applied_prices != null;
+
+const priceRate = (price, purchase) => price == null || !(Number(purchase) > 0) ? 0
+  : Math.max(-999.99, Math.min(999.99, Number(((Number(price) / Number(purchase) - 1) * 100).toFixed(2))));
+
+async function writeCatalogPrices(db, { productId, variantId, bonId }, prices) {
+  const set = 'prix_vente=?,prix_vente_2=?,cout_revient=?,prix_gros=?,prix_vente_pourcentage=?,cout_revient_pourcentage=?,prix_gros_pourcentage=?';
+  const values = purchase => [prices.prix_vente ?? 0, prices.prix_vente_2 ?? 0, prices.cout_revient ?? 0, prices.prix_gros ?? 0,
+    priceRate(prices.prix_vente, purchase), priceRate(prices.cout_revient, purchase), priceRate(prices.prix_gros, purchase)];
+  const own = [prices.prix_achat ?? 0, ...values(prices.prix_achat)];
+  if (variantId) await db.query(`UPDATE product_variants SET prix_achat=?,${set} WHERE id=? AND product_id=?`, [...own, variantId, productId]);
+  else await db.query(`UPDATE products SET prix_achat=?,${set} WHERE id=?`, [...own, productId]);
+  // The lot keeps the purchase price of its own bon.
+  const [lots] = await db.query('SELECT id,prix_achat FROM product_snapshot WHERE bon_commande_id=? AND product_id=? AND variant_id <=> ? FOR UPDATE', [bonId, productId, variantId || null]);
+  for (const lot of lots) await db.query(`UPDATE product_snapshot SET ${set} WHERE id=?`, [...values(lot.prix_achat), lot.id]);
+}
+
+// The PVs and the wholesale price take the percentage of the purchase increase. An automatic
+// increase never lowers a price already set higher in the catalogue; the cost follows the purchase.
+export function automaticIncreasePrices(increase, catalog) {
+  const highest = (raised, current) => Number(raised) > 0 ? Math.max(Number(raised), Number(current) || 0) : Number(current) || 0;
+  return {
+    sale_price: highest(increase.sale_price, catalog.prix_vente),
+    sale_price_2: highest(increase.sale_price_2, catalog.prix_vente_2),
+    cost_price: normalizePurchaseCost(increase.purchase_price, increase.cost_price, increase.cost_percentage > 0 ? increase.cost_percentage : 2).cost,
+    wholesale_price: highest(increase.wholesale_price, catalog.prix_gros),
+  };
+}
+
+// Withdraws pending reviews. Prices raised automatically return to their previous values,
+// unless somebody has changed the product since.
+export async function cancelPendingPurchaseReviews(db, bonId, keep = () => false) {
+  const [pending] = await db.query("SELECT * FROM purchase_price_reviews WHERE bon_commande_id=? AND status='pending' FOR UPDATE", [bonId]);
+  for (const row of pending) {
+    if (keep(row)) continue;
+    if (isAutoApplied(row)) {
+      const current = await loadReviewCatalog(db, row.product_id, row.variant_id, true);
+      if (current && sameCatalogPrices(current.catalog, catalogAfterReview(row.purchase_price, parseReviewJson(row.applied_prices)))) {
+        await writeCatalogPrices(db, { productId: row.product_id, variantId: row.variant_id, bonId }, parseReviewJson(row.catalog_prices));
+      }
+    }
+    await db.query("UPDATE purchase_price_reviews SET status='cancelled',applied_prices=NULL,revision=revision+1,decided_at=NOW() WHERE id=?", [row.id]);
+  }
+}
+
+// autoApply raises the catalogue immediately and leaves the review pending for checking.
+// Historical imports leave it off: they only create proposals.
+export async function syncPurchasePriceReviews(db, bonId, { enroll = false, autoApply = false } = {}) {
   const [[bon]] = await db.query('SELECT statut FROM bons_commande WHERE id=?', [bonId]);
-  if (bon?.statut === 'Validé') await fillMissingSnapshotPrices(db, bonId);
-  if (enroll && bon?.statut === 'Validé') await db.query('INSERT IGNORE INTO purchase_price_review_bons (bon_commande_id) VALUES (?)', [bonId]);
+  const validated = bon?.statut === 'Validé';
+  if (validated) await fillMissingSnapshotPrices(db, bonId);
+  if (enroll && validated) await db.query('INSERT IGNORE INTO purchase_price_review_bons (bon_commande_id) VALUES (?)', [bonId]);
   const [enrolled] = await db.query('SELECT bon_commande_id FROM purchase_price_review_bons WHERE bon_commande_id=?', [bonId]);
   if (!enrolled.length) return;
+  const [pending] = await db.query("SELECT * FROM purchase_price_reviews WHERE bon_commande_id=? AND status='pending' FOR UPDATE", [bonId]);
+  const sameEntity = (item, row) => Number(item.product_id) === Number(row.product_id) && Number(item.variant_id || 0) === Number(row.variant_key);
   const candidates = [];
-  if (bon?.statut === 'Validé') {
+  if (validated) {
     for (const item of await loadReviewBonItems(db, bonId)) {
       const current = await loadReviewCatalog(db, item.product_id, item.variant_id, true);
       if (!current) continue;
-      const previous = await loadPreviousReviewReference(db,item.product_id,item.variant_id,bonId,current.reference);
-      const increase = calculatePurchaseIncrease(previous,item.prix_unitaire);
-      if (increase) candidates.push({ item, current, increase });
+      // Without an earlier lot the catalogue is the reference: use it as it was before this bon raised it.
+      const raised = pending.find(row => isAutoApplied(row) && sameEntity(item, row));
+      const fallback = raised ? { ...current.reference, ...parseReviewJson(raised.catalog_prices) } : current.reference;
+      const previous = await loadPreviousReviewReference(db, item.product_id, item.variant_id, bonId, fallback);
+      const increase = calculatePurchaseIncrease(previous, item.prix_unitaire);
+      if (increase) candidates.push({ item, increase });
     }
   }
-  const [pending] = await db.query("SELECT id,product_id,variant_key,purchase_price FROM purchase_price_reviews WHERE bon_commande_id=? AND status='pending' FOR UPDATE",[bonId]);
-  for (const row of pending) {
-    if (!candidates.some(({item,increase}) => Number(item.product_id)===Number(row.product_id) && Number(item.variant_id||0)===Number(row.variant_key) && Math.abs(increase.purchase_price-Number(row.purchase_price))<0.0000005)) {
-      await db.query("UPDATE purchase_price_reviews SET status='cancelled',revision=revision+1,decided_at=NOW() WHERE id=?",[row.id]);
-    }
-  }
-  for (const {item,current,increase} of candidates) {
-    const [existing] = await db.query('SELECT id,status FROM purchase_price_reviews WHERE bon_commande_id=? AND product_id=? AND variant_key=? AND purchase_price=? FOR UPDATE',[bonId,item.product_id,item.variant_id||0,increase.purchase_price]);
+  await cancelPendingPurchaseReviews(db, bonId, row => candidates.some(({ item, increase }) =>
+    sameEntity(item, row) && sameBuyPrice(increase.purchase_price, row.purchase_price)));
+  if (validated) await fillMissingSnapshotPrices(db, bonId);
+  for (const { item, increase } of candidates) {
+    const [existing] = await db.query('SELECT id,status FROM purchase_price_reviews WHERE bon_commande_id=? AND product_id=? AND variant_key=? AND purchase_price=? FOR UPDATE', [bonId, item.product_id, item.variant_id || 0, increase.purchase_price]);
     // Revalidating/refreshing never duplicates or silently resets a decision.
     if (existing.length && existing[0].status !== 'cancelled') continue;
-    const proposed = Object.fromEntries(REVIEW_PRICE_FIELDS.map(key=>[key,increase[key]]));
-    const values=[increase.previous_purchase_price,JSON.stringify(increase),JSON.stringify(current.catalog),JSON.stringify(proposed)];
+    const { catalog } = await loadReviewCatalog(db, item.product_id, item.variant_id, true);
+    // A bon dated before a purchase at another price must not bring its older price back.
+    const apply = autoApply && !(await loadNewerDifferentPurchase(db, item.product_id, item.variant_id, bonId, increase.purchase_price));
+    let proposed = Object.fromEntries(REVIEW_PRICE_FIELDS.map(key => [key, increase[key]]));
+    if (apply) {
+      await writeCatalogPrices(db, { productId: item.product_id, variantId: item.variant_id, bonId }, catalogAfterReview(increase.purchase_price, automaticIncreasePrices(increase, catalog)));
+      // Keep the prices as stored (columns may round), so that later comparisons recognise them.
+      const stored = (await loadReviewCatalog(db, item.product_id, item.variant_id, true)).catalog;
+      proposed = Object.fromEntries(REVIEW_PRICE_FIELDS.map(key => [key, stored[REVIEW_TO_CATALOG[key]]]));
+    }
+    const values = [increase.previous_purchase_price, JSON.stringify(increase), JSON.stringify(catalog), JSON.stringify(proposed), apply ? JSON.stringify(proposed) : null];
     if (existing.length) {
-      await db.query("UPDATE purchase_price_reviews SET previous_purchase_price=?,reference_prices=?,catalog_prices=?,proposed_prices=?,status='pending',revision=revision+1,decided_at=NULL,decided_by=NULL WHERE id=?",[...values,existing[0].id]);
+      await db.query("UPDATE purchase_price_reviews SET previous_purchase_price=?,reference_prices=?,catalog_prices=?,proposed_prices=?,applied_prices=?,status='pending',revision=revision+1,decided_at=NULL,decided_by=NULL WHERE id=?", [...values, existing[0].id]);
     } else {
-      await db.query(`INSERT INTO purchase_price_reviews (bon_commande_id,product_id,variant_id,variant_key,purchase_price,previous_purchase_price,reference_prices,catalog_prices,proposed_prices) VALUES (?,?,?,?,?,?,?,?,?)`,[bonId,item.product_id,item.variant_id,item.variant_id||0,increase.purchase_price,...values]);
+      await db.query(`INSERT INTO purchase_price_reviews (bon_commande_id,product_id,variant_id,variant_key,purchase_price,previous_purchase_price,reference_prices,catalog_prices,proposed_prices,applied_prices) VALUES (?,?,?,?,?,?,?,?,?,?)`, [bonId, item.product_id, item.variant_id, item.variant_id || 0, increase.purchase_price, ...values]);
     }
   }
+}
+
+// A purchase cannot be validated while a PV or the wholesale price of one of its products is
+// below the cost price. Call after syncPurchasePriceReviews, which raises the prices first.
+export async function assertCommandePricesAboveCost(db, bonId, { only = () => true, showAmounts = false } = {}) {
+  const errors = [];
+  for (const item of await loadReviewBonItems(db, bonId)) {
+    if (!only(item)) continue;
+    const current = await loadReviewCatalog(db, item.product_id, item.variant_id, true);
+    if (!current) continue;
+    const { reference } = current;
+    const [lots] = await db.query('SELECT id,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros FROM product_snapshot WHERE bon_commande_id=? AND product_id=? AND variant_id <=> ? FOR UPDATE', [bonId, item.product_id, item.variant_id]);
+    const cost = Math.max(Number(item.prix_unitaire) || 0, Number(reference.cout_revient) || Number(lots[0]?.cout_revient) || 0);
+    const prices = {
+      prix_vente: Number(reference.prix_vente) || Number(reference.parent_prices.prix_vente) || 0,
+      prix_vente_2: Number(reference.prix_vente_2) || Number(reference.parent_prices.prix_vente_2) || 0,
+      prix_gros: Number(reference.prix_gros) || Number(reference.parent_prices.prix_gros) || Number(lots[0]?.prix_gros) || 0,
+    };
+    const low = pricesBelowCost(prices, cost);
+    if (!(prices.prix_vente > 0) && cost > 0 && !Number(reference.non_stockable)) low.unshift({ label: 'PV1', price: 0 });
+    if (low.length) {
+      const name = [reference.designation, reference.variant_name].filter(Boolean).join(' – ') || `produit ${item.product_id}`;
+      errors.push(`« ${name} » : ${low.map(({ label, price }) => showAmounts ? `${label} ${price}` : label).join(', ')}${showAmounts ? ` (coût ${Number(cost.toFixed(4))})` : ''}`);
+      continue;
+    }
+    // The lot was created with the bon: bring over prices corrected in the catalogue since then.
+    for (const lot of lots) {
+      const stale = ['prix_vente', 'prix_vente_2', 'prix_gros'].filter(field => prices[field] > 0 && belowCost(lot[field], cost));
+      if (stale.length) await db.query(`UPDATE product_snapshot SET ${stale.map(field => `${field}=?`).join(',')} WHERE id=?`, [...stale.map(field => prices[field]), lot.id]);
+    }
+  }
+  if (errors.length) fail(`Validation impossible : prix de vente ou prix gros inférieur au coût de revient — ${errors.join(' ; ')}. Corrigez la fiche produit puis validez de nouveau.`, 409, 'COMMANDE_PRICE_BELOW_COST');
 }
 
 export function reviewResponse(row) {
   const ref = parseReviewJson(row.reference_prices);
   const chosen = parseReviewJson(row.applied_prices || row.proposed_prices);
   const {reference_prices,catalog_prices,proposed_prices,applied_prices,...safe} = row;
-  return {...safe,numero:'CMD'+String(row.bon_commande_id).padStart(2,'0'),
+  if (isAutoApplied(row)) {
+    // Prices already raised: show the catalogue prices they replaced.
+    const before = parseReviewJson(catalog_prices);
+    for (const key of REVIEW_PRICE_FIELDS) ref[`previous_${key}`] = Number(before[REVIEW_TO_CATALOG[key]]) || 0;
+  }
+  return {...safe,auto_applied:isAutoApplied(row),numero:'CMD'+String(row.bon_commande_id).padStart(2,'0'),
     percentage:(Number(row.purchase_price)/Number(row.previous_purchase_price)-1)*100,
     previous_sale_price:ref.previous_sale_price,previous_sale_price_2:ref.previous_sale_price_2,
     previous_cost_price:ref.previous_cost_price,previous_wholesale_price:ref.previous_wholesale_price,...chosen};
@@ -211,7 +318,8 @@ export async function decidePurchasePriceReviews(db, items, actorId, apply, { al
     if (!current) fail('Ce produit ou cette variante n’est plus disponible.',409,'PURCHASE_REVIEW_CONFLICT',row.id);
     // A deliberate retry must match the catalogue displayed in the conflict dialog.
     // A further concurrent edit still fails, even after the first acknowledgement.
-    let expectedCatalog = requested.catalog_prices ?? parseReviewJson(row.catalog_prices);
+    let expectedCatalog = requested.catalog_prices ?? (isAutoApplied(row)
+      ? catalogAfterReview(row.purchase_price, parseReviewJson(row.applied_prices)) : parseReviewJson(row.catalog_prices));
     if (!allowWholesaleEdit) expectedCatalog = { ...expectedCatalog, prix_gros: current.catalog.prix_gros };
     if (!sameCatalogPrices(current.catalog,expectedCatalog)) {
       throw Object.assign(new Error('La fiche produit a changé. Vérifiez les prix actuels avant de confirmer vos nouveaux montants.'), {
@@ -224,6 +332,8 @@ export async function decidePurchasePriceReviews(db, items, actorId, apply, { al
     const newer=await loadNewerDifferentPurchase(db,row.product_id,row.variant_id,row.bon_commande_id,row.purchase_price,true);
     if (newer) fail(`Un achat plus récent (CMD${String(newer.bon_commande_id).padStart(2,'0')}, ${Number(newer.prix_achat)} DH) remplace ce prix. Ignorez cette proposition ou traitez la plus récente.`,409,'PURCHASE_REVIEW_CONFLICT',row.id);
     const prices=validateReviewPrices(requested.prices,row.purchase_price,{ allowWholesaleEdit, wholesalePrice:current.reference.prix_gros, wholesalePercentage:current.reference.prix_gros_pourcentage });
+    const low=pricesBelowCost({prix_vente:prices.sale_price,prix_vente_2:prices.sale_price_2,prix_gros:prices.wholesale_price},Math.max(prices.cost_price,Number(row.purchase_price)));
+    if (low.length) fail(`${current.reference.designation || 'Produit'} : ${low.map(({label})=>label).join(', ')} inférieur au coût de revient. Corrigez ces prix avant de valider.`,400,'REVIEW_PRICE_BELOW_COST',Number(row.id));
     const values=allowWholesaleEdit
       ? [row.purchase_price,prices.sale_price,prices.sale_price_2,prices.cost_price,prices.wholesale_price,prices.sale_percentage,prices.cost_percentage,prices.wholesale_percentage]
       : [row.purchase_price,prices.sale_price,prices.sale_price_2,prices.cost_price,prices.sale_percentage,prices.cost_percentage];

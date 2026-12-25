@@ -12,6 +12,8 @@ test('ecommerce accounts are scoped, paginated, and requests require PDG confirm
   let commits = 0;
   let listQueries = [];
   t.mock.method(pool, 'query', async (sql, params = []) => {
+    if (/information_schema|ALTER TABLE|CREATE TABLE/.test(sql)) return [[{ exists: 1 }]];
+    if (sql.includes('FROM app_settings')) return [[]];
     listQueries.push({ sql, params });
     assert.match(sql, /source = 'ecommerce'/);
     assert.match(sql, /type = 'Client'/);

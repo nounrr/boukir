@@ -1,8 +1,11 @@
 import { Router } from 'express';
+import { applyClientPrix2ToRows, clientPrix2Responses, ecommerceCustomerId } from '../../utils/ecommerceClientProgram.js';
 import pool from '../../db/pool.js';
 import { unitFromRow, unitSellingPrice } from '../../utils/unitPrice.js';
 
 const router = Router();
+// Clients au prix de vente 2 : leurs prix remplacent les prix publics dans les réponses.
+router.use(clientPrix2Responses);
 
 let _hasProductSnapshotTableCache = null;
 async function hasProductSnapshotTable(db) {
@@ -176,6 +179,7 @@ router.get('/', async (req, res, next) => {
     `;
 
     const [cartItems] = await pool.query(cartQuery, [userId]);
+    await applyClientPrix2ToRows(pool, ecommerceCustomerId(req.user), cartItems);
 
     // Process each cart item
     const items = cartItems.map(item => {
@@ -258,6 +262,7 @@ router.get('/', async (req, res, next) => {
           effective_price: effectivePrice,
           promo_percentage: promoPercentage,
           price_after_promo: priceAfterPromo,
+          old_price: promoPercentage > 0 ? effectivePrice : null,
           remise_client: effectiveRemiseClient,
           remise_artisan: effectiveRemiseArtisan,
           remise_promoteur: effectiveRemisePromoteur,

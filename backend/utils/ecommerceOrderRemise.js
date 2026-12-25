@@ -1,4 +1,5 @@
 import { computeOrderItemRemiseBreakdown } from './ensureRemiseSchema.js';
+import { getEcommerceProgram } from './ecommerceClientProgram.js';
 
 // The caller must hold the order row lock and commit this work in its transaction.
 export async function awardEcommerceOrderRemise(db, order) {
@@ -21,7 +22,8 @@ export async function awardEcommerceOrderRemise(db, order) {
     };
   } else {
     const [users] = await db.query('SELECT type_compte FROM contacts WHERE id = ? LIMIT 1', [order.user_id]);
-    breakdown = await computeOrderItemRemiseBreakdown(db, order.id, users[0]?.type_compte || 'Client');
+    const { remisePer100 } = await getEcommerceProgram(db);
+    breakdown = await computeOrderItemRemiseBreakdown(db, order.id, users[0]?.type_compte || 'Client', remisePer100);
   }
 
   const [result] = await db.query(

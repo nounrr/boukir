@@ -1,10 +1,26 @@
+import { paymentDebtAmountSql } from './remiseSettlement.js';
 import { clientChequeEcheancierTotalSql } from './clientEcheancier.js';
 import { isOnlyBonReduction } from '../../shared/bonReduction.js';
 
 const AUTHORIZATION_TYPES = {
   PLAFOND: 'PLAFOND',
   CLIENT_BLOQUE: 'CLIENT_BLOQUE',
+  PRIX_COUT: 'PRIX_COUT',
 };
+
+// Number of bons an employee may still pass with prices below the cost price.
+export const PRICE_AUTHORIZATION_COLUMN = 'bon_prix_cout_autorisations';
+
+let priceSchemaReady;
+export function ensurePriceAuthorizationSchema(db) {
+  if (!priceSchemaReady) priceSchemaReady = (async () => {
+    const [columns] = await db.query(`SHOW COLUMNS FROM employees LIKE '${PRICE_AUTHORIZATION_COLUMN}'`);
+    if (columns.length) return;
+    try { await db.query(`ALTER TABLE employees ADD COLUMN ${PRICE_AUTHORIZATION_COLUMN} INT UNSIGNED NOT NULL DEFAULT 0`); }
+    catch (error) { if (error?.code !== 'ER_DUP_FIELDNAME') throw error; }
+  })().catch((error) => { priceSchemaReady = null; throw error; });
+  return priceSchemaReady;
+}
 
 const COUNT_COLUMNS = {
   [AUTHORIZATION_TYPES.PLAFOND]: 'bon_plafond_autorisations',
@@ -68,7 +84,7 @@ export async function getClientCreditState(db, clientId, { lock = true } = {}) {
                      WHERE client_id = c.id AND ${EXCLUDED_STATUSES_SQL}), 0)
          - COALESCE((SELECT SUM(montant_total) FROM avoirs_charge
                      WHERE client_id = c.id AND ${EXCLUDED_STATUSES_SQL}), 0)
-         - COALESCE((SELECT SUM(montant_total) FROM payments
+         - COALESCE((SELECT SUM(${paymentDebtAmountSql()}) FROM payments
                      WHERE contact_id = c.id AND type_paiement = 'Client'
                        AND LOWER(TRIM(COALESCE(statut, ''))) NOT LIKE 'annul%'
                        AND ${EXCLUDED_STATUSES_SQL}), 0)
@@ -329,6 +345,79 @@ export async function recordBonExceptionAuthorizationUsage({
       ]
     );
   }
+}
+
+/**
+ * A bon refused for its prices may pass by using one authorization granted by the PDG.
+ * One authorization covers one bon, including its later modifications.
+ * Returns { refusal } when it stays refused; otherwise { refusal: null, reservation }, to be
+ * recorded with recordBonExceptionAuthorizationUsage once the bon id is known.
+ * Call this inside the transaction that saves the bon.
+ */
+export async function authorizeLowPrice({ db, user, refusal, bonType, bonId = null, clientId = null, sourceBon = null, requested = false }) {
+  if (!refusal) return { refusal: null, reservation: null };
+  const employeeId = Number(user?.id);
+  if (!refusal.authorizable || !user?.role || user.type_compte != null || !Number.isInteger(employeeId) || employeeId <= 0) {
+    return { refusal, reservation: null };
+  }
+  for (const bon of [bonId == null ? null : { type: bonType, id: bonId }, sourceBon]) {
+    if (!bon) continue;
+    const [events] = await db.query(
+      `SELECT id FROM employee_bon_authorization_events
+       WHERE bon_type = ? AND bon_id = ? AND authorization_type = 'PRIX_COUT' AND action = 'USE' LIMIT 1`,
+      [String(bon.type), Number(bon.id)]
+    );
+    if (events.length) return { refusal: null, reservation: null };
+  }
+
+  // Same contact → employee lock order as the plafond reservation and grant.
+  const contactId = Number(clientId);
+  if (Number.isInteger(contactId) && contactId > 0) await db.query('SELECT id FROM contacts WHERE id = ? FOR UPDATE', [contactId]);
+  const [[employee]] = await db.query(
+    `SELECT ${PRICE_AUTHORIZATION_COLUMN} AS remaining FROM employees WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+    [employeeId]
+  );
+  const remaining = Number(employee?.remaining || 0);
+  if (remaining < 1) {
+    return { refusal: { ...refusal, message: `${refusal.message} Vous n’avez pas d’autorisation restante : demandez-en une au PDG.` }, reservation: null };
+  }
+  if (!isTrue(requested)) {
+    throw new BonAuthorizationError(refusal.message, {
+      requirements: [AUTHORIZATION_TYPES.PRIX_COUT], confirmation_required: true, remaining,
+    });
+  }
+  const balanceAfter = remaining - 1;
+  await db.query(`UPDATE employees SET ${PRICE_AUTHORIZATION_COLUMN} = ? WHERE id = ?`, [balanceAfter, employeeId]);
+  return {
+    refusal: null,
+    reservation: { contact: contactId > 0 ? { id: contactId } : null, consumed: [{ type: AUTHORIZATION_TYPES.PRIX_COUT, balanceAfter }] },
+  };
+}
+
+// quantity > 0 adds bons to the employee's balance; 0 withdraws everything left.
+export async function grantPriceAuthorizations(db, { employeeId, quantity, performedBy }) {
+  const [[employee]] = await db.query(
+    `SELECT id, role, ${PRICE_AUTHORIZATION_COLUMN} AS remaining FROM employees WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+    [employeeId]
+  );
+  if (!employee) throw Object.assign(new Error('Employé introuvable.'), { statusCode: 404 });
+  if (!employee.role || employee.role === 'PDG') {
+    throw Object.assign(new Error('Sélectionnez un employé avec un rôle autre que PDG.'), { statusCode: 400 });
+  }
+  const before = Number(employee.remaining || 0);
+  const balanceAfter = quantity === 0 ? 0 : before + quantity;
+  if (balanceAfter > 100000) {
+    throw Object.assign(new Error('Le total restant ne peut pas dépasser 100000 autorisations.'), { statusCode: 400 });
+  }
+  if (balanceAfter === before) return balanceAfter;
+  await db.query(`UPDATE employees SET ${PRICE_AUTHORIZATION_COLUMN} = ? WHERE id = ?`, [balanceAfter, employeeId]);
+  await db.query(
+    `INSERT INTO employee_bon_authorization_events
+     (employee_id, authorization_type, action, quantity, balance_after, performed_by)
+     VALUES (?, 'PRIX_COUT', ?, ?, ?, ?)`,
+    [employeeId, quantity === 0 ? 'SET' : 'GRANT', balanceAfter - before, balanceAfter, performedBy]
+  );
+  return balanceAfter;
 }
 
 export { AUTHORIZATION_TYPES };

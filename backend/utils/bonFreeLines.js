@@ -76,6 +76,8 @@ export async function copyBonFreeLines(db,sourceType,sourceId,type,id){
  if(row)await db.query('INSERT INTO bon_free_lines (bon_type,bon_id,items_json) VALUES (?,?,?) ON DUPLICATE KEY UPDATE items_json=VALUES(items_json)',[type,id,JSON.stringify(parseItems(row.items_json))]);
 }
 export async function enrichBonFreeLines(db,payload,defaultType){
+ // A contact ledger already holds its free lines, with their cumulative balances.
+ if(payload?.ledgerTotals)return payload;
  const groups=new Map();
  const keys={sorties:'Sortie',sortiesVendreFournisseur:'Sortie',commandes:'Commande',comptants:'Comptant',devis:'Devis',avoirsClient:'Avoir',avoirsClientVendreFournisseur:'Avoir',avoirsComptant:'AvoirComptant',avoirsFournisseur:'AvoirFournisseur',avoirsEcommerce:'AvoirEcommerce'};
  const containers=new Set(['data','history','historique','ledger','bons','documents','results','entries']);
@@ -102,11 +104,6 @@ export async function enrichBonFreeLines(db,payload,defaultType){
    const previous=parseItems(doc.items).filter(item=>item?.line_mode!=='detail');
    doc.items=[...previous,...free.map((row,index)=>({...row,id:`free-${doc.id}-${index}`}))];
    if(doc.mouvement_calc)doc.mouvement_calc=computeMouvementCalc({type,items:doc.items});
-   if(doc.calc){
-    const extra=free.reduce((sum,row)=>sum+Number(row.total||0),0);
-    doc.calc={...doc.calc,profitBon:Number(doc.calc.profitBon||0)+extra,
-      marginPct:computeMouvementCalc({type,items:doc.items}).marginPct};
-   }
   }
  }
  return payload;

@@ -98,6 +98,9 @@ const ContactForm: React.FC<Omit<ContactFormModalProps, 'isOpen'>> = ({
     if (balanceEditConfirmed) balanceInputRef.current?.focus();
   }, [balanceEditConfirmed]);
 
+  // En modification, le champ n'existe qu'à la demande : le navigateur ne peut pas le remplir seul.
+  const [showPassword, setShowPassword] = useState(!initialValues?.id);
+
   const confirmBalanceChange = async () => {
     const result = await showConfirmation(
       `Voulez-vous modifier le ${balanceLabel.toLowerCase()} ?`,
@@ -114,7 +117,6 @@ const ContactForm: React.FC<Omit<ContactFormModalProps, 'isOpen'>> = ({
     nom: initialValues?.nom ?? '',
     type_compte: initialValues?.type_compte ?? '',
     group_id: (initialValues as any)?.group_id ?? '',
-    password: '',
     telephone: initialValues?.telephone ?? '',
     email: initialValues?.email ?? '',
     adresse: initialValues?.adresse ?? '',
@@ -128,6 +130,8 @@ const ContactForm: React.FC<Omit<ContactFormModalProps, 'isOpen'>> = ({
     isSolde: Boolean((initialValues as any)?.isSolde ?? (initialValues as any)?.is_solde ?? false),
     is_charge: Boolean((initialValues as any)?.is_charge ?? defaultIsCharge),
     ...initialValues,
+    // Toujours vide, donc après initialValues : l'ancien mot de passe ne doit jamais repartir.
+    password: '',
   };
 
   const title = initialValues?.id 
@@ -161,7 +165,7 @@ const ContactForm: React.FC<Omit<ContactFormModalProps, 'isOpen'>> = ({
                 nom: values.nom || '',
                 societe: (values as any).societe || '',
                 type_compte: typeCompte as Contact['type_compte'],
-                password: values.password || undefined,
+                password: showPassword && values.password ? values.password : undefined,
                 telephone: values.telephone || '',
                 email: values.email || '',
                 adresse: values.adresse || '',
@@ -420,16 +424,32 @@ const ContactForm: React.FC<Omit<ContactFormModalProps, 'isOpen'>> = ({
                 </div>
 
                 <div>
-                  <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
-                    Mot de passe {initialValues?.id && '(laisser vide pour ne pas changer)'}
-                  </label>
-                  <Field
-                    id="password"
-                    name="password"
-                    type="password"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="********"
-                  />
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label htmlFor={showPassword ? 'password' : undefined} className="block text-sm font-medium text-gray-700">
+                      {initialValues?.id && showPassword ? 'Nouveau mot de passe' : 'Mot de passe'}
+                    </label>
+                    {initialValues?.id && showPassword && (
+                      <button type="button" className="text-xs text-gray-600 underline hover:text-gray-900"
+                        onClick={() => { setFieldValue('password', ''); setShowPassword(false); }}>
+                        Ne pas changer
+                      </button>
+                    )}
+                  </div>
+                  {showPassword ? (
+                    <Field
+                      id="password"
+                      name="password"
+                      type="password"
+                      autoComplete="new-password"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      placeholder="********"
+                    />
+                  ) : (
+                    <button type="button" onClick={() => setShowPassword(true)}
+                      className="w-full rounded-md border border-gray-300 px-3 py-2 text-left text-sm text-blue-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                      Changer le mot de passe
+                    </button>
+                  )}
                 </div>
               </div>
 

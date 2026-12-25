@@ -1,4 +1,5 @@
 import { OPERATION_PERMISSION_COLUMNS, ensureOperationPermissionSchema, normalizeOperationPermissions } from '../utils/operationPermissions.js';
+import { ensurePriceAuthorizationSchema } from '../utils/bonExceptionAuthorization.js';
 import { createHmac } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { verifySession } from './loginSecurity.js';
@@ -76,6 +77,7 @@ export function verifyCurrentUserWithSchedule(req, res, next) {
         await ensureEmployeePagePermissionSchema();
         await ensureChargePermissionSchema();
         await ensureOperationPermissionSchema();
+        await ensurePriceAuthorizationSchema(pool);
         const [rows] = await pool.query(
           `SELECT id, cin, role, nom_complet, acces_commentaires_clients, acces_rappels_clients,
                   acces_avis_maalem, moderation_avis_maalem,

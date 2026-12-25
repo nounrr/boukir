@@ -1,3 +1,5 @@
+import { isRemiseWithdrawal } from './remiseSettlement.js';
+import { isDetailLine } from './mouvementCalc.js';
 // Amounts and cumulative balances are computed before filtering or pagination.
 // The document order is stable across pages, including equal timestamps.
 const n = value => Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -52,7 +54,7 @@ export function buildContactLedger(contact, documents, remises, options = {}) {
     }
   }
   for (const data of documents.payments ?? []) {
-    if (!excluded(data.statut)) rows.push({ collection: 'payments', kind: 'paiement', sign: view === 'fournisseur' && n(data.payment) === 1 ? 1 : -1, date: data.date_paiement || data.created_at, data: { ...data } });
+    if (!excluded(data.statut) && !isRemiseWithdrawal(data)) rows.push({ collection: 'payments', kind: 'paiement', sign: view === 'fournisseur' && n(data.payment) === 1 ? 1 : -1, date: data.date_paiement || data.created_at, data: { ...data } });
   }
   // Stable sort preserves collection ordering for ties, as on the original pages.
   rows.sort((a, b) => dateKey(a.date) - dateKey(b.date));
@@ -83,7 +85,7 @@ export function buildContactLedger(contact, documents, remises, options = {}) {
       if (remise > 0) remiseRunning += remise;
       item.ledgerBalance = round(running);
       item.ledgerRemiseBalance = round(remiseRunning);
-      item.ledgerBenefice = row.kind === 'ecommerce' ? n(item.history_benefice) : (flag(item.rappel_non_calcule) && row.kind !== 'commande') || flag(item.est_service) ? 0
+      item.ledgerBenefice = row.kind === 'ecommerce' ? n(item.history_benefice) : isDetailLine(item, row.kind) || (flag(item.rappel_non_calcule) && row.kind !== 'commande') || flag(item.est_service) ? 0
         : round((price - n(item.cout_revient ?? item.prix_achat) - (n(item.remise_montant) > 0 ? n(item.remise_montant) : price * Math.max(0, n(item.remise_pourcentage)) / 100)) * qty);
       totalBenefice += item.ledgerBenefice;
     });

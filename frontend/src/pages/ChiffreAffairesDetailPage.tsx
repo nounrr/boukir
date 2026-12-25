@@ -410,6 +410,14 @@ const ChiffreAffairesDetailPage: React.FC = () => {
         </div>
       )}
 
+      {!!chiffresDetailResp?.[0]?.remiseWithdrawals?.length && <section className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4">
+        <h2 className="font-semibold">Remises versées en espèces</h2>
+        <p className="my-2 text-sm">Ces versements sont retirés du fond de caisse et déduits du bénéfice du jour.</p>
+        <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Bon</th><th>Client</th><th>Montant versé</th></tr></thead>
+          <tbody>{chiffresDetailResp[0].remiseWithdrawals.map(row => <tr key={row.numero}><td className="py-2">{row.numero}</td><td>{row.client_nom}</td><td>{Number(row.montant).toFixed(2)} DH</td></tr>)}</tbody>
+        </table></div>
+      </section>}
+
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 mb-8">
         {chiffresDetail.map((chiffre) => (
@@ -471,7 +479,7 @@ const ChiffreAffairesDetailPage: React.FC = () => {
           groups[key].calculs.push(c);
           groups[key].total += amount;
         }
-        const order = ['Comptant', 'Sortie', 'Vente Fournisseur', 'Commande', 'Avoir', 'Avoir Vente Fournisseur', 'Charge', 'Charge fixe', 'Avoir Charge', 'Bon Véhicule'];
+        const order = ['Comptant', 'Sortie', 'Vente Fournisseur', 'Commande', 'Avoir', 'Avoir Vente Fournisseur', 'Charge', 'Charge fixe', 'Avoir Charge', 'Bon Véhicule', 'Sortie remise'];
         const groupKeys = Object.keys(groups).sort((a, b) => {
           const ia = order.indexOf(a);
           const ib = order.indexOf(b);
@@ -581,7 +589,7 @@ const ChiffreAffairesDetailPage: React.FC = () => {
                       )}
                       {chiffre.type === 'BENEFICIAIRE' && (
                         <div className="text-sm text-gray-500 mt-2">
-                          * Calcul: Profits (Ventes) - Profits (Avoirs Client) - Profits (Avoirs Comptant) - Charges nettes - Montant Total (Bons Véhicule)
+                          * Calcul: Profits (Ventes) - Profits (Avoirs Client) - Profits (Avoirs Comptant) - Charges nettes - Montant Total (Bons Véhicule) - Sorties remise en espèces
                           <br />
                           * Profit ligne = ((PV - Coût) × Qté)
                           <br />
@@ -590,6 +598,8 @@ const ChiffreAffairesDetailPage: React.FC = () => {
                           * Les remises sont déduites du profit : Profit ligne = (PV - Coût) × Qté - Remise × Qté
                           <br />
                           * Les bons charge sont deduits, les avoirs charge sont ajoutes, et les bons vehicule sont deduits en montant total
+                          <br />
+                          * Les lignes détaillées (sans produit) ne sont comptées dans aucun type de bon
                         </div>
                       )}
                     </div>

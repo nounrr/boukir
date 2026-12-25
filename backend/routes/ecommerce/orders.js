@@ -24,6 +24,8 @@ import { sanitizeReturnUrl } from '../../utils/paymentReturn.js';
 import { STATEMENT_UNION_SQL } from '../../utils/statementBalance.js';
 import { orderTracking } from '../../utils/orderTracking.js';
 import { loadEcommerceBonsAccess, loadEcommerceBonsFullAccess } from '../../utils/ecommerceBonPermissions.js';
+import { applyClientPrix2ToRows, ensureEcommerceProgramSchema } from '../../utils/ecommerceClientProgram.js';
+import { createInStoreOrderHandler, searchEcommerceClientsHandler } from '../../utils/ecommerceInStoreOrder.js';
 
 async function ensureRemiseSchema() {
   try {
@@ -37,6 +39,7 @@ async function ensureRemiseSchema() {
   }
 }
 ensureRemiseSchema();
+ensureEcommerceProgramSchema().catch((e) => console.error('ensureEcommerceProgramSchema:', e));
 
 const router = Router();
 
@@ -333,6 +336,8 @@ async function restoreEcommerceOrderStock(connection, orderId, { allocationsRead
 // - Uses the same pricing/validation rules as checkout.
 // - Does NOT create an order and does NOT decrement stock.
 router.post('/quote', quoteRateLimit, async (req, res, next) => {
+  try { await ensureEcommerceProgramSchema(); }
+  catch (error) { return next(error); }
   const connection = await pool.getConnection();
 
   try {
@@ -622,6 +627,7 @@ router.post('/quote', quoteRateLimit, async (req, res, next) => {
       }
     }
 
+    await applyClientPrix2ToRows(connection, userId, orderItems);
     const orderItemsError = validateRequestedItems(orderItems);
     if (orderItemsError) return res.status(400).json(orderItemsError);
 
@@ -859,7 +865,7 @@ function generateOrderNumber() {
 // ==================== CREATE ORDER (CHECKOUT) ====================
 // POST /api/ecommerce/orders - Create order from cart or direct items
 router.post('/', checkoutRateLimit, async (req, res, next) => {
-  try { await ensureEcommerceOrderNotificationSchema(); }
+  try { await ensureEcommerceOrderNotificationSchema(); await ensureEcommerceProgramSchema(); }
   catch (error) { return next(error); }
   const connection = await pool.getConnection();
   
@@ -1357,6 +1363,7 @@ router.post('/', checkoutRateLimit, async (req, res, next) => {
       }
     }
 
+    await applyClientPrix2ToRows(connection, userId, orderItems);
     const orderItemsError = validateRequestedItems(orderItems);
     if (orderItemsError) {
       await connection.rollback();
@@ -2212,6 +2219,7 @@ router.get('/', async (req, res, next) => {
         o.solde_amount,
         o.delivery_method,
         o.pickup_location_id,
+        o.created_in_store,
 
         o.customer_notes,
         o.admin_notes,
@@ -2231,7 +2239,7 @@ router.get('/', async (req, res, next) => {
       FROM ecommerce_orders o
       LEFT JOIN contacts c ON c.id = o.user_id AND c.deleted_at IS NULL
       ${whereSql}
-      ORDER BY o.created_at DESC
+      ORDER BY o.created_at DESC, o.id DESC
       LIMIT ? OFFSET ?
     `, [...whereParams, limit, offset]);
 
@@ -2350,6 +2358,7 @@ router.get('/', async (req, res, next) => {
           solde_amount: computedSoldeAmount,
           delivery_method: order.delivery_method || 'delivery',
           pickup_location_id: order.pickup_location_id || null,
+          created_in_store: Number(order.created_in_store) === 1,
 
           customer_notes: order.customer_notes || null,
           // Avoid leaking admin_notes to non-backoffice clients
@@ -2901,6 +2910,7 @@ router.get('/:id', async (req, res, next) => {
         delivery_method: order.delivery_method || 'delivery',
         pickup_location_id: order.pickup_location_id || null,
         pickup_location: pickupLocation,
+        created_in_store: Number(order.created_in_store) === 1,
         
         // Totals
         subtotal: Number(order.subtotal),
@@ -2974,10 +2984,15 @@ router.get('/:id', async (req, res, next) => {
 
 // ==================== UPDATE ORDER STATUS (ADMIN/SYSTEM) ====================
 // PUT /api/ecommerce/orders/:id/status - Update order status
-router.put('/:id', createEcommerceOrderEditHandler(pool, {
+const orderStock = {
   snapshotEnabled: hasProductSnapshotTable, ensureAllocations: ensureEcommerceSnapshotAllocationsTable,
   restore: restoreEcommerceOrderStock, consume: consumeSnapshotStockFIFO,
-}));
+};
+router.put('/:id', createEcommerceOrderEditHandler(pool, orderStock));
+
+// Bon e-commerce créé au magasin par un employé : hors chiffre d'affaires en ligne.
+router.get('/in-store/clients', searchEcommerceClientsHandler(pool));
+router.post('/in-store', createInStoreOrderHandler(pool, orderStock));
 
 router.put('/:id/status', async (req, res, next) => {
   const connection = await pool.getConnection();

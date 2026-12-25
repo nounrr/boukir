@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/redux';
 import { useGetEmployeesQueryServer, useUpdateEmployeeMutationServer } from '../store/api/employeesApi.server';
 import { useSetEmployeePointageRequirementMutation } from '../store/api/pointageApi';
 import PlafondQuickAuthorization from './PlafondQuickAuthorization';
+import PriceQuickAuthorization from './PriceQuickAuthorization';
 import { showError, showSuccess } from '../utils/notifications';
 
 function EmployeeRow({ employee }: { employee: Employee }) {
@@ -16,9 +17,10 @@ function EmployeeRow({ employee }: { employee: Employee }) {
   const busy = isLoading || savingRequirement;
   return <tr className="border-t border-gray-100">
     <td className="px-4 py-3"><p className="font-semibold">{employee.nom_complet || employee.cin}</p><p className="text-xs text-gray-500">{employee.role} · {employee.cin}</p></td>
-    {employee.role === 'PDG' ? <td colSpan={3} className="px-4 py-3 text-sm text-emerald-700">Accès complet, sans quota</td> : <>
+    {employee.role === 'PDG' ? <td colSpan={4} className="px-4 py-3 text-sm text-emerald-700">Accès complet, sans quota</td> : <>
       <td className="px-4 py-3"><input type="number" min="0" max="100000" step="1" value={plafond} onChange={e => setPlafond(e.target.value)} disabled={busy} aria-label={`Dépassements de plafond pour ${employee.nom_complet || employee.cin}`} className="w-28 rounded-lg border p-2" /></td>
       <td className="px-4 py-3"><input type="number" min="0" max="100000" step="1" value={blocked} onChange={e => setBlocked(e.target.value)} disabled={busy} aria-label={`Clients bloqués pour ${employee.nom_complet || employee.cin}`} className="w-28 rounded-lg border p-2" /></td>
+      <td className="px-4 py-3"><div className="flex items-center gap-2"><span className="min-w-6 font-semibold">{Number(employee.bon_prix_cout_autorisations || 0)}</span><PriceQuickAuthorization employee={employee} /></div></td>
       <td className="px-4 py-3"><button disabled={!changed || busy || !plafond || !blocked} type="button" className="rounded-lg bg-indigo-600 px-3 py-2 text-white disabled:opacity-40" onClick={async () => {
         if (!user || busy) return;
         const values = [Number(plafond), Number(blocked)];
@@ -50,7 +52,7 @@ export default function EmployeeExceptionPermissions() {
     </div>
     <input aria-label="Rechercher un employé pour les exceptions" placeholder="Rechercher un employé…" value={search} onChange={e => setSearch(e.target.value)} className="mb-4 w-full max-w-md rounded-lg border p-2" />
     {employees.isLoading ? <p role="status">Chargement…</p> : employees.isError ? <div role="alert">Impossible de charger les employés. <button onClick={() => employees.refetch()} className="underline">Réessayer</button></div> : <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm"><thead><tr className="bg-gray-50"><th className="p-3">Employé</th><th className="p-3">Dépassements de plafond</th><th className="p-3">Clients bloqués</th><th className="p-3">Action</th><th className="p-3">Pointage</th></tr></thead><tbody>{filtered.map(employee => <EmployeeRow key={`${employee.id}-${employee.bon_plafond_autorisations}-${employee.bon_client_bloque_autorisations}-${employee.pointage_obligatoire}`} employee={employee} />)}</tbody></table>
+      <table className="w-full text-left text-sm"><thead><tr className="bg-gray-50"><th className="p-3">Employé</th><th className="p-3">Dépassements de plafond</th><th className="p-3">Clients bloqués</th><th className="p-3">Bons sous le coût</th><th className="p-3">Action</th><th className="p-3">Pointage</th></tr></thead><tbody>{filtered.map(employee => <EmployeeRow key={`${employee.id}-${employee.bon_plafond_autorisations}-${employee.bon_client_bloque_autorisations}-${employee.pointage_obligatoire}`} employee={employee} />)}</tbody></table>
       {!filtered.length && <p className="p-5 text-gray-500">Aucun employé trouvé.</p>}
     </div>}
   </section>;

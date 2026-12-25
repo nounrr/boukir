@@ -3,6 +3,7 @@ import { getBonTypeLabel, getCommercialBonLabel } from '../../../shared/bonComme
 import { canPerformOperation } from '../utils/operationPermissions';
 import ChargePaymentsModal from '../components/ChargePaymentsModal';
 import EcommerceBonEditModal from '../components/EcommerceBonEditModal';
+import EcommerceBonCreateModal from '../components/EcommerceBonCreateModal';
 import { ecommerceStatusLabel, ecommercePaymentLabel, ecommerceNextStatuses } from '../utils/ecommerceOrderWorkflow';
 import DocumentSaisieCheckbox from '../components/DocumentSaisieCheckbox';
 import { GoogleMapPreview } from '../components/GoogleMapPreview';
@@ -278,6 +279,7 @@ const BonsPage = () => {
   const effectiveCurrentTabLabel = BON_TAB_LABELS[effectiveCurrentTab];
 
   const [ecommerceEditId, setEcommerceEditId] = useState<number | null>(null);
+  const [ecommerceCreateOpen, setEcommerceCreateOpen] = useState(false);
   const [isEcommerceRemiseModalOpen, setIsEcommerceRemiseModalOpen] = useState(false);
   const [selectedEcommerceForRemise, setSelectedEcommerceForRemise] = useState<any>(null);
   const [ecommerceRemiseDraftItems, setEcommerceRemiseDraftItems] = useState<Array<any>>([]);
@@ -399,7 +401,7 @@ const BonsPage = () => {
   const SHOW_WHATSAPP_BUTTON = currentUser?.role === 'PDG' || currentUser?.role === 'ManagerPlus';
 
   // Lock body scroll when any modal is open so only modal content scrolls
-  const anyModalOpen = ecommerceEditId != null || isViewModalOpen || isEcommerceRemiseModalOpen ||
+  const anyModalOpen = ecommerceEditId != null || ecommerceCreateOpen || isViewModalOpen || isEcommerceRemiseModalOpen ||
     isNewClientModalOpen || isNewSupplierModalOpen || isNewVehicleModalOpen ||
     isCreateAvoirModalOpen || isCreateAvoirClientModalOpen || isProductModalOpen ||
     isDevisTransformModalOpen || isThermalPrintModalOpen || isPrintModalOpen || isDuplicateModalOpen ||
@@ -876,8 +878,8 @@ const BonsPage = () => {
       const confirmation = statusChangeConfirmation(bon, bon.type || effectiveCurrentTab, statut, getDisplayNumero(bon));
       if (confirmation && !(await confirmAction(confirmation))) return;
 
-      const update = await confirmBonExceptionAuthorization(confirmed => updateBonStatus({
-        id: bon.id, statut, type: bon.type || effectiveCurrentTab, commercial_space: isCommercialUser, use_exception_authorization: confirmed,
+      const update = await confirmBonExceptionAuthorization((confirmed, priceConfirmed) => updateBonStatus({
+        id: bon.id, statut, type: bon.type || effectiveCurrentTab, commercial_space: isCommercialUser, use_exception_authorization: confirmed, use_price_authorization: priceConfirmed,
       }).unwrap());
       if (!update.saved) return;
       showSuccess(`Statut mis à jour: ${statut}`);
@@ -920,12 +922,15 @@ const BonsPage = () => {
         );
         if (confirmation.isConfirmed) {
           try {
-            await updateBonStatus({
+            const retry = await confirmBonExceptionAuthorization((confirmed, priceConfirmed) => updateBonStatus({
               id: bon.id,
               statut,
               type: bon.type || effectiveCurrentTab,
               force_clamp_percentages: true,
-            }).unwrap();
+              use_exception_authorization: confirmed,
+              use_price_authorization: priceConfirmed,
+            }).unwrap());
+            if (!retry.saved) return;
             showSuccess(`Statut mis à jour: ${statut}`);
             refreshAfterStatusChange();
           } catch (retryError: any) {
@@ -2702,6 +2707,8 @@ const BonsPage = () => {
 
   // Fonction pour ouvrir le modal de création d'un nouveau bon
   const handleAddNew = () => {
+    // Bon e-commerce au magasin : formulaire dédié, avec le choix du client inscrit sur le site.
+    if (effectiveCurrentTab === 'Ecommerce') { if (canManageEcommerce) setEcommerceCreateOpen(true); return; }
     if (!canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(effectiveCurrentTab) ? 'charge_creer' : 'bon_creer')) { showError('Création non autorisée.'); return; }
     if (isChefChauffeur) {
       showError("Permission refusée: Chef Chauffeur ne peut pas ajouter de bon/avoir/devis.");
@@ -2923,8 +2930,8 @@ const BonsPage = () => {
         }
         
         // Créer le bon directement via l'API
-        const creation = await confirmBonExceptionAuthorization(confirmed => createBon({
-          type: newBonData.type, ...newBonData, use_exception_authorization: confirmed,
+        const creation = await confirmBonExceptionAuthorization((confirmed, priceConfirmed) => createBon({
+          type: newBonData.type, ...newBonData, use_exception_authorization: confirmed, use_price_authorization: priceConfirmed,
         }).unwrap());
         if (!creation.saved) return;
         const created = creation.result;
@@ -3024,9 +3031,9 @@ const BonsPage = () => {
               <span className="hidden sm:inline">Scanner</span>
               <span className="absolute -right-1.5 -top-1.5 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-white group-hover:animate-ping" aria-hidden="true" />
             </button>
-            {!isChefChauffeur && !isCommercialDocumentTab && (
+            {!isChefChauffeur && !isCommercialDocumentTab && (effectiveCurrentTab !== 'Ecommerce' || canManageEcommerce) && (
               <button
-                disabled={!canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(effectiveCurrentTab) ? 'charge_creer' : 'bon_creer')}
+                disabled={effectiveCurrentTab !== 'Ecommerce' && !canPerformOperation(currentUser, ['Charge', 'AvoirCharge'].includes(effectiveCurrentTab) ? 'charge_creer' : 'bon_creer')}
                 onClick={handleAddNew}
                 className="ap-btn ap-btn-primary ap-btn-lg"
               >
@@ -3544,6 +3551,7 @@ const BonsPage = () => {
                       </>}
                       <td className="px-4 py-2 text-sm">
                         <div>{getDisplayNumero(bon)}</div>
+                        {Number((bon as any).ecommerce_raw?.created_in_store) === 1 && <span className="mt-1 inline-block rounded bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800" title="Hors chiffre d’affaires en ligne">Créé au magasin</span>}
                         {getCommercialBonLabel(bon) && <span className="mt-1 inline-block rounded bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-800">{getCommercialBonLabel(bon)}</span>}
                         {effectiveCurrentTab === 'Charge' && (Number((bon as any).non_paye) === 1 || Number((bon as any).montant_paye) > 0) && (
                           <button type="button" onClick={() => setChargeForPayments(bon)} className="mt-1 block rounded bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100">
@@ -5403,6 +5411,7 @@ const BonsPage = () => {
         )}
 
         {/* Modal: modifier remises e-commerce */}
+        {ecommerceCreateOpen && <EcommerceBonCreateModal onClose={() => setEcommerceCreateOpen(false)} onSaved={number => { setEcommerceCreateOpen(false); showSuccess(`Bon e-commerce ${number} créé.`); }} />}
         {ecommerceEditId != null && <EcommerceBonEditModal key={ecommerceEditId} id={ecommerceEditId} onClose={() => setEcommerceEditId(null)} onSaved={() => { setEcommerceEditId(null); showSuccess('Bon e-commerce modifié.'); }} />}
 
         {isEcommerceRemiseModalOpen && selectedEcommerceForRemise && (

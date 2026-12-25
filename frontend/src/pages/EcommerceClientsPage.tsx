@@ -3,9 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   AlertCircle, ArrowUpRight, Building2, Check, CheckCircle2, ChevronLeft, ChevronRight,
-  Clock3, HardHat, Loader2, Mail, Phone, RefreshCw, Search, Users, X,
+  Clock3, Gift, HardHat, Loader2, Mail, Phone, RefreshCw, Search, Users, X,
 } from 'lucide-react';
 import { ClientsListPage } from './ClientPage';
+import EcommerceProgramPanel from '../components/EcommerceProgramPanel';
 import {
   useGetEcommerceClientsQuery, type EcommerceClient, type EcommerceClientsTab,
 } from '../store/api/ecommerceClientsApi';
@@ -20,9 +21,10 @@ const clientName = (client: EcommerceClient) => client.nom_complet || [client.pr
 const money = (value: number) => new Intl.NumberFormat('fr-MA', { style: 'currency', currency: 'MAD' }).format(Number(value) || 0);
 const buttonClass = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 type RequestTab = Exclude<EcommerceClientsTab, 'all'>;
-type PageView = 'clients' | RequestTab;
+type PageView = 'clients' | 'fidelite' | RequestTab;
 const views = [
   { id: 'clients', label: 'Clients', icon: Users },
+  { id: 'fidelite', label: 'Remise et prix 2', icon: Gift },
   { id: 'artisan', label: 'Demandes artisan', icon: HardHat },
   { id: 'promoteur', label: 'Demandes promoteur', icon: Building2 },
 ] as const;
@@ -146,7 +148,7 @@ function EcommerceRequestsPanel({ tab }: { tab: RequestTab }) {
 export default function EcommerceClientsPage() {
   const [params, setParams] = useSearchParams();
   const raw = params.get('tab');
-  const view: PageView = raw === 'artisan' || raw === 'promoteur' ? raw : 'clients';
+  const view: PageView = raw === 'artisan' || raw === 'promoteur' || raw === 'fidelite' ? raw : 'clients';
   // Compteurs des onglets (une ligne suffit : la réponse contient tous les compteurs).
   const { currentData: summary } = useGetEcommerceClientsQuery(
     { tab: 'all', search: '', page: 1, limit: 1 }, { refetchOnFocus: true, pollingInterval: 60000 },
@@ -157,7 +159,7 @@ export default function EcommerceClientsPage() {
     else nextParams.set('tab', next);
     setParams(nextParams);
   };
-  const countFor = (id: PageView) => (summary ? (id === 'clients' ? summary.counts.all : summary.counts[id]) : null);
+  const countFor = (id: PageView) => (summary ? (id === 'clients' ? summary.counts.all : id === 'fidelite' ? null : summary.counts[id]) : null);
 
   return <div className="space-y-4">
     <nav aria-label="Vues clients e-commerce" className="flex flex-wrap gap-2">
@@ -172,6 +174,6 @@ export default function EcommerceClientsPage() {
         </button>;
       })}
     </nav>
-    {view === 'clients' ? <ClientsListPage source="ecommerce" /> : <EcommerceRequestsPanel tab={view} />}
+    {view === 'clients' ? <ClientsListPage source="ecommerce" /> : view === 'fidelite' ? <EcommerceProgramPanel /> : <EcommerceRequestsPanel tab={view} />}
   </div>;
 }

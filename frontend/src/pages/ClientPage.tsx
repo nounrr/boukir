@@ -1,3 +1,5 @@
+import { useGetContactRemiseSettlementsQuery } from '../store/api/remisesApi';
+import ClientRemisePanel from '../components/ClientRemisePanel';
 import ClientTaoufikCheckbox from '../components/ClientTaoufikCheckbox';
 import { getClientHighlight } from '../utils/clientHighlight';
 import { canDeleteClient } from '../../../shared/clientDeletionPermission.js';
@@ -717,19 +719,24 @@ function buildSoldeCumuleDetail(rows: CompletRow[], soldeInitial: number): Map<s
 
 // Le solde remise cumulé du détail client suit les colonnes visibles:
 // remise du bon (colonne Remise Abonné) + remise client_remises.
-function buildRemiseCumuleDetail(rows: CompletRow[], remises: any[] = []): Map<string, number> {
+function buildRemiseCumuleDetail(rows: CompletRow[], remises: any[] = [], usages: any[] = []): Map<string, number> {
   const result = new Map<string, number>();
   let running = 0;
 
   for (const row of rows) {
+    // Tout ce qui n'est pas une ligne de bon affichée ici : bons remise, comptants, sorties caisse, paiements.
+    const spent = usages.filter(usage => !['bon_sortie', 'ecommerce'].includes(usage.operation)
+      && new Date(usage.date_paiement.replace(' ', 'T')).getTime() <= row.date).reduce((sum, usage) => sum - Number(usage.delta || 0), 0);
+    // La remise d'un bon attribuée à un autre bénéficiaire n'appartient pas à ce client.
+    const assignedElsewhere = Number(row.data.remise_is_client ?? 1) === 0 && Number(row.data.remise_id) > 0;
     if (row.kind === 'paiement') {
-      result.set(`paiement-${row.data.id}`, running);
+      result.set(`paiement-${row.data.id}`, Number((running - spent).toFixed(3)));
       continue;
     }
 
     const items: any[] = Array.isArray(row.data.items) ? row.data.items.filter((i: any) => i && i.id) : [];
     if (items.length === 0) {
-      result.set(`${row.kind}-${row.data.id}-item-0`, running);
+      result.set(`${row.kind}-${row.data.id}-item-0`, Number((running - spent).toFixed(3)));
       continue;
     }
 
@@ -738,8 +745,8 @@ function buildRemiseCumuleDetail(rows: CompletRow[], remises: any[] = []): Map<s
       const remiseClient = getDisplayRemiseClientTotal(item, remises, row.data.id);
       const totalRowRemise = remiseAbonne + remiseClient;
       if (totalRowRemise > 0) {
-        running += totalRowRemise;
-        result.set(`${row.kind}-${row.data.id}-item-${iIdx}`, Number(running.toFixed(3)));
+        if (!assignedElsewhere) running += totalRowRemise;
+        result.set(`${row.kind}-${row.data.id}-item-${iIdx}`, Number((running - spent).toFixed(3)));
       }
     });
   }
@@ -753,6 +760,7 @@ interface CompletTableProps {
   soldeInitial: number;
   products?: any[];
   remises?: any[];
+  remiseUsages?: any[];
   visibleIds?: Set<string>;
   showInitialRow?: boolean;
   selectedIds?: Set<string>;
@@ -802,7 +810,7 @@ function RemisePriceInput({ price, onChange, className }: {
 const HistoryRenderPart = React.memo(({ render }: { revision: object; selection: string; render: () => React.ReactNode }) => <>{render()}</>,
   (previous, next) => previous.revision === next.revision && previous.selection === next.selection);
 
-const CompletTable: React.FC<CompletTableProps> = ({ rows, detail, soldeInitial, products = EMPTY_HISTORY_DATA, remises = EMPTY_HISTORY_DATA, visibleIds, showInitialRow = true, selectedIds, onToggleSelect, onToggleAll, selectedItemIds, onToggleItem, onToggleAllItems, onCompletDragEnd, remiseEditor }) => {
+const CompletTable: React.FC<CompletTableProps> = ({ rows, detail, soldeInitial, products = EMPTY_HISTORY_DATA, remises = EMPTY_HISTORY_DATA, remiseUsages = EMPTY_HISTORY_DATA, visibleIds, showInitialRow = true, selectedIds, onToggleSelect, onToggleAll, selectedItemIds, onToggleItem, onToggleAllItems, onCompletDragEnd, remiseEditor }) => {
   const showRemiseInputs = !!remiseEditor?.showRemiseMode;
   const selectionMode = !!onToggleSelect;
   const { data: uiSettings } = useGetUiSettingsQuery();
@@ -812,8 +820,8 @@ const CompletTable: React.FC<CompletTableProps> = ({ rows, detail, soldeInitial,
     [rows, soldeInitial, detail]
   );
   const remiseCumuleMap = useMemo(
-    () => detail ? buildRemiseCumuleDetail(rows, remises) : new Map<string, number>(),
-    [rows, detail, remises]
+    () => detail ? buildRemiseCumuleDetail(rows, remises, remiseUsages) : new Map<string, number>(),
+    [rows, detail, remises, remiseUsages]
   );
 
   const visibleRowIds = useMemo(() => {
@@ -1343,7 +1351,7 @@ const MobileCompletCards: React.FC<CompletTableProps> = ({ rows, detail, soldeIn
 
 // ─── Client detail page ───────────────────────────────────────────────────────
 
-type PageTab = 'complet' | 'sorties' | 'ecommerce' | 'avoirs' | 'paiements';
+type PageTab = 'complet' | 'sorties' | 'ecommerce' | 'avoirs' | 'paiements' | 'remises';
 
 const ClientDetailPage: React.FC = () => {
   const isMobileDetail = useMobilePrintModal();
@@ -1358,6 +1366,7 @@ const ClientDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const clientId = Number(id);
+  const { data: remiseSettlements } = useGetContactRemiseSettlementsQuery(clientId, { refetchOnMountOrArgChange: true });
 
   const [tab, setTab] = useState<PageTab>('complet');
   const [detail, setDetail] = useState(true);
@@ -1726,7 +1735,7 @@ const ClientDetailPage: React.FC = () => {
     ? computeFinalSoldeCumule(history, contact.solde ?? 0)
     : 0;
 
-  const showDetail = tab !== 'paiements';
+  const showDetail = tab !== 'paiements' && tab !== 'remises';
   const detailEnabled = detail || hasProductSearch;
 
   const tabs: { id: PageTab; label: string; count: number }[] = [
@@ -1735,6 +1744,7 @@ const ClientDetailPage: React.FC = () => {
     { id: 'ecommerce', label: 'Bons E-commerce', count: filteredEcommerce.length },
     { id: 'avoirs', label: 'Avoirs Client', count: filteredAvoirs.length },
     { id: 'paiements', label: 'Paiements', count: paiements.length },
+    { id: 'remises', label: 'Historique remise', count: 0 },
   ];
 
   const [printOpen, setPrintOpen] = useState(false);
@@ -2105,6 +2115,7 @@ const ClientDetailPage: React.FC = () => {
       {/* Commentaires internes sur le client */}
       {canUseComments && <ContactCommentsSection contactId={clientId} />}
 
+      <ClientRemisePanel contactId={clientId} clientName={contact?.nom_complet || ''} canWithdraw={currentUser?.role === 'PDG'} />
       {/* Tabs + checkbox détail */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden relative">
         <div className="flex flex-wrap items-center border-b border-gray-200 sticky top-0 z-20 bg-white">
@@ -2198,6 +2209,7 @@ const ClientDetailPage: React.FC = () => {
         <div ref={scrollRef} className="md:overflow-auto md:max-h-[calc(100vh-220px)] relative">
 
           {/* ── Complet ── */}
+          {tab === 'remises' && <ClientRemisePanel contactId={clientId} clientName={contact?.nom_complet || ''} history from={filterFrom} to={filterTo} />}
           {tab === 'complet' && (
             completRows.length === 0
               ? <Empty icon={<FileText />} label={hasProductSearch ? "Aucun produit trouvé" : "Aucune opération"} />
@@ -2207,6 +2219,7 @@ const ClientDetailPage: React.FC = () => {
                   soldeInitial={contact?.solde ?? 0}
                   products={products}
                   remises={history?.remises ?? EMPTY_HISTORY_DATA}
+                  remiseUsages={remiseSettlements?.history}
                   visibleIds={visibleIds}
                   showInitialRow={!hasDateFilter}
                   selectedIds={selectedIds}

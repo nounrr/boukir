@@ -42,7 +42,7 @@ export const OPERATION_PERMISSION_GROUPS = Object.freeze([
   group('bon_actions', 'Bons · opérations', '/bons', [
     ['bon_creer', 'Créer des bons', 'Créer les commandes, sorties, comptants, devis et avoirs.'],
     ['bon_modifier', 'Modifier les bons', 'Modifier les bons, leurs statuts et leurs règlements comptants.'],
-    ['bon_edition_complete', 'Modifier tous les bons hors charges et vendre sous le PV3', 'Autorise la modification des bons ouverts malgré le rôle et les prix sous le minimum à la création et en modification. Nécessite Modifier les bons. Hors charges et avoirs sur charges.'],
+    ['bon_edition_complete', 'Modifier tous les bons hors charges et vendre sous la marge minimale', 'Autorise la modification des bons ouverts malgré le rôle et les prix sous la marge minimale, mais jamais sous le coût de revient (réservé au PDG ou aux autorisations par nombre de bons). Nécessite Modifier les bons. Hors charges et avoirs sur charges.'],
     ['commande_creer_modifier', 'Créer et modifier les commandes', 'Autorise la création et la modification des commandes ouvertes par un employé.'],
     ['bon_reouvrir', 'Remettre un bon validé en attente', 'Autorise le passage de Validé à En attente, sans accorder le droit de validation.'],
     ['bon_annuler', 'Annuler les bons', 'Autorise l’annulation des bons et commandes e-commerce.'],

@@ -1,3 +1,4 @@
+import ClientRemisePanel from '../components/ClientRemisePanel';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAppDispatch, useAppSelector, useAuth } from '../hooks/redux';
@@ -2890,6 +2891,14 @@ const paymentValidationSchema = Yup.object({
                             </p>
                           )}
                           <ErrorMessage name="contact_id" component="div" className="text-red-500 text-sm mt-1" />
+                          {!isFournisseurPayment && Number(values.contact_id) > 0 && <ClientRemisePanel contactId={Number(values.contact_id)} onPay={accountId => {
+                            setLoadRemiseBalances(true);
+                            setFieldValue('mode_paiement', 'Remise');
+                            setFieldValue('montant_ignorer', 0);
+                            setFieldValue('remise', false);
+                            setFieldValue('remise_account_id', String(accountId ?? (DIRECT_CONTACT_OFFSET + Number(values.contact_id))));
+                            setFieldValue('remise_filter_client_abonne', true);
+                          }} />}
                           {isFournisseurPayment && values.contact_id && (
                             <label className="mt-3 inline-flex items-center gap-2 text-sm text-gray-700">
                               <input

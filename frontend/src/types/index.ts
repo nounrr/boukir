@@ -44,6 +44,7 @@ export interface Employee {
   salaire?: number | null;
   bon_plafond_autorisations?: number | null;
   bon_client_bloque_autorisations?: number | null;
+  bon_prix_cout_autorisations?: number | null;
   password?: string;
   created_by?: number;
   updated_by?: number;

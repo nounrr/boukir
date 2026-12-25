@@ -8,7 +8,7 @@ import { allocateDuplicateSaleItems } from '../utils/duplicateSaleStock.js';
 import {saveBonFreeLines,copyBonFreeLines} from '../utils/bonFreeLines.js';
 import { historyItemPurchasePriceExpr } from '../utils/historyPurchasePrice.js';
 import { saveBonGerantNumber } from '../utils/bonContactNumbers.js';
-import { validateEmployeeSalePrices } from '../utils/employeeSalePrice.js';
+import { validateSalePrices } from '../utils/employeeSalePrice.js';
 import express from 'express';
 import pool from '../db/pool.js';
 import { forbidRoles } from '../middleware/auth.js';
@@ -19,6 +19,7 @@ import { applyStockDeltas, reconcileBonStockSnapshots, attachLatestStockLots, bo
 import { computeMouvementCalc } from '../utils/mouvementCalc.js';
 import { insertBonLivraisons, validateBonItems } from '../utils/bonItems.js';
 import {
+  authorizeLowPrice,
   BonAuthorizationError,
   bonAuthorizationErrorPayload,
   isStatusCounted,
@@ -377,10 +378,13 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     }
     items = await attachLatestStockLots(connection, items);
 
-    const minimumPriceError = await validateEmployeeSalePrices(connection, items, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: 'Sortie' });
-    if (minimumPriceError) {
+    const priceCheck = await authorizeLowPrice({
+      db: connection, user: req.user, bonType: 'Sortie', clientId: cId, requested: req.body?.use_price_authorization,
+      refusal: await validateSalePrices(connection, items, { role: req.user?.role, allowLowPrice: hasFullBonEdit(req.user), type: 'Sortie' }),
+    });
+    if (priceCheck.refusal) {
       await connection.rollback();
-      return res.status(400).json(minimumPriceError);
+      return res.status(400).json(priceCheck.refusal);
     }
 
     const [sortieResult] = await connection.execute(`
@@ -407,6 +411,7 @@ router.post('/', forbidRoles('ChefChauffeur'), async (req, res) => {
     ]);
 
     const sortieId = sortieResult.insertId;
+    await recordBonExceptionAuthorizationUsage({ db: connection, reservation: priceCheck.reservation, user: req.user, bonType: 'Sortie', bonId: sortieId });
     await recordBonExceptionAuthorizationUsage({
       db: connection,
       reservation: exceptionReservation,
@@ -618,6 +623,16 @@ router.put('/:id', async (req, res) => {
       // Lock livraisons
       livraisons = undefined;
     }
+
+    const priceCheck = await authorizeLowPrice({
+      db: connection, user: req.user, bonType: 'Sortie', bonId: id, clientId: client_id, requested: req.body?.use_price_authorization,
+      refusal: await validateSalePrices(connection, items, { role: userRole, allowLowPrice: true, type: 'Sortie', existingItems: oldItemsStock }),
+    });
+    if (priceCheck.refusal) {
+      await connection.rollback();
+      return res.status(400).json(priceCheck.refusal);
+    }
+    await recordBonExceptionAuthorizationUsage({ db: connection, reservation: priceCheck.reservation, user: req.user, bonType: 'Sortie', bonId: id });
 
     const normalizedDateCreation = normalizeSqlDateTime(date_creation);
     const vendreAuFournisseur = vendre_au_fournisseur === true || vendre_au_fournisseur === 1 || vendre_au_fournisseur === '1' ? 1 : 0;

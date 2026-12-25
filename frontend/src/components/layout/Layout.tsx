@@ -6,6 +6,7 @@ import Sidebar from './Sidebar';
 import MobileBottomNav from './MobileBottomNav';
 import StockQuickSearch from '../StockQuickSearch';
 import PlafondQuickAuthorization from '../PlafondQuickAuthorization';
+import PriceQuickAuthorization from '../PriceQuickAuthorization';
 import { ServiceRequestActivityProvider } from '../ServiceRequestActivityProvider';
 
 interface LayoutProps {
@@ -80,6 +81,7 @@ const Layout: React.FC<LayoutProps> = ({ children, manualAccessCheck, tabletComp
       </div>
       {!billing && <StockQuickSearch />}
       {!billing && <PlafondQuickAuthorization />}
+      {!billing && <PriceQuickAuthorization />}
       <MobileBottomNav tabletCompact={tabletCompact} />
     </div>
     </ServiceRequestActivityProvider>

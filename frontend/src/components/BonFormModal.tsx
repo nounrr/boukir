@@ -10,7 +10,7 @@ import { hasPlafondAuthorization, projectBonCreditBalance } from '../utils/bonCr
 import { isOnlyBonReduction } from '../../../shared/bonReduction.js';
 import { unitCostFactor } from '../../../shared/unitCostFactor.js';
 import { historyFieldAttributes } from '../utils/historyDocumentEditing';
-import { meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
+import { isBelowCost, meetsEmployeeSalePrice } from '../utils/employeeSalePrice';
 import { mergeBonSnapshotProducts, snapshotsForProductVariant } from '../utils/bonSnapshotIndex';
 import { withBonCatalogPurchasePrices } from '../utils/bonCatalogPurchasePrices';
 import { selectRequiredBonVariant } from '../utils/bonRequiredVariant';
@@ -1359,6 +1359,8 @@ interface BonFormModalProps {
     deliveryRow: React.ReactNode;
     summary: (items: any[]) => React.ReactNode;
     onSubmit: (items: any[]) => Promise<void>;
+    /** Client au prix de vente 2 : le prix proposé est le PV2 quand il est plus bas. */
+    prix2?: boolean;
   };
   isOpen: boolean;
   onClose: () => void;
@@ -3760,17 +3762,26 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       }
     }
 
-    if (!isEditMode && !hasFullBonEdit(user) && ['Employé', 'Commercial'].includes(user?.role || '') && ['Sortie', 'Comptant', 'Devis'].includes(values.type)) {
+    // Le serveur refait ce contrôle et vérifie aussi les PV et le prix gros de la fiche produit.
+    if (!isEditMode && user?.role !== 'PDG' && ['Sortie', 'Comptant', 'Devis'].includes(values.type)) {
+      const needsMargin = !hasFullBonEdit(user) && ['Employé', 'Commercial'].includes(user?.role || '');
       const invalidRows: number[] = [];
       (values.items || []).forEach((item: any, index: number) => {
+        if (!needsMargin && !item?.product_id) return;
         const raw = unitPriceRaw[index] !== undefined && unitPriceRaw[index] !== ''
           ? unitPriceRaw[index] : item.prix_unitaire;
         const price = Number(normalizeDecimal(String(raw ?? '')));
         const cost = resolveItemCostContext(item, products as any[], snapshotProducts as any[]).cout_revient;
-        if (!meetsEmployeeSalePrice(price, cost)) invalidRows.push(index);
+        if (needsMargin ? !meetsEmployeeSalePrice(price, cost) : isBelowCost(price, cost)) invalidRows.push(index);
       });
-      if (invalidRows.length) {
-        const message = `Prix de vente inférieur au minimum autorisé (lignes ${invalidRows.map((index) => index + 1).join(', ')}). Contactez un responsable.`;
+      // Une autorisation accordée par le PDG laisse passer le bon : le serveur demande alors confirmation avant de l'utiliser.
+      const canUseAuthorization = invalidRows.length > 0
+        && Number((await refetchMyBonAuthorizations().unwrap().catch(() => null))?.bon_prix_cout_autorisations || 0) > 0;
+      if (invalidRows.length && !canUseAuthorization) {
+        const rows = invalidRows.map((index) => index + 1).join(', ');
+        const message = needsMargin
+          ? `Prix de vente inférieur au minimum autorisé (lignes ${rows}). Demandez une autorisation au PDG.`
+          : `Prix de vente inférieur au coût de revient (lignes ${rows}). Demandez une autorisation au PDG.`;
         setFieldError?.('items', message);
         showError(message);
         setTimeout(() => focusCell(invalidRows[0], 'unit'), 0);
@@ -4335,11 +4346,11 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
 
     if (isEditMode) {
       await savePdgCatalogPriceCorrections(values);
-      const update = await confirmBonExceptionAuthorization(confirmed => updateBonMutation({
+      const update = await confirmBonExceptionAuthorization((confirmed, priceConfirmed) => updateBonMutation({
         id: (initialValues as any).id,
         type: requestType,
         ...cleanBonData,
-        use_exception_authorization: confirmed,
+        use_exception_authorization: confirmed, use_price_authorization: priceConfirmed,
       }).unwrap());
       if (!update.saved) return;
       const updated = update.result;
@@ -4415,8 +4426,8 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
       }
 
       await savePdgCatalogPriceCorrections(values);
-      const creation = await confirmBonExceptionAuthorization(confirmed => createBon({
-        type: requestType, ...cleanBonData, use_exception_authorization: confirmed,
+      const creation = await confirmBonExceptionAuthorization((confirmed, priceConfirmed) => createBon({
+        type: requestType, ...cleanBonData, use_exception_authorization: confirmed, use_price_authorization: priceConfirmed,
       }).unwrap());
       if (!creation.saved) return;
       const created = creation.result;
@@ -5131,7 +5142,16 @@ const handleSubmit = async (values: any, { setSubmitting, setFieldError }: any) 
   /* ------------------------------ Appliquer produit ------------------------------ */
   /* ------------------------------ Appliquer produit ------------------------------ */
 // Bons commerciaux au PV / PV2 normaux (prix commercial abandonné) : on garde le prix normal de la ligne.
-const commercialSelectionPrice = (_values: any, _product: any, _variantId: any, _unitId: any, fallback: number) => fallback;
+const commercialSelectionPrice = (_values: any, product: any, variantId: any, unitId: any, fallback: number) => {
+  if (!ecommerceMode?.prix2) return fallback;
+  const unit = unitId ? (product?.units ?? []).find((u: any) => String(u.id) === String(unitId)) : null;
+  const manualUnit = unit && !variantId && !Number(unit.is_default) && Number(unit.facteur_isNormal ?? 1) === 0 && Number(unit.prix_vente) > 0;
+  // Une variante sans PV2 garde son propre prix : le PV2 du produit de base ne la concerne pas.
+  const pv2 = manualUnit
+    ? Number(unit.prix_vente_2) || 0
+    : scaleDecimal(getCatalogPrixVente2(variantId && !product?.snapshot_id ? { ...product, prix_vente_2: 0 } : product, variantId, snapshotProducts as any[]), Number(unit?.conversion_factor) || 1);
+  return pv2 > 0 && pv2 < fallback ? pv2 : fallback;
+};
 
 const applyProductToRow = async (rowIndex: number, product: any) => {
   if (!formikRef.current) return;
@@ -8155,7 +8175,7 @@ const applyProductToRow = async (rowIndex: number, product: any) => {
                       {!ecommerceMode && (
                         <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4">
                           <div className="mb-3 flex items-center justify-between gap-3">
-                            <h4 className="text-sm font-semibold text-amber-900">Lignes détaillées · sans mouvement de stock</h4>
+                            <h4 className="text-sm font-semibold text-amber-900">Lignes détaillées · sans mouvement de stock, hors bénéfice et chiffre d’affaires</h4>
                             <span className="text-xs text-amber-700">
                               {detailedChargeEntries.length === 0
                                 ? 'Aucune ligne détaillée'

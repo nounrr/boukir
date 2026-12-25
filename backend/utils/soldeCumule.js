@@ -96,6 +96,7 @@ export async function getContactSoldeCumule(db, contactId) {
       SELECT SUM(${PAYMENT_TOTAL_SQL}) AS total_paiements
       FROM payments
       WHERE type_paiement = 'Client'
+        AND COALESCE(payment_group_id, '') NOT LIKE 'fond-remise-%'
         AND contact_id = ?
         AND statut IN ('En attente','Validé')
         AND LOWER(TRIM(statut)) NOT LIKE 'annul%'

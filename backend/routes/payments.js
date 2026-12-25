@@ -1,3 +1,4 @@
+import { isRemiseWithdrawal, paymentDebtAmountSql, lockRemiseWallet, resolveClientRemiseAccount } from '../utils/remiseSettlement.js';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import pool from '../db/pool.js';
@@ -326,7 +327,19 @@ async function resolveRemisePaymentInput(db, payload, currentPayment = null) {
     throw error;
   }
 
-  const rawAccountId = payload?.remise_account_id ?? currentPayment?.remise_account_id;
+  const rawAccountId = await resolveClientRemiseAccount(db,
+    payload?.remise_account_id ?? currentPayment?.remise_account_id,
+    payload?.contact_id ?? currentPayment?.contact_id);
+
+  await lockRemiseWallet(db, rawAccountId, payload?.contact_id ?? currentPayment?.contact_id);
+  if (currentPayment?.id) {
+    const [[latest]] = await db.query('SELECT * FROM payments WHERE id=? FOR UPDATE', [currentPayment.id]);
+    if (!latest || latest.contact_id !== currentPayment.contact_id || latest.remise_account_id !== currentPayment.remise_account_id || latest.mode_paiement !== currentPayment.mode_paiement) {
+      throw Object.assign(new Error('Ce paiement a changé. Actualisez puis réessayez.'), { statusCode: 409 });
+    }
+    currentPayment = latest;
+  }
+
 
   if (rawAccountId) {
     // Flow via client_remises (existing)
@@ -407,7 +420,7 @@ router.get('/', verifyToken, async (req, res) => {
     await ensurePaymentMontantIgnorerColumn();
     await ensurePaymentGroupColumn();
     const { bon_id, bon_type, contact_id, mode_paiement, type_paiement, date_from, date_to, search } = req.query;
-    const where = [];
+    const where = ["COALESCE(payment_group_id, '') NOT LIKE 'fond-remise-%'"];
     const params = [];
     if (req.user?.is_commercial_account) { where.push('created_by = ?'); params.push(Number(req.user.id)); }
     if (bon_id) { where.push('bon_id = ?'); params.push(Number(bon_id)); }
@@ -458,7 +471,7 @@ router.get('/paged', verifyToken, async (req, res) => {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const where = [];
+    const where = ["COALESCE(p.payment_group_id, '') NOT LIKE 'fond-remise-%'"];
     const params = [];
 
     if (req.user?.is_commercial_account) { where.push('p.created_by = ?'); params.push(Number(req.user.id)); }
@@ -641,7 +654,7 @@ router.get('/:id/print-balance', verifyToken, async (req, res) => {
       pool.query('SELECT id, montant_total, date_creation, created_at, statut FROM avoirs_client WHERE client_id = ?', [contactId]),
       pool.query('SELECT id, montant_total, date_creation, created_at, statut FROM avoirs_fournisseur WHERE fournisseur_id = ?', [contactId]),
       pool.query('SELECT id, montant_total, date_creation, created_at, statut FROM avoirs_client WHERE fournisseur_id = ? AND COALESCE(vendre_au_fournisseur, 0) = 1', [contactId]),
-      pool.query('SELECT id, type_paiement, contact_id, montant_total, montant_ignorer, date_paiement, created_at, statut FROM payments WHERE contact_id = ?', [contactId]),
+      pool.query("SELECT id, type_paiement, contact_id, montant_total, montant_ignorer, date_paiement, created_at, statut FROM payments WHERE contact_id = ? AND COALESCE(payment_group_id, '') NOT LIKE 'fond-remise-%'", [contactId]),
     ]);
 
     const contact = contactResult?.[0]?.[0];
@@ -754,7 +767,7 @@ async function getClientAmountDue(connection, contactId) {
           AND o.is_solde = 1 AND o.status IN ('pending','confirmed','processing','shipped','delivered')), 0)
       + COALESCE((SELECT SUM(b.montant_total) FROM bons_charge b WHERE b.client_id = c.id
           AND LOWER(TRIM(b.statut)) NOT IN ('annulé','annule','supprimé','supprime','brouillon','refusé','refuse','expiré','expire')), 0)
-      - COALESCE((SELECT SUM(p.montant_total) FROM payments p WHERE p.contact_id = c.id
+      - COALESCE((SELECT SUM(${paymentDebtAmountSql('p')}) FROM payments p WHERE p.contact_id = c.id
           AND p.type_paiement = 'Client' AND LOWER(TRIM(p.statut)) NOT LIKE 'annul%'
           AND LOWER(TRIM(p.statut)) NOT IN ('supprimé','supprime','brouillon','refusé','refuse','expiré','expire')), 0)
       - COALESCE((SELECT SUM(a.montant_total) FROM avoirs_client a WHERE a.client_id = c.id
@@ -807,7 +820,8 @@ router.post('/multi-client-cheque', verifyToken, async (req, res) => {
     await ensurePaymentFlagColumn();
     await ensurePaymentGroupColumn();
     connection = await pool.getConnection();
-    await connection.beginTransaction();
+    await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await connection.beginTransaction();
     const ids = lines.map((line) => line.contactId).sort((a, b) => a - b);
     const [contacts] = await connection.query(
       `SELECT id FROM contacts WHERE id IN (${ids.map(() => '?').join(',')})
@@ -884,6 +898,7 @@ router.post('/', verifyToken, async (req, res) => {
     const connection = await pool.getConnection();
 
     try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await connection.beginTransaction();
 
       // normalize statut to canonical French labels and default to 'En attente'
@@ -897,6 +912,7 @@ router.post('/', verifyToken, async (req, res) => {
       const cleanPayment = Number(payment) === 1 ? 1 : 0;
       const cleanMontantIgnorer = Number.isFinite(Number(montant_ignorer)) ? Number(montant_ignorer) : 0;
       const cleanRemise = normalizeRemiseFlag(remise);
+      if (String(payment_group_id || '').startsWith('fond-remise-')) throw Object.assign(new Error('Utilisez le bon de sortie remise.'), { statusCode: 400 });
       const cleanPaymentGroupId = payment_group_id != null && String(payment_group_id).trim() !== '' ? String(payment_group_id).trim().slice(0, 64) : null;
       const cleanDatePaiement = toYMDTime(date_paiement, true);
       const cleanDateEcheance = toYMD(date_echeance);
@@ -986,7 +1002,8 @@ router.patch('/:id/client-history-amount', requireRoles('PDG', 'ManagerPlus', 'M
     await ensurePaymentMontantIgnorerColumn();
     await ensurePaymentGroupColumn();
     connection = await pool.getConnection();
-    await connection.beginTransaction();
+    await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await connection.beginTransaction();
 
     const [[payment]] = await connection.execute(
       "SELECT p.* FROM payments p JOIN contacts c ON c.id = p.contact_id AND c.type = 'Client' AND c.deleted_at IS NULL"
@@ -1047,6 +1064,7 @@ router.put('/:id', verifyToken, async (req, res) => {
     const [currentRows] = await pool.query('SELECT * FROM payments WHERE id = ?', [id]);
     if (!currentRows.length) return res.status(404).json({ message: 'Paiement introuvable' });
     const currentPayment = currentRows[0];
+    if (isRemiseWithdrawal(currentPayment) || isRemiseWithdrawal(data)) return res.status(400).json({ message: 'Modifiez la sortie remise depuis le fond de caisse.' });
     // Normalize possible date fields upfront
     if (Object.hasOwn(data, 'date_paiement')) {
       data.date_paiement = toYMDTime(data.date_paiement, true); // DATETIME avec heure actuelle
@@ -1082,6 +1100,7 @@ router.put('/:id', verifyToken, async (req, res) => {
 
     const connection = await pool.getConnection();
     try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await connection.beginTransaction();
       const remiseFields = await resolveRemisePaymentInput(connection, {
         ...currentPayment,
@@ -1153,17 +1172,24 @@ router.patch('/:id/statut', verifyToken, async (req, res) => {
     }
 
     await ensurePaymentRemiseColumns();
-    const [currentRows] = await pool.query('SELECT * FROM payments WHERE id = ?', [id]);
-    if (!currentRows.length) return res.status(404).json({ message: 'Paiement introuvable' });
-    await resolveIgnoredAmountRemiseInput(pool, {
-      ...currentRows[0],
-      statut: canonical,
-    }, currentRows[0]);
+    const connection = await pool.getConnection();
+    try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await connection.beginTransaction();
+      const [[initial]] = await connection.query('SELECT * FROM payments WHERE id = ?', [id]);
+      if (!initial) throw Object.assign(new Error('Paiement introuvable'), { statusCode: 404 });
+      if (isRemiseWithdrawal(initial)) throw Object.assign(new Error('Annulez la sortie remise depuis le fond de caisse.'), { statusCode: 400 });
+      if (initial.mode_paiement === 'Remise') await lockRemiseWallet(connection, initial.remise_account_id, initial.contact_id);
+      const [[current]] = await connection.query('SELECT * FROM payments WHERE id = ? FOR UPDATE', [id]);
+      if (current.mode_paiement === 'Remise' && isActiveRemiseStatut(canonical)) await resolveRemisePaymentInput(connection, current, current);
+      await resolveIgnoredAmountRemiseInput(connection, { ...current, statut: canonical }, current);
+      await connection.query('UPDATE payments SET statut = ?, updated_at = NOW() WHERE id = ?', [canonical, id]);
+      const [[row]] = await connection.query('SELECT * FROM payments WHERE id = ?', [id]);
+      await connection.commit();
+      res.json({ success: true, data: toPayment(row) });
+    } catch (error) { await connection.rollback(); throw error; }
+    finally { connection.release(); }
 
-    const [result] = await pool.query('UPDATE payments SET statut = ?, updated_at = NOW() WHERE id = ?', [canonical, id]);
-    if (result.affectedRows === 0) return res.status(404).json({ message: 'Paiement introuvable' });
-    const [rows] = await pool.query('SELECT * FROM payments WHERE id = ?', [id]);
-    res.json({ success: true, message: `Statut mis à jour: ${canonical}`, data: toPayment(rows[0]) });
   } catch (err) {
     console.error('PATCH /payments/:id/statut error:', err);
     const statusCode = err?.statusCode || 500;
@@ -1188,6 +1214,7 @@ router.patch('/reorder', verifyToken, async (req, res) => {
     const connection = await pool.getConnection();
     
     try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await connection.beginTransaction();
       
       // Mettre à jour date_paiement pour changer l'ordre d'affichage
@@ -1237,8 +1264,9 @@ router.patch('/reorder', verifyToken, async (req, res) => {
 // Delete payment (PDG only)
 router.delete('/:id', verifyToken, requireRole('PDG'), async (req, res) => {
   const { id } = req.params;
-  const [rows] = await pool.query('SELECT id FROM payments WHERE id = ?', [id]);
+  const [rows] = await pool.query('SELECT id, payment_group_id FROM payments WHERE id = ?', [id]);
   if (!rows.length) return res.status(404).json({ message: 'Paiement introuvable' });
+  if (isRemiseWithdrawal(rows[0])) return res.status(400).json({ message: 'Supprimez la sortie remise depuis le fond de caisse.' });
 		await pool.query('DELETE FROM payments WHERE id = ?', [id]);
   res.json({ success: true, id: Number(id) });
 });

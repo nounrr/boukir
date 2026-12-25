@@ -46,8 +46,8 @@ const DevisTransformModal: React.FC<DevisTransformModalProps> = ({
         target_type: 'Comptant',
         created_by: user?.id || 1,
       };
-      const transformation = await confirmBonExceptionAuthorization(confirmed => transformDevis({
-        ...payload, use_exception_authorization: confirmed,
+      const transformation = await confirmBonExceptionAuthorization((confirmed, priceConfirmed) => transformDevis({
+        ...payload, use_exception_authorization: confirmed, use_price_authorization: priceConfirmed,
       }).unwrap());
       if (!transformation.saved) return;
       const result = transformation.result;
@@ -73,8 +73,8 @@ const DevisTransformModal: React.FC<DevisTransformModalProps> = ({
         client_id: devis.client_id,
         created_by: user?.id || 1,
       };
-      const transformation = await confirmBonExceptionAuthorization(confirmed => transformDevis({
-        ...payload, use_exception_authorization: confirmed,
+      const transformation = await confirmBonExceptionAuthorization((confirmed, priceConfirmed) => transformDevis({
+        ...payload, use_exception_authorization: confirmed, use_price_authorization: priceConfirmed,
       }).unwrap());
       if (!transformation.saved) return;
       const result = transformation.result;
@@ -105,8 +105,8 @@ const DevisTransformModal: React.FC<DevisTransformModalProps> = ({
         client_id: parseInt(selectedClientForSortie),
         created_by: user?.id || 1,
       };
-      const transformation = await confirmBonExceptionAuthorization(confirmed => transformDevis({
-        ...payload, use_exception_authorization: confirmed,
+      const transformation = await confirmBonExceptionAuthorization((confirmed, priceConfirmed) => transformDevis({
+        ...payload, use_exception_authorization: confirmed, use_price_authorization: priceConfirmed,
       }).unwrap());
       if (!transformation.saved) return;
       const result = transformation.result;

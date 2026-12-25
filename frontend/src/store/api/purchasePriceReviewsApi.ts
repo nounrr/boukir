@@ -12,6 +12,8 @@ export type PurchasePriceReview = PurchaseReviewPrices & {
   newer_purchase?: { bon_commande_id: number; numero: string; purchase_price: number } | null;
   previous_sale_price: number; previous_sale_price_2: number; previous_cost_price: number; previous_wholesale_price: number;
   status: 'pending' | 'applied' | 'dismissed' | 'cancelled' | 'superseded';
+  /** Pending only: the prices were already raised automatically and wait to be checked. */
+  auto_applied?: boolean;
   created_at: string; decided_at: string | null; decided_by_name: string | null;
   latest_purchase_bon_id?: number | null; latest_purchase_price?: number | null; apply_blocked?: number | boolean;
 };

@@ -3,6 +3,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import OpenAI, { toFile } from 'openai';
 import pool from '../../db/pool.js';
+import { applyClientPrix2, ecommerceCustomerId } from '../../utils/ecommerceClientProgram.js';
 
 // ----------------------------
 // Assistant de la boutique (public)
@@ -216,7 +217,7 @@ function localizedName(row, locale) {
   return String(byLocale[locale] || row.designation || '').trim();
 }
 
-export async function searchProducts({ query, max_price: maxPrice }, locale = 'fr') {
+export async function searchProducts({ query, max_price: maxPrice }, locale = 'fr', contactId = null) {
   const tokens = String(query || '')
     .replace(/[%_\\]/g, ' ')
     .split(/\s+/)
@@ -269,6 +270,7 @@ export async function searchProducts({ query, max_price: maxPrice }, locale = 'f
   let rows = await run('all');
 
 
+  await applyClientPrix2(pool, contactId, rows);
   return rows.map((r) => {
     const price = Number(r.prix_vente) || null;
     const promo = Number(r.pourcentage_promo || 0);
@@ -347,7 +349,7 @@ function plainText(text) {
  * `hooks.onProducts` reçoit les cartes dès qu'une recherche répond (avant le texte). Avec `hooks.escalateIfEmpty`,
  * une recherche sans résultat arrête tout de suite (avant d'écrire) pour relancer avec le modèle fort.
  */
-export async function converse(ai, { model, history, locale, image = null, search = searchProducts, pickups = getPickupLocations, hooks = {} }) {
+export async function converse(ai, { model, history, locale, image = null, contactId = null, search = searchProducts, pickups = getPickupLocations, hooks = {} }) {
   const lastUser = [...history].reverse().find((m) => m.role === 'user');
   const last = history.length - 1;
   const input = [
@@ -407,7 +409,7 @@ export async function converse(ai, { model, history, locale, image = null, searc
         const args = JSON.parse(call.arguments || '{}');
         if (call.name === 'search_products') {
           searchCalls += 1;
-          const found = await search(args, locale);
+          const found = await search(args, locale, contactId);
           if (found.length) {
             searches.push(found);
             requireSelection = true;
@@ -625,7 +627,7 @@ export function createChatRouter({ getAi = getClient, search = searchProducts, p
     const ai = getAi();
     if (!ai) return res.status(503).json({ message: 'Assistant indisponible pour le moment.' });
     const locale = LOCALES.includes(req.body?.locale) ? req.body.locale : 'fr';
-    const base = { history, locale, image, search, pickups };
+    const base = { contactId: ecommerceCustomerId(req.user), history, locale, image, search, pickups };
 
     if (req.body?.stream === true) return streamReply(req, res, ai, base);
 

@@ -99,6 +99,8 @@ export const STATEMENT_UNION_SQL = `
           WHERE p.type_paiement = 'Client'
             AND p.contact_id = ?
             AND LOWER(COALESCE(p.statut, '')) NOT IN ('refusé','refuse','annulé','annule')
+            -- Remise paid out in cash never settles the customer's debt.
+            AND COALESCE(p.payment_group_id, '') NOT LIKE 'fond-remise-%'
 `;
 
 export const statementUnionParams = (contactId, phone) => [contactId, contactId, phone, phone, contactId, contactId, contactId];

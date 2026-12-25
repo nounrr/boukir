@@ -2,16 +2,16 @@ import { getEcommerceCredit, projectEcommerceCredit } from './ecommerceCredit.js
 import { createHash } from 'node:crypto';
 import { loadEcommerceBonsFullAccess } from './ecommerceBonPermissions.js';
 
-const round = value => Math.round(Number(value) * 100) / 100;
-const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
+export const round = value => Math.round(Number(value) * 100) / 100;
+export const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const numeric = (value, label, min = 0, max = 1e9) => {
   if (!['number', 'string'].includes(typeof value) || String(value).trim() === '') fail(`${label} invalide.`);
   const number = Number(value);
   if (!Number.isFinite(number) || number < min || number > max) fail(`${label} invalide.`);
   return number;
 };
-const optionalId = value => value == null || value === '' ? null : numeric(value, 'Référence', 1, 2147483647);
-const text = (value, label, max, required = false) => {
+export const optionalId = value => value == null || value === '' ? null : numeric(value, 'Référence', 1, 2147483647);
+export const text = (value, label, max, required = false) => {
   if (typeof value !== 'string' || value.length > max || (required && !value.trim())) fail(`${label} invalide.`);
   return value.trim();
 };
@@ -27,10 +27,10 @@ export function ecommerceOrderEditVersion(order, items) {
   return createHash('sha256').update(JSON.stringify([header, amounts, lines])).digest('hex');
 }
 
-export function parseEcommerceOrderEdit(body) {
+export function parseOrderItems(body) {
   if (!Array.isArray(body?.items) || !body.items.length || body.items.length > 100) fail('Le bon doit contenir entre 1 et 100 articles.');
   const ids = new Set();
-  const items = body.items.map(item => {
+  return body.items.map(item => {
     const id = optionalId(item?.order_item_id);
     const product_id = optionalId(item?.product_id);
     const variant_id = optionalId(item?.variant_id), unit_id = optionalId(item?.unit_id);
@@ -44,6 +44,10 @@ export function parseEcommerceOrderEdit(body) {
       quantity, unit_price: Math.round(numeric(item.unit_price, 'Prix', 0, 1e8) * 1e4) / 1e4,
       is_indisponible: item.is_indisponible ? 1 : 0 };
   });
+}
+
+export function parseEcommerceOrderEdit(body) {
+  const items = parseOrderItems(body);
   const shipping = body.shipping_address;
   if (!shipping || typeof shipping !== 'object' || Array.isArray(shipping)) fail('Adresse de livraison requise.');
   if (!['delivery', 'pickup'].includes(body.delivery_method)) fail('Mode de livraison invalide.');
@@ -74,6 +78,37 @@ export function parseEcommerceOrderEdit(body) {
 
 const sameSku = (a, b) => Number(a.product_id) === Number(b.product_id)
   && Number(a.variant_id || 0) === Number(b.variant_id || 0) && Number(a.unit_id || 0) === Number(b.unit_id || 0);
+
+// Checks a line against the catalogue; the names it returns are the ones printed on the bon.
+export async function loadOrderLine(connection, item) {
+  const [[product]] = await connection.query('SELECT id, designation, designation_ar, base_unit, is_obligatoire_variant, is_deleted FROM products WHERE id = ? FOR UPDATE', [item.product_id]);
+  if (!product || Number(product.is_deleted)) fail('Produit introuvable ou supprimé.');
+  let variant = null, unit = null;
+  if (item.variant_id) {
+    [[variant]] = await connection.query('SELECT id, variant_name, variant_type FROM product_variants WHERE id = ? AND product_id = ? AND COALESCE(is_deleted, 0) = 0 FOR UPDATE', [item.variant_id, item.product_id]);
+    if (!variant) fail('Variante invalide pour ce produit.');
+  } else if (Number(product.is_obligatoire_variant)) fail('Choisissez une variante pour ce produit.');
+  if (item.unit_id) {
+    [[unit]] = await connection.query('SELECT id, unit_name, conversion_factor FROM product_units WHERE id = ? AND product_id = ?', [item.unit_id, item.product_id]);
+    if (!unit || !(Number(unit.conversion_factor) > 0)) fail('Unité invalide pour ce produit.');
+  }
+  const base_quantity = Math.round(item.quantity * (unit ? Number(unit.conversion_factor) : 1) * 1000) / 1000;
+  if (!(base_quantity > 0)) fail('Quantité trop petite pour cette unité.');
+  return { ...item, base_quantity, subtotal: round(item.quantity * item.unit_price), product_name: product.designation, product_name_ar: product.designation_ar,
+    variant_name: variant?.variant_name || null, variant_type: variant?.variant_type || null, unit_name: unit?.unit_name || product.base_unit };
+}
+
+export async function consumeLineStock(connection, stock, snapshotEnabled, orderId, item) {
+  if (snapshotEnabled) {
+    const allocations = await stock.consume(connection, { productId: item.product_id, variantId: item.variant_id, quantity: item.base_quantity });
+    for (const allocation of allocations) await connection.query('INSERT INTO ecommerce_order_item_snapshot_allocations (order_id, order_item_id, product_id, variant_id, snapshot_id, quantity) VALUES (?, ?, ?, ?, ?, ?)', [orderId, item.id, item.product_id, item.variant_id, allocation.snapshot_id, allocation.quantity]);
+    return;
+  }
+  const table = item.variant_id ? 'product_variants' : 'products';
+  const column = item.variant_id ? 'stock_quantity' : 'stock_partage_ecom_qty';
+  const [changed] = await connection.query(`UPDATE ${table} SET ${column} = ${column} - ? WHERE id = ? AND ${column} >= ?`, [item.base_quantity, item.variant_id || item.product_id, item.base_quantity]);
+  if (changed.affectedRows !== 1) fail(`Stock insuffisant pour ${item.product_name}.`, 409);
+}
 
 // The stock helpers are the same ones used by checkout/cancellation. All mutations
 // below share one transaction; schema checks must run before BEGIN.
@@ -119,24 +154,11 @@ export function createEcommerceOrderEditHandler(pool, stock) {
         if (old && !sameSku(item, old)) fail('Retirez l’ancienne ligne puis ajoutez le nouveau produit.');
         // No product replacement or stock roundtrip is needed for address-only edits.
         if (!itemsChanged && old) { prepared.push({ ...old, ...item, base_quantity: 0 }); continue; }
-        const [[product]] = await connection.query('SELECT id, designation, designation_ar, base_unit, is_obligatoire_variant, is_deleted FROM products WHERE id = ? FOR UPDATE', [item.product_id]);
-        if (!product || Number(product.is_deleted)) fail('Produit introuvable ou supprimé.');
-        let variant = null, unit = null;
-        if (item.variant_id) {
-          [[variant]] = await connection.query('SELECT id, variant_name, variant_type FROM product_variants WHERE id = ? AND product_id = ? AND COALESCE(is_deleted, 0) = 0 FOR UPDATE', [item.variant_id, item.product_id]);
-          if (!variant) fail('Variante invalide pour ce produit.');
-        } else if (Number(product.is_obligatoire_variant)) fail('Choisissez une variante pour ce produit.');
-        if (item.unit_id) {
-          [[unit]] = await connection.query('SELECT id, unit_name, conversion_factor FROM product_units WHERE id = ? AND product_id = ?', [item.unit_id, item.product_id]);
-          if (!unit || !(Number(unit.conversion_factor) > 0)) fail('Unité invalide pour ce produit.');
-        }
-        const base_quantity = Math.round(item.quantity * (unit ? Number(unit.conversion_factor) : 1) * 1000) / 1000;
-        if (!(base_quantity > 0)) fail('Quantité trop petite pour cette unité.');
-        const subtotal = round(item.quantity * item.unit_price);
+        const line = await loadOrderLine(connection, item);
+        const { subtotal } = line;
         const remisePercent = Number(old?.remise_percent_applied || (Number(old?.subtotal) > 0 ? Number(old?.remise_amount || 0) / Number(old.subtotal) * 100 : 0));
         const lineUnchanged = old && item.unit_price === Number(old.unit_price) && item.quantity === Number(old.quantity);
-        prepared.push({ ...item, base_quantity, subtotal, product_name: product.designation, product_name_ar: product.designation_ar,
-          variant_name: variant?.variant_name || null, variant_type: variant?.variant_type || null, unit_name: unit?.unit_name || product.base_unit,
+        prepared.push({ ...line,
           remise_percent_applied: remisePercent, remise_amount: round(subtotal * remisePercent / 100),
           discount_percentage: lineUnchanged ? Number(old.discount_percentage || 0) : 0,
           discount_amount: lineUnchanged ? Number(old.discount_amount || 0) : 0 });
@@ -171,17 +193,7 @@ export function createEcommerceOrderEditHandler(pool, stock) {
             const [result] = await connection.query(`INSERT INTO ecommerce_order_items (order_id, ${fields.join(', ')}) VALUES (${[id, ...values].map(() => '?').join(', ')})`, [id, ...values]);
             item.id = result.insertId;
           }
-          if (stockChanged && !item.is_indisponible) {
-            if (snapshotEnabled) {
-              const allocations = await stock.consume(connection, { productId: item.product_id, variantId: item.variant_id, quantity: item.base_quantity });
-              for (const allocation of allocations) await connection.query('INSERT INTO ecommerce_order_item_snapshot_allocations (order_id, order_item_id, product_id, variant_id, snapshot_id, quantity) VALUES (?, ?, ?, ?, ?, ?)', [id, item.id, item.product_id, item.variant_id, allocation.snapshot_id, allocation.quantity]);
-            } else {
-              const table = item.variant_id ? 'product_variants' : 'products';
-              const column = item.variant_id ? 'stock_quantity' : 'stock_partage_ecom_qty';
-              const [changed] = await connection.query(`UPDATE ${table} SET ${column} = ${column} - ? WHERE id = ? AND ${column} >= ?`, [item.base_quantity, item.variant_id || item.product_id, item.base_quantity]);
-              if (changed.affectedRows !== 1) fail(`Stock insuffisant pour ${item.product_name}.`, 409);
-            }
-          }
+          if (stockChanged && !item.is_indisponible) await consumeLineStock(connection, stock, snapshotEnabled, id, item);
         }
       }
       const headerFields = ['customer_name', 'customer_phone', 'customer_email', 'shipping_address_line1', 'shipping_address_line2', 'shipping_city', 'shipping_state', 'shipping_postal_code', 'shipping_country', 'delivery_method', 'pickup_location_id', 'shipping_cost', 'admin_notes'];

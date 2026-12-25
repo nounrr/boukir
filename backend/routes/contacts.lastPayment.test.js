@@ -15,6 +15,9 @@ test('client list exposes the last payment amount and date without losing client
     return [[{ total: 3, totalGrouped: 2 }]];
   };
   pool.query = async (sql, params) => {
+    if (sql.startsWith('SHOW COLUMNS')) return [[{ Field: 'existing', Type: "enum('PDG','Commercial')" }]];
+    if (sql.trim().startsWith('CREATE TABLE IF NOT EXISTS commercial_')) return [[]];
+
     queries.push({ sql, params });
     if (sql.includes('AS grand_total_cumule')) return [[{ grand_total_cumule: 125 }]];
     assert.ok(sql.includes(CLIENT_LAST_PAYMENT_JOIN_SQL));

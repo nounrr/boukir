@@ -1,7 +1,8 @@
 /**
  * Codes sent by e-mail or SMS for customer accounts (mounted under /api/users/auth):
- *   POST /register/start      checks the sign-up and sends a code to the e-mail or phone chosen to sign up with
- *   POST /register/confirm    the right code creates the account (that address is then confirmed) and signs in
+ *   POST /register/start      checks the sign-up and sends a code to the phone number (required; the e-mail is optional)
+ *   POST /register/provider/start   the same for someone new from Google / Facebook: only the phone number is asked
+ *   POST /register/confirm    the right code creates the account (the phone is then confirmed) and signs in
  *   POST /code/resend         a new code for the same request
  *   POST /password/forgot     the confirmed addresses an account can reset its password with (masked)
  *   POST /password/forgot/send   sends a reset code to the one chosen
@@ -17,6 +18,7 @@ import pool from '../db/pool.js';
 import { getJwtSecret } from '../middleware/auth.js';
 import {
   addressTaken,
+  checkProviderRegistration,
   checkRegistration,
   createLocalAccount,
   generateCustomerToken,
@@ -39,7 +41,16 @@ import { consume, countAttempt, createCode, ensureOtpSchema, findRequest, otpSec
 
 const router = Router();
 
-const clientIp = (req) => String(req.ip || req.headers['x-forwarded-for'] || '').slice(0, 64) || null;
+/**
+ * Who asks, for the limit of codes per hour. Behind the server's own reverse proxy every request comes from the
+ * machine itself: the address that proxy added (the last one) is then the visitor's.
+ */
+const clientIp = (req) => {
+  const direct = String(req.ip || '');
+  const local = /^(::1|(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.))/.test(direct);
+  const forwarded = local ? String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() : '';
+  return (forwarded || direct).slice(0, 64) || null;
+};
 const masked = (channel, target) => (channel === 'email' ? maskEmail(target) : maskPhone(target));
 
 const WRONG_CODE = {
@@ -140,17 +151,15 @@ function signedIn(user, message) {
 
 /* ------------------------------------------------------------------ sign-up */
 
-router.post('/register/start', async (req, res, next) => {
+const startRegistration = (check) => async (req, res, next) => {
   try {
     await ensureOtpSchema();
-    const method = req.body?.method === 'phone' ? 'phone' : 'email';
-    const checked = await checkRegistration(pool, req.body, method);
+    const checked = await check(pool, req.body);
     if (checked.error) return res.status(checked.error.status).json(checked.error.body);
-    const target = method === 'email' ? checked.data.email : checked.data.telephone;
     const sent = await sendCode(req, res, {
       purpose: 'register',
-      channel: method,
-      target,
+      channel: 'phone',
+      target: checked.data.telephone,
       payload: { data: checked.data },
       name: checked.data.prenom,
     });
@@ -158,7 +167,10 @@ router.post('/register/start', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-});
+};
+
+router.post('/register/start', startRegistration(checkRegistration));
+router.post('/register/provider/start', startRegistration(checkProviderRegistration));
 
 router.post('/register/confirm', async (req, res, next) => {
   const connection = await pool.getConnection();
@@ -166,7 +178,8 @@ router.post('/register/confirm', async (req, res, next) => {
     await ensureOtpSchema(connection);
     await connection.beginTransaction();
     const request = await findRequest(req.body?.request_id, connection, { lock: true });
-    if (request && request.purpose !== 'register') {
+    // A code sent by e-mail (asked for before phone numbers became mandatory) no longer creates an account.
+    if (request && (request.purpose !== 'register' || request.channel !== 'phone')) {
       await connection.rollback();
       return res.status(400).json({ message: WRONG_CODE.NOT_FOUND.message, error_type: 'CODE_NOT_FOUND' });
     }
@@ -181,10 +194,8 @@ router.post('/register/confirm', async (req, res, next) => {
       await connection.rollback();
       return res.status(taken.error.status).json(taken.error.body);
     }
-    const created = await createLocalAccount(connection, data, {
-      emailVerified: request.channel === 'email',
-      phoneVerified: request.channel === 'phone',
-    });
+    // Google and Facebook already confirmed the e-mail they give.
+    const created = await createLocalAccount(connection, data, { emailVerified: !!data.provider, phoneVerified: true });
     if (created.error) {
       await connection.rollback();
       return res.status(created.error.status).json(created.error.body);

@@ -2,6 +2,12 @@
 // profit = Σ( (prix_unitaire - (cout_revient || prix_achat)) * quantite ) - remise
 // margin% = profit / Σ( (cout_revient || prix_achat) * quantite ) * 100
 
+// A "ligne détaillée" is typed by hand, without a catalogue product. It counts in
+// the amount of the bon, the balance and the turnover, never in the mouvement.
+export const isDetailLine = (item, type) =>
+  item?.line_mode === 'detail' ||
+  (item?.product_id === null && !/ecommerce/i.test(String(type || '')));
+
 export const computeMouvementCalc = ({ type, items }) => {
   const safeItems = Array.isArray(items) ? items : [];
   const isCommande = String(type || '').trim().toLowerCase() === 'commande';
@@ -10,6 +16,7 @@ export const computeMouvementCalc = ({ type, items }) => {
   let costBase = 0;
 
   for (const it of safeItems) {
+    if (isDetailLine(it, type)) continue;
     const isService =
       it?.est_service === true ||
       it?.est_service === 1 ||

@@ -2,8 +2,31 @@ import express from 'express';
 import pool from '../db/pool.js';
 import { verifyToken } from '../middleware/auth.js';
 import { getRemisePaymentAccounts, getDirectContactRemiseBalances } from '../utils/remisePaymentAccounts.js';
+import { getDirectContactRemiseInfo } from '../utils/remisePaymentAccounts.js';
+import { getRemiseHistory } from '../utils/remiseHistory.js';
 
 const router = express.Router();
+
+router.get('/contact/:contactId/settlements', verifyToken, async (req, res, next) => {
+  try {
+    const id = Number(req.params.contactId);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: 'Client invalide.' });
+    const [[contact]] = await pool.query("SELECT id FROM contacts WHERE id=? AND type='Client' AND deleted_at IS NULL", [id]);
+    if (!contact) return res.status(404).json({ message: 'Client introuvable.' });
+    const accounts = await getRemisePaymentAccounts(pool, { contactIds: [id], types: ['client_abonne'] });
+    const account = accounts.sort((a, b) => Number(b.id) - Number(a.id))[0];
+    const direct = account ? null : await getDirectContactRemiseInfo(pool, id);
+    const history = await getRemiseHistory(pool, id, account?.id ?? null);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      earned_total: Number(account?.earned_total ?? direct?.earned_total ?? 0),
+      used_total: Number(account?.used_total ?? direct?.used_total ?? 0),
+      available_total: Number(account?.available_total ?? direct?.available ?? 0),
+      account_id: account?.id ?? null,
+      history,
+    });
+  } catch (error) { next(error); }
+});
 
 // ---- helpers -------------------------------------------------
 async function tableExists(table) {
@@ -173,8 +196,8 @@ router.get('/clients', async (_req, res) => {
           SELECT MAX(c2.is_remise_pour_maalem)
           FROM contacts c2
           WHERE cr.contact_id IS NULL AND cr.type = 'client_abonne'
-            AND (LOWER(TRIM(c2.nom_complet)) = LOWER(TRIM(cr.nom))
-              OR LOWER(TRIM(c2.societe)) = LOWER(TRIM(cr.nom)))
+            AND (LOWER(TRIM(c2.nom_complet)) COLLATE utf8mb4_unicode_ci = LOWER(TRIM(cr.nom)) COLLATE utf8mb4_unicode_ci
+              OR LOWER(TRIM(c2.societe)) COLLATE utf8mb4_unicode_ci = LOWER(TRIM(cr.nom)) COLLATE utf8mb4_unicode_ci)
         ), 0) AS is_remise_pour_maalem,
         (
           SELECT COALESCE(SUM(ir.qte * ir.prix_remise), 0)
