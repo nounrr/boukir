@@ -136,7 +136,8 @@ const signupSecret = () => `${getJwtSecret()}:signup`;
  */
 export function phoneRequiredAnswer(profile) {
   return {
-    message: 'Ajoutez votre numéro de téléphone et confirmez-le pour créer votre compte.',
+    // Shown as is only by app versions without the phone step: say what to do there.
+    message: 'Pour un nouveau compte, choisissez « Créer un compte » et inscrivez-vous avec votre numéro de téléphone.',
     error_type: 'PHONE_REQUIRED',
     signup_token: jwt.sign({ profile }, signupSecret(), { expiresIn: '30m' }),
     prenom: profile.prenom,

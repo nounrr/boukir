@@ -13,6 +13,7 @@ import {ensureBonFreeLinesSchema,prepareBonFreeLines,bonFreeLineResponses} from 
 import employeeBonsRouter from './routes/employeeBons.js';
 import {ensureEmployeeBonsSchema} from './utils/employeeBons.js';
 import { ensurePurchasePriceReviewSchema } from './db/ensurePurchasePriceReviewSchema.js';
+import { ensureProductSnapshotIndexes } from './db/ensureProductSnapshotIndexes.js';
 import purchasePriceReviewsRouter from './routes/purchasePriceReviews.js';
 import { ensureClientTaoufikSchema } from './db/ensureClientTaoufikSchema.js';
 import facturesRouter from './routes/factures.js';
@@ -219,6 +220,7 @@ async function ensureSchemas() {
   await ensureEcommerceSnapshotAllocationsTable(pool);
   await ensureMaalemServiceTranslationColumns(pool);
   await ensureServicePaymentSchema(pool);
+  await ensureProductSnapshotIndexes(pool);
 }
 
 const app = express();
