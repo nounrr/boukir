@@ -5,8 +5,8 @@ import { readFile } from 'node:fs/promises';
 import pool from '../db/pool.js';
 import { ensurePriceAuthorizationSchema } from '../utils/bonExceptionAuthorization.js';
 
-// Real routes on a throw-away copy of the local schema: only the PDG may save a sale below cost.
-test('sales, quotes and their modification refuse prices below cost except for the PDG',
+// Real routes on a throw-away copy of the local schema: the cost floor is disabled.
+test('sales, quotes and their modification accept prices below cost',
   { skip: process.env.RUN_DB_TESTS !== '1', timeout: 240000 }, async () => {
   const connection = await pool.getConnection();
   const [[{ sourceDb }]] = await connection.query('SELECT DATABASE() sourceDb');
@@ -40,22 +40,21 @@ test('sales, quotes and their modification refuse prices below cost except for t
     for (const path of ['sorties', 'comptant', 'devis']) {
       const table = { sorties: 'bons_sortie', comptant: 'bons_comptant', devis: 'devis' }[path];
       const count = async () => Number((await connection.query(`SELECT COUNT(*) n FROM ${table}`))[0][0].n);
-      assert.equal((await call('Manager', 'POST', path, body(104))).data.code, 'SALE_PRICE_BELOW_COST');
-      assert.equal((await call('Manager', 'POST', path, body(150, 2))).data.code, 'CATALOG_PRICE_BELOW_COST');
+      assert.equal((await call('Manager', 'POST', path, body(104))).status, 201);
+      assert.equal((await call('Manager', 'POST', path, body(150, 2))).status, 201);
       assert.equal((await call('Employé', 'POST', path, body(106))).data.code, 'EMPLOYEE_MINIMUM_SALE_PRICE');
-      assert.equal(await count(), 0, 'a refused sale leaves no bon');
+      assert.equal(await count(), 2, 'a refused sale leaves no bon');
       const good = await call('Manager', 'POST', path, body(105));
       assert.equal(good.status, 201, JSON.stringify(good));
       const lowered = await call('Manager', 'PUT', `${path}/${good.data.id}`, body(104));
-      assert.equal(lowered.data.code, 'SALE_PRICE_BELOW_COST', JSON.stringify(lowered));
+      assert.equal(lowered.status, 201, JSON.stringify(lowered));
       const pdg = await call('PDG', 'POST', path, body(80, 2));
       assert.equal(pdg.status, 201, JSON.stringify(pdg));
       const unchanged = await call('Manager', 'PUT', `${path}/${pdg.data.id}`, body(80, 2));
       assert.equal(unchanged.status, 200, JSON.stringify(unchanged));
       if (path === 'devis') {
         const transform = { created_by: 1, target: 'sortie', client_id: 1 };
-        assert.equal((await call('Manager', 'POST', `devis/${pdg.data.id}/transform`, transform)).data.code, 'SALE_PRICE_BELOW_COST');
-        const done = await call('PDG', 'POST', `devis/${pdg.data.id}/transform`, transform);
+        const done = await call('Manager', 'POST', `devis/${pdg.data.id}/transform`, transform);
         assert.equal(done.status, 200, JSON.stringify(done));
       }
     }
@@ -93,7 +92,8 @@ test('sales, quotes and their modification refuse prices below cost except for t
     assert.equal((await call('Employé', 'POST', 'sorties', confirmed(0), 2)).status, 400);
     assert.equal(await remaining(2), expected);
     // Low stored wholesale price, then no authorization left.
-    assert.equal((await call('Employé', 'POST', 'sorties', confirmed(150, 2), 2)).status, 201); expected--;
+    assert.equal((await call('Employé', 'POST', 'sorties', confirmed(150, 2), 2)).status, 201); assert.equal(await remaining(2), expected);
+    assert.equal((await call('Employé', 'POST', 'sorties', confirmed(80), 2)).status, 201); expected--;
     assert.equal((await call('Employé', 'POST', 'sorties', confirmed(80), 2)).status, 201); expected--;
     assert.equal(expected, 0); assert.equal(await remaining(2), 0);
     const empty = await call('Employé', 'POST', 'sorties', confirmed(80), 2);
@@ -107,16 +107,12 @@ test('sales, quotes and their modification refuse prices below cost except for t
     assert.equal(commande.status, 201, JSON.stringify(commande));
     const validate = (extra) => call('ManagerPlus', 'PATCH', `commandes/${commande.data.id}/statut`, { statut: 'Validé', ...extra }, 3);
     const status = async () => (await connection.query('SELECT statut FROM bons_commande WHERE id=?', [commande.data.id]))[0][0].statut;
-    assert.equal((await validate({ use_price_authorization: true })).status, 409); assert.equal(await status(), 'En attente');
     assert.equal((await grant('PDG', 3, 2)).status, 201);
-    const challenge = await validate();
-    assert.equal(challenge.status, 403, JSON.stringify(challenge)); assert.equal(challenge.data.confirmation_required, true);
-    assert.equal(await status(), 'En attente');
-    const validated = await validate({ use_price_authorization: true });
-    assert.equal(validated.status, 200, JSON.stringify(validated)); assert.equal(await status(), 'Validé'); assert.equal(await remaining(3), 1);
+    const validated = await validate();
+    assert.equal(validated.status, 200, JSON.stringify(validated)); assert.equal(await status(), 'Validé'); assert.equal(await remaining(3), 2);
     assert.equal((await grant('PDG', 3, 0)).data.remaining, 0, 'the PDG can withdraw what is left');
     const [events] = await connection.query("SELECT action, SUM(quantity) q FROM employee_bon_authorization_events WHERE authorization_type='PRIX_COUT' GROUP BY action ORDER BY action");
-    assert.deepEqual(events.map(e => [e.action, Number(e.q)]), [['GRANT', 7], ['SET', -1], ['USE', -6]]);
+    assert.deepEqual(events.map(e => [e.action, Number(e.q)]), [['GRANT', 7], ['SET', -2], ['USE', -5]]);
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     Object.assign(pool, saved);

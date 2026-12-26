@@ -1,3 +1,4 @@
+import { enforceCostFloor } from '../../../shared/pricePolicy.js';
 import { useAuth } from '../hooks/redux';
 import { useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, CheckCheck, ChevronLeft, ChevronRight, Clock3, ImageOff, Loader2, RefreshCw, Search, TrendingUp } from 'lucide-react';
@@ -118,7 +119,7 @@ export default function PurchasePriceReviewsPage() {
       <div><div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500"><TrendingUp className="h-4 w-4" />Contrôle des prix</div><h1 className="text-2xl font-bold tracking-tight text-slate-950">Hausses des prix d’achat</h1><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Retrouvez ici les hausses d’achat des bons validés, y compris la reprise des bons de ce mois. À la validation du bon, les prix de vente et le prix gros augmentent du même pourcentage que l’achat : vérifiez ici les prix modifiés et corrigez-les si besoin.</p></div>
       <button className={`${button} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`} disabled={busy || list.isFetching} onClick={refresh}><RefreshCw className={`h-4 w-4 ${list.isFetching ? 'animate-spin' : ''}`} />Actualiser</button>
     </header>
-    <div className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950"><AlertCircle className="mt-0.5 h-5 w-5 shrink-0" /><p>Tous les montants sont en DH par unité de base. Aucun PV ni prix gros ne peut être inférieur au coût de revient. Votre validation met à jour la fiche produit ou variante et le lot de ce bon. Les anciens lots sont conservés. Le PV3 reste calculé à −3 % du PV2.</p></div>
+    <div className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950"><AlertCircle className="mt-0.5 h-5 w-5 shrink-0" /><p>Tous les montants sont en DH par unité de base.{enforceCostFloor && ' Aucun PV ni prix gros ne peut être inférieur au coût de revient.'} Votre validation met à jour la fiche produit ou variante et le lot de ce bon. Les anciens lots sont conservés. Le PV3 reste calculé à −3 % du PV2.</p></div>
     {!access.data.can_validate && <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">Consultation seule : un responsable autorisé doit valider et appliquer les nouveaux prix.</div>}
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-label="Propositions de prix">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-4 pt-4">

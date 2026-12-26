@@ -1,3 +1,4 @@
+import { enforceCostFloor } from '../../shared/pricePolicy.js';
 import { calculatePurchaseIncrease } from './purchasePriceIncrease.js';
 import { fillMissingSnapshotPrices } from './missingSnapshotPrices.js';
 import { belowCost, pricesBelowCost } from './priceFloor.js';
@@ -265,10 +266,10 @@ export async function assertCommandePricesAboveCost(db, bonId, { only = () => tr
     // The lot was created with the bon: bring over prices corrected in the catalogue since then.
     for (const lot of lots) {
       const stale = ['prix_vente', 'prix_vente_2', 'prix_gros'].filter(field => prices[field] > 0 && belowCost(lot[field], cost));
-      if (stale.length) await db.query(`UPDATE product_snapshot SET ${stale.map(field => `${field}=?`).join(',')} WHERE id=?`, [...stale.map(field => prices[field]), lot.id]);
+      if (enforceCostFloor && stale.length) await db.query(`UPDATE product_snapshot SET ${stale.map(field => `${field}=?`).join(',')} WHERE id=?`, [...stale.map(field => prices[field]), lot.id]);
     }
   }
-  if (errors.length) fail(`Validation impossible : prix de vente ou prix gros inférieur au coût de revient — ${errors.join(' ; ')}. Corrigez la fiche produit puis validez de nouveau.`, 409, 'COMMANDE_PRICE_BELOW_COST');
+  if (errors.length) fail(`Validation impossible : ${enforceCostFloor ? "prix de vente ou prix gros inférieur au coût de revient" : "PV1 manquant"} — ${errors.join(' ; ')}. Corrigez la fiche produit puis validez de nouveau.`, 409, 'COMMANDE_PRICE_BELOW_COST');
 }
 
 export function reviewResponse(row) {

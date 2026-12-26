@@ -1,6 +1,6 @@
-/** Only the PDG may sell below the cost price. */
+import { enforceCostFloor } from '../../../shared/pricePolicy.js';
 export function isBelowCost(price: number, cost: number): boolean {
-  return !Number.isFinite(price) || price < Math.max(0, cost) - 0.000001;
+  return !Number.isFinite(price) || price < 0 || (enforceCostFloor && price < cost - 0.000001);
 }
 
 export function meetsEmployeeSalePrice(price: number, cost: number): boolean {

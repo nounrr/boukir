@@ -1,3 +1,4 @@
+import { enforceCostFloor } from '../../shared/pricePolicy.js';
 import { calculateSalePrice3 } from '../../shared/salePrice3.js';
 
 const TOLERANCE = 0.000001;
@@ -7,7 +8,7 @@ export const belowCost = (price, cost) => Number(price) < Number(cost) - TOLERAN
 // Catalogue prices of one product/variant that are lower than its cost price.
 // A price at 0 is "not set" rather than too low.
 export function pricesBelowCost({ prix_vente, prix_vente_2, prix_gros }, cost) {
-  if (!(Number(cost) > 0)) return [];
+  if (!enforceCostFloor || !(Number(cost) > 0)) return [];
   return [['PV1', prix_vente], ['PV2', prix_vente_2], ['PV3', calculateSalePrice3(prix_vente_2)], ['prix gros', prix_gros]]
     .filter(([, price]) => Number(price) > 0 && belowCost(price, cost))
     .map(([label, price]) => ({ label, price: Number(price) }));

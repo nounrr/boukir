@@ -1,3 +1,4 @@
+import { enforceCostFloor } from '../../shared/pricePolicy.js';
 import { unitCostFactor } from '../../shared/unitCostFactor.js';
 import { belowCost, pricesBelowCost } from './priceFloor.js';
 const SALE_TYPES = new Set(['Sortie', 'Comptant', 'Devis']);
@@ -13,9 +14,7 @@ export function meetsEmployeeSalePrice(price, cost) {
 
 const lineKey = (item) => [item?.product_id, item?.variant_id, item?.unit_id].map((id) => Number(id) || 0).join(':');
 
-// Nobody except the PDG sells below the cost price, nor a product whose stored PV or
-// wholesale price is below it. Employees and commercials also keep a 3% margin, unless
-// allowLowPrice lifts that margin (never the cost itself).
+// Employee margin is independent of the optional cost floor.
 // existingItems (modification of a bon): lines already sold at that price or lower are not rechecked.
 // Resolve costs and conversion factors from the database, never from the request.
 export async function validateSalePrices(connection, rawItems, { role, type, allowLowPrice = false, existingItems = [] }) {
@@ -98,7 +97,7 @@ export async function validateSalePrices(connection, rawItems, { role, type, all
       invalidRows.push(index + 1);
       continue;
     }
-    if (!Number.isFinite(Number(item.prix_unitaire)) || belowCost(item.prix_unitaire, baseCost * factor)) {
+    if (!Number.isFinite(price) || price < 0 || (enforceCostFloor && belowCost(price, baseCost * factor))) {
       belowCostRows.push(index + 1);
       continue;
     }

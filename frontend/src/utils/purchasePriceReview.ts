@@ -1,3 +1,4 @@
+import { enforceCostFloor } from '../../../shared/pricePolicy.js';
 import type { PurchasePriceReview, PurchaseReviewDecision, PurchaseReviewPrices } from '../store/api/purchasePriceReviewsApi';
 
 export type PurchaseReviewDraft = Record<keyof PurchaseReviewPrices, string>;
@@ -19,7 +20,7 @@ export function purchaseReviewPv3(row: Pick<PurchasePriceReview, 'sale_price_2'>
 export function purchaseReviewPricesBelowCost(row: Pick<PurchasePriceReview, 'purchase_price'>, draft: PurchaseReviewDraft) {
   const cost = Math.max(parsePurchaseReviewPrice(draft.cost_price) ?? 0, Number(row.purchase_price) || 0);
   const pv2 = parsePurchaseReviewPrice(draft.sale_price_2) ?? 0;
-  const low = (price: number | null) => price !== null && price > 0 && price < cost - 0.000001;
+  const low = (price: number | null) => enforceCostFloor && price !== null && price > 0 && price < cost - 0.000001;
   return {
     sale_price: low(parsePurchaseReviewPrice(draft.sale_price)),
     sale_price_2: low(pv2),

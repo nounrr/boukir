@@ -16,11 +16,11 @@ function database({ products = [{ id: 1, cout_revient: 100, prix_achat: 80 }], v
   } };
 }
 
-test('delegated sales may go below the margin, never below the cost, and retain line validation', async () => {
+test('delegated sales may go below the margin, including below cost, and retain line validation', async () => {
   for (const type of ['Sortie', 'Comptant', 'Devis']) {
     const options = { ...employee, type, allowLowPrice: true };
     assert.equal(await validateSalePrices(database(), [line(100)], options), null);
-    assert.equal((await validateSalePrices(database(), [line(99.99)], options)).code, 'SALE_PRICE_BELOW_COST');
+    assert.equal(await validateSalePrices(database(), [line(99.99)], options), null);
     for (const invalid of [line(0), line(-1), line(1, { unit_id: 99 })]) {
       assert.ok(await validateSalePrices(database(), [invalid], options));
     }
@@ -36,39 +36,37 @@ test('frontend and backend enforce 3%, rounding the minimum up to the cent', () 
   }
 });
 
-test('every role except the PDG is stopped below the cost price', async () => {
+test('sales without a margin requirement accept prices below cost', async () => {
   for (const role of ['Manager', 'ManagerPlus', 'Chauffeur', undefined]) for (const type of ['Sortie', 'Comptant', 'Devis']) {
     const error = await validateSalePrices(database(), [line(100), line(99)], { role, type });
-    assert.equal(error.code, 'SALE_PRICE_BELOW_COST');
-    assert.deepEqual(error.line_numbers, [2]);
+    assert.equal(error, null);
+    assert.ok(await validateSalePrices(database(), [line(-1)], { role, type }));
     assert.equal(await validateSalePrices(database(), [line(100)], { role, type }), null);
   }
 });
 
-test('a stored PV or wholesale price below cost blocks the sale even at a correct line price', async () => {
+test('a stored PV or wholesale price below cost allows the sale at a correct line price', async () => {
   const product = { id: 1, designation: 'Ciment', cout_revient: 100, prix_vente: 150, prix_vente_2: 0, prix_gros: 0 };
   const run = (prices, options = {}) => validateSalePrices(database({ products: [{ ...product, ...prices }] }), [line(150)], { role: 'Manager', type: 'Sortie', ...options });
   assert.equal(await run({}), null, 'a price at 0 is not set, not too low');
   for (const [prices, label] of [[{ prix_vente: 99 }, 'PV1'], [{ prix_vente_2: 99 }, 'PV2, PV3'], [{ prix_vente_2: 101 }, 'PV3'], [{ prix_gros: 99 }, 'prix gros']]) {
     const error = await run(prices);
-    assert.equal(error.code, 'CATALOG_PRICE_BELOW_COST');
-    assert.ok(error.message.includes(`« Ciment » (${label})`), error.message);
-    assert.doesNotMatch(error.message, /99|100|101/);
+    assert.equal(error, null, label);
     assert.equal(await run(prices, { role: 'PDG' }), null);
   }
 });
 
-test('modification rechecks only new lines and lowered prices', async () => {
+test('modification accepts lowered prices', async () => {
   const options = { role: 'Manager', type: 'Sortie', existingItems: [{ product_id: 1, variant_id: null, unit_id: null, prix_unitaire: '80.00' }] };
   assert.equal(await validateSalePrices(database(), [line(80)], options), null);
   assert.equal(await validateSalePrices(database(), [line(90)], options), null);
-  assert.equal((await validateSalePrices(database(), [line(79)], options)).code, 'SALE_PRICE_BELOW_COST');
+  assert.equal(await validateSalePrices(database(), [line(79)], options), null);
 });
 
 test('a negative or null average cost falls back to the catalogue cost', async () => {
   for (const cout_revient of [-5, 0]) {
     const db = database({ averages: [{ product_id: 1, variant_id: null, cout_revient }] });
-    assert.ok(await validateSalePrices(db, [line(99)], { role: 'Manager', type: 'Sortie' }));
+    assert.ok(await validateSalePrices(db, [line(102)], employee));
     assert.equal(await validateSalePrices(db, [line(100)], { role: 'Manager', type: 'Sortie' }), null);
   }
 });

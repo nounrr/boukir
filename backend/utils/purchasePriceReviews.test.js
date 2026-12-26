@@ -65,9 +65,7 @@ test('changed catalogue can be deliberately acknowledged without bypassing revis
    if(sql.startsWith('UPDATE')) {writes.push({sql,params});return [{affectedRows:1}];}
    throw new Error(sql);
  }};
- await assert.rejects(decidePurchasePriceReviews(db,[{id:342,revision:1,catalog_prices:{...current},prices:{sale_price:120,sale_price_2:110,cost_price:92,wholesale_price:91}}],1,true),{code:'REVIEW_PRICE_BELOW_COST'});
- assert.equal(writes.length,0);
- const item={id:342,revision:1,prices:{sale_price:120,sale_price_2:110,cost_price:92,wholesale_price:105}};
+ const item={id:342,revision:1,prices:{sale_price:120,sale_price_2:110,cost_price:92,wholesale_price:91}};
  await assert.rejects(decidePurchasePriceReviews(db,[item],1,true),error=>error.code==='CATALOG_PRICE_CONFLICT' && error.review_id===342 && error.current_catalog_prices.prix_vente===115);
  assert.equal(writes.length,0);
  const acknowledged={...item,catalog_prices:{...current}};
@@ -80,7 +78,7 @@ test('changed catalogue can be deliberately acknowledged without bypassing revis
  await assert.rejects(decidePurchasePriceReviews(db,[{...acknowledged,revision:2}],1,true),{code:'PURCHASE_REVIEW_CONFLICT'});
  assert.equal(writes.length,0);
  assert.equal(await decidePurchasePriceReviews(db,[acknowledged],1,true),1);
- assert.deepEqual(writes[0].params.slice(0,5),[90,120,110,92,105]);
+ assert.deepEqual(writes[0].params.slice(0,5),[90,120,110,92,91]);
  assert.match(writes[1].sql,/WHERE bon_commande_id=\?/);
  assert.deepEqual(writes[1].params.slice(-3),[5815,7735,null]);
  writes.length=0;
@@ -214,9 +212,9 @@ test('real SQL and HTTP purchase lifecycle: validation raises the prices, then e
   const removed=await ok('/commandes','POST',payload(240,'Validé'));
   await ok('/commandes/'+removed.id,'DELETE');assert.equal((await ok('/reviews')).total,0);
   assert.equal((await prices()).prix_vente,300);assert.equal((await prices()).prix_achat,220);
-  // A PV or a wholesale price below cost blocks validation for everyone, however it is requested.
+  // A missing PV1 still blocks validation. A low wholesale price is allowed.
   await connection.query("INSERT INTO products (id,designation,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros) VALUES (3,'Bas',100,150,140,105,90),(4,'Sans PV',100,0,0,105,120)");
-  for(const [product,label] of [[3,'prix gros'],[4,'PV1']]) {
+  for(const [product,label] of [[4,'PV1']]) {
    for(const role of ['PDG','ManagerPlus']) {
     const refused=await call('/commandes','POST',payload(100,'Validé',product),{'x-role':role});
     assert.equal(refused.status,409);assert.ok(refused.data.message.includes(label),refused.data.message);
@@ -224,13 +222,8 @@ test('real SQL and HTTP purchase lifecycle: validation raises the prices, then e
    }
   }
   const waiting=await ok('/commandes','POST',payload(100,'En attente',3));
-  assert.equal((await call(`/commandes/${waiting.id}/statut`,'PATCH',{statut:'Validé'})).status,409);
-  assert.equal((await call(`/commandes/${waiting.id}`,'PUT',payload(100,'Validé',3))).status,409);
-  const [[still]]=await connection.query('SELECT statut FROM bons_commande WHERE id=?',[waiting.id]);assert.equal(still.statut,'En attente');
-  // Once the product is corrected the same bon validates, and its own lot follows.
-  await connection.query('UPDATE products SET prix_gros=115 WHERE id=3');
   await ok(`/commandes/${waiting.id}/statut`,'PATCH',{statut:'Validé'});
-  const [[fixedLot]]=await connection.query('SELECT prix_gros FROM product_snapshot WHERE bon_commande_id=?',[waiting.id]);assert.equal(Number(fixedLot.prix_gros),115);
+  const [[fixedLot]]=await connection.query('SELECT prix_gros FROM product_snapshot WHERE bon_commande_id=?',[waiting.id]);assert.equal(Number(fixedLot.prix_gros),90);
   // First purchase ever: the catalogue is the reference, including after an edit.
   await connection.query("INSERT INTO products (id,designation,prix_achat,prix_vente,prix_vente_2,cout_revient,prix_gros) VALUES (5,'Premier',100,150,140,105,120)");
   const first=await ok('/commandes','POST',payload(150,'Validé',5));
