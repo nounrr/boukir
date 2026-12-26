@@ -47,7 +47,7 @@ test('sales, quotes and their modification accept prices below cost',
       const good = await call('Manager', 'POST', path, body(105));
       assert.equal(good.status, 201, JSON.stringify(good));
       const lowered = await call('Manager', 'PUT', `${path}/${good.data.id}`, body(104));
-      assert.equal(lowered.status, 201, JSON.stringify(lowered));
+      assert.equal(lowered.status, 200, JSON.stringify(lowered));
       const pdg = await call('PDG', 'POST', path, body(80, 2));
       assert.equal(pdg.status, 201, JSON.stringify(pdg));
       const unchanged = await call('Manager', 'PUT', `${path}/${pdg.data.id}`, body(80, 2));

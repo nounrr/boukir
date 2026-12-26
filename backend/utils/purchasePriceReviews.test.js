@@ -157,7 +157,7 @@ test('real SQL and HTTP purchase lifecycle: validation raises the prices, then e
   const selection={items:[{id:Number(row.id),revision:row.revision,prices:{sale_price:190,sale_price_2:180,cost_price:130,wholesale_price:150}}]};
   assert.equal((await call('/reviews/apply','POST',selection,{'x-cin':'K601598','x-role':'ManagerPlus'})).status,403);
   assert.equal((await call('/reviews/apply','POST',{items:[{...selection.items[0],prices:{...selection.items[0].prices,cost_price:''}}]})).status,400);
-  assert.equal((await call('/reviews/apply','POST',{items:[{...selection.items[0],prices:{...selection.items[0].prices,wholesale_price:129}}]})).status,400);
+  assert.equal((await call('/reviews/apply','POST',{items:[{...selection.items[0],prices:{...selection.items[0].prices,wholesale_price:-1}}]})).status,400);
   assert.deepEqual(await prices(),raised);
   await ok('/reviews/apply','POST',selection);
   assert.equal((await call('/reviews/apply','POST',selection)).status,409);
